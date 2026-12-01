@@ -149,6 +149,7 @@ public sealed record DataFileRow
     // Primary account verification only; excludes proxy acquisition, device registration,
     // public-header refresh, cooldown and Web review.
     public int VerificationElapsedMs { get; init; }
+    public int TimeoutCount { get; init; }
     public string DeviceId { get; init; } = "";
     public string DeviceModel { get; init; } = "";
     public string DeviceOsVersion { get; init; } = "";

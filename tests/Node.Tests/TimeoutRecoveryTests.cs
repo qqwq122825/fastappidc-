@@ -11,6 +11,7 @@ internal static class TimeoutRecoveryTests
     {
         yield return ("Ordinary timeout evicts IP, gets a new route and rebinds public headers",()=>Run(false));
         yield return ("Device timeout evicts IP, deletes the old device and registers a replacement",()=>Run(true));
+        yield return ("Final timeout in debug mode never reads a disposed proxy lease",FinalTimeout);
     }
 
     private static async Task Run(bool replaceDevice)
@@ -29,6 +30,7 @@ internal static class TimeoutRecoveryTests
         },[new(){Address=first.Address},new(){Address=second.Address}]);
         var done=await Wait(lab,running.Id);
         Check(done.State=="Completed"&&done.Counts["PasswordCorrect"]==1,"retry must complete through replacement route");
+        Check(lab.Page("self",done.Id,"all",1,100).Rows.Single().TimeoutCount==1,"successful retry retains one observed timeout");
         Check(verifier.Proxies.Count==2&&verifier.Proxies.Distinct(StringComparer.OrdinalIgnoreCase).Count()==2,"retry must not reuse the timed-out IP");
         Check(done.ProxyHandshakeAttempts==2&&done.ProxyHandshakeSucceeded==2,"both old and replacement routes require SOCKS5 handshake");
         if(replaceDevice)
@@ -41,6 +43,18 @@ internal static class TimeoutRecoveryTests
             Check(registrar.Registered==1&&registrar.Deleted==0&&registrar.Rebound==1,"ordinary timeout must preserve device and rebind headers once");
             Check(verifier.Devices.Distinct(StringComparer.Ordinal).Count()==1,"ordinary timeout must retain device identity");
         }
+    }
+
+    private static async Task FinalTimeout()
+    {
+        var root=Path.Combine(Path.GetTempPath(),"timeout-final-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        var source=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly");
+        await using var first=new SocksFixture();await using var replacement=new SocksFixture();
+        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new Registrar(),new Verifier(false,true));
+        var ready=lab.StartLocal("self",source,true);
+        var running=lab.StartSimulation("self",ready.Id,new(){UseProxyFlow=true,UseDevicePool=true,PublicHeadersThroughProxy=true,DeviceCooldownSeconds=0,Concurrency=1,DelayMs=1,ProxyRetryCount=0,ProxyTimeoutSeconds=10,DebugMode=true,ValidateRowFormat=false},[new(){Address=first.Address},new(){Address=replacement.Address}]);
+        var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
+        Check(done.State=="Completed"&&done.Counts["Timeout"]==1&&row.TimeoutCount==1&&row.BusinessCode=="NET_TIMEOUT","final timeout is a row result, not InvalidOperationException");
     }
 
     private static async Task<DataFileView> Wait(DataFileWorkspace lab,string id)
@@ -67,13 +81,13 @@ internal static class TimeoutRecoveryTests
             ((BoundState)device.State!).ProxyAddress=proxyAddress;Interlocked.Increment(ref Rebound);return Task.CompletedTask;
         }
     }
-    private sealed class Verifier(bool replaceDevice):IAccountVerifier
+    private sealed class Verifier(bool replaceDevice,bool alwaysTimeout=false):IAccountVerifier
     {
         private int calls;public ConcurrentQueue<string> Proxies{get;}=[];public ConcurrentQueue<string> Devices{get;}=[];
         public Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
         {
             Proxies.Enqueue(request.ProxyAddress);Devices.Enqueue(request.Device?.Id??"");
-            if(Interlocked.Increment(ref calls)==1)return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,false,new(null,replaceDevice?"NET_SERVER":"NET_TIMEOUT","未执行","fixture timeout"),Retryable:true,Recovery:replaceDevice?RecoveryAction.ReplaceIpAndDevice:RecoveryAction.ReplaceIp));
+            if(Interlocked.Increment(ref calls)==1||alwaysTimeout)return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,false,new(null,replaceDevice?"NET_SERVER":"NET_TIMEOUT","未执行","fixture timeout"),Retryable:true,Recovery:replaceDevice?RecoveryAction.ReplaceIpAndDevice:RecoveryAction.ReplaceIp));
             return Task.FromResult(new AccountVerificationResult(AccountOutcome.PasswordCorrect,false,new(200,"OK","未执行","fixture success")));
         }
     }

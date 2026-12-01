@@ -91,7 +91,7 @@ public sealed partial class DataFileWorkspace
         }
     }
     private static readonly VerificationEvidence AccountAlreadySucceeded=new(null,"ACCOUNT_ALREADY_SUCCEEDED","未执行","该账号已验证成功，已跳过");
-    private readonly record struct MockLine(long Row, long Offset, long Length, long Span, int Status, byte Reason = 0, int ProxyIndex = -1, int DeviceIndex = 0,int DeviceUsed=0,int DeviceLimit=0,VerificationEvidence? Evidence=null,AccountKey? AccountKey=null,double VerificationElapsedMs=0);
+    private readonly record struct MockLine(long Row, long Offset, long Length, long Span, int Status, byte Reason = 0, int ProxyIndex = -1, int DeviceIndex = 0,int DeviceUsed=0,int DeviceLimit=0,VerificationEvidence? Evidence=null,AccountKey? AccountKey=null,double VerificationElapsedMs=0,int TimeoutCount=0);
     private async Task SimulateAsync(Job job, FileSimulationRequest options)
     {
         const long baseRows=0,baseBytes=0,baseElapsed=0;var firstRow=options.StartRow<=0?1:options.StartRow;
@@ -366,10 +366,10 @@ public sealed partial class DataFileWorkspace
                 held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,workerProxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse),options.DeviceMaxUses,token);
                 deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,token);
             }
-            async Task<RequestStageTimeoutException?> EnsureDeviceForRow(long row,RequestStageTimeoutException? initial)
+            async Task<(RequestStageTimeoutException? Error,int Count)> EnsureDeviceForRow(long row,RequestStageTimeoutException? initial)
             {
-                if(job.Devices is null)return null;
-                var last=initial;var firstAttempt=initial is null?0:1;
+                if(job.Devices is null)return (null,0);
+                var last=initial;var timeoutCount=initial is null?0:1;var firstAttempt=initial is null?0:1;
                 for(var attempt=firstAttempt;attempt<=options.ProxyRetryCount;attempt++)
                 {
                     var deviceStarted=Stopwatch.GetTimestamp();
@@ -383,18 +383,18 @@ public sealed partial class DataFileWorkspace
                         await ReleaseDevice();
                         held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,workerProxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse),options.DeviceMaxUses,token);
                         deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,token);
-                        return null;
+                        return (null,timeoutCount);
                     }
                     catch(RequestStageTimeoutException error)when(!token.IsCancellationRequested)
                     {
-                        last=error;
+                        last=error;timeoutCount++;
                         if(trace is not null)await trace.Writer.WriteAsync(new(row,attempt+1,DateTimeOffset.UtcNow,"DeviceRegistration",workerProxy?.Value.Address??"","STAGE_TIMEOUT",attempt<options.ProxyRetryCount,Stopwatch.GetElapsedTime(deviceStarted).TotalMilliseconds),CancellationToken.None);
                         if(workerProxy is not null){job.LivePool!.Evict(workerProxy);workerProxy.Dispose();workerProxy=null;workerProxyAddress="";}
-                        if(attempt>=options.ProxyRetryCount)return last;
+                        if(attempt>=options.ProxyRetryCount)return (last,timeoutCount);
                     }
                     finally{RecordStage("DeviceLease",deviceStarted);PublishPool();}
                 }
-                return last;
+                return (last,timeoutCount);
             }
             async Task RotateProxyAsync(bool deleteDevice,long row,int attempt,string reason)
             {
@@ -429,10 +429,10 @@ public sealed partial class DataFileWorkspace
                         if(accountSuccess is not null&&item.AccountKey is { } key&&accountSuccess.FindSuccess(key) is var known&&known>0){await output.Writer.WriteAsync(Skip(item),token);continue;}
                         if(job.Devices is not null&&(held is null||!held.CanUse))
                         {
-                            var registrationFailure=await EnsureDeviceForRow(item.Row,pendingRegistrationTimeout);pendingRegistrationTimeout=null;
-                            if(registrationFailure is not null)
+                            var registration=await EnsureDeviceForRow(item.Row,pendingRegistrationTimeout);pendingRegistrationTimeout=null;item=item with{TimeoutCount=item.TimeoutCount+registration.Count};
+                            if(registration.Error is not null)
                             {
-                                result=item with{Status=10,Reason=2,Evidence=new(null,"STAGE_TIMEOUT","未执行","设备注册/公共头超时",registrationFailure.Message,verifier is MockAccountVerifier)};
+                                result=item with{Status=10,Reason=2,Evidence=new(null,"STAGE_TIMEOUT","未执行","设备注册/公共头超时",registration.Error.Message,verifier is MockAccountVerifier)};
                                 await output.Writer.WriteAsync(result,token);continue;
                             }
                         }
@@ -446,7 +446,7 @@ public sealed partial class DataFileWorkspace
                             for(var attempt=0;;attempt++)
                             {
                                 await WaitForResumeAsync(job,token);
-                                var lease=workerProxy;var begin=Stopwatch.GetTimestamp();var stage="AccountVerification";
+                                var lease=workerProxy;var attemptProxyAddress=lease?.Value.Address??"";var begin=Stopwatch.GetTimestamp();var stage="AccountVerification";
                                 try
                                 {
                                     if(options.UseProxyFlow)item=item with{ProxyIndex=lease!.Value.CatalogId};
@@ -476,6 +476,7 @@ public sealed partial class DataFileWorkspace
                                         recovery=verification.Outcome==AccountOutcome.Timeout||verification.Retryable
                                             ?verification.RetireDevice?RecoveryAction.ReplaceIpAndDevice:RecoveryAction.ReplaceIp
                                             :verification.RetireDevice?RecoveryAction.ReplaceDevice:RecoveryAction.None;
+                                    if(verification.Outcome==AccountOutcome.Timeout)item=item with{TimeoutCount=item.TimeoutCount+1};
                                     if(recovery is RecoveryAction.ReplaceIp or RecoveryAction.ReplaceIpAndDevice)
                                     {
                                         var retry=attempt<options.ProxyRetryCount;
@@ -491,13 +492,13 @@ public sealed partial class DataFileWorkspace
                                     Interlocked.Add(ref waitTicks,Stopwatch.GetTimestamp()-begin);Interlocked.Increment(ref waits);
                                     if(verification.Outcome==AccountOutcome.PasswordCorrect&&accountSuccess is not null&&item.AccountKey is { } successfulKey)await accountSuccess.MarkSucceededAsync(successfulKey,item.Row,token);
                                     await WaitForResumeAsync(job,token);var outcome=Array.IndexOf(Categories,verification.Outcome.ToString());if(outcome<4)throw new InvalidOperationException("Verifier returned invalid outcome.");result=item with{Status=outcome,Reason=(byte)(outcome==11?8:0),Evidence=verification.Evidence};
-                                    if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,"MockResult",lease?.Value.Address??"",Categories[outcome],false,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);break;
+                                    if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,"MockResult",attemptProxyAddress,Categories[outcome],false,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);break;
                                 }
                                 catch(Exception error)when(error is SocketException or IOException or InvalidDataException or OperationCanceledException or RequestStageTimeoutException)
                                 {
-                                    var timedOut=error is RequestStageTimeoutException or OperationCanceledException || error is SocketException { SocketErrorCode: SocketError.TimedOut };
+                                    var timedOut=error is RequestStageTimeoutException or OperationCanceledException || error is SocketException { SocketErrorCode: SocketError.TimedOut };if(timedOut)item=item with{TimeoutCount=item.TimeoutCount+1};
                                     var retry=!token.IsCancellationRequested&&attempt<options.ProxyRetryCount;var code=error is SocketException socket?"Socket:"+socket.SocketErrorCode:error is OperationCanceledException?(token.IsCancellationRequested?"Cancelled":"Timeout"):"SOCKS5/IO";
-                                    if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,stage,lease?.Value.Address??"",code,retry,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);
+                                    if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,stage,attemptProxyAddress,code,retry,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);
                                     token.ThrowIfCancellationRequested();
                                     var replaceIp=timedOut||error is SocketException or IOException;
                                     if(replaceIp)
@@ -552,7 +553,7 @@ public sealed partial class DataFileWorkspace
                         BinaryPrimitives.WriteInt64LittleEndian(record, item.Offset); BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(8), item.Length); BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(16), item.Span); record[24] = (byte)item.Status; record[25] = item.Reason;
                         evidenceStore?.Append(item.Evidence);
                         if(durationIndex is not null){BinaryPrimitives.WriteInt32LittleEndian(index,(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue));durationIndex.Write(index.AsSpan(0,4));}
-                        record[26]=options.UseProxyFlow?(byte)2:(byte)0;record[27]=0;BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(28),item.ProxyIndex);
+                        record[26]=options.UseProxyFlow?(byte)2:(byte)0;record[27]=(byte)Math.Clamp(item.TimeoutCount,0,byte.MaxValue);BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(28),item.ProxyIndex);
                         if(deviceIndex is not null){BinaryPrimitives.WriteInt32LittleEndian(deviceBytes,item.DeviceIndex);BinaryPrimitives.WriteInt32LittleEndian(deviceBytes.AsSpan(4),item.DeviceUsed);BinaryPrimitives.WriteInt32LittleEndian(deviceBytes.AsSpan(8),item.DeviceLimit);deviceIndex.Write(deviceBytes);}
                         records!.Write(record); BinaryPrimitives.WriteInt64LittleEndian(index, rows); categoryStreams[item.Status].Write(index);
                         rows++;nextPhysicalRow++;counts[item.Status]++; committed = item.Offset + item.Span; window.Release();
