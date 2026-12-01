@@ -42,6 +42,7 @@ public sealed record DataFileView
     public int VerificationEvidenceVersion { get; init; }
     public int VerificationDurationVersion { get; init; }
     public int SrpComputeDurationVersion { get; init; }
+    public string SrpBackend { get; init; } = "";
     public int DeviceMaxUses { get; init; }
     public int DeviceCooldownMs { get; init; }
     public int RequestStageTimeoutSeconds { get; init; }

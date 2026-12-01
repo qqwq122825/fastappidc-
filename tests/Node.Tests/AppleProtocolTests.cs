@@ -58,6 +58,19 @@ internal static class AppleProtocolTests
             return Task.CompletedTask;
         });
 
+        yield return ("Windows x64 SRP uses GMP and matches managed modular exponentiation", () =>
+        {
+            var modulus = AppleSrpClient.GroupPrime;
+            var exponent = AppleSrpClient.ParseUnsigned(RandomNumberGenerator.GetBytes(256));
+            if (exponent.IsZero) exponent = BigInteger.One;
+            var expected = BigInteger.ModPow(new BigInteger(2), exponent, modulus);
+            var actual = SrpModularArithmetic.ModPow(new BigInteger(2), exponent, modulus);
+            Check(actual == expected, "GMP and managed results differ");
+            if (OperatingSystem.IsWindows() && Environment.Is64BitProcess && Environment.GetEnvironmentVariable("NODE_SRP_DISABLE_GMP") != "1")
+                Check(SrpModularArithmetic.NativeAvailable && SrpModularArithmetic.BackendName.StartsWith("GMP 6.3", StringComparison.Ordinal), "Windows x64 native backend was not loaded: " + SrpModularArithmetic.FallbackReason);
+            return Task.CompletedTask;
+        });
+
         yield return ("Apple verdict table maps only explicit Apple answers", () =>
         {
             Check(AppleVerdict.Classify(0, "").Outcome == AccountOutcome.PasswordCorrect, "ec=0 valid");

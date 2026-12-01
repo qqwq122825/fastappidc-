@@ -50,7 +50,7 @@ public sealed class AppleSrpClient
         this.password = password;
         this.ephemeral = ephemeral is null ? RandomSecret() : ParseUnsigned(ephemeral);
         if (this.ephemeral.Sign <= 0) throw new ArgumentException("Invalid SRP ephemeral.", nameof(ephemeral));
-        var started=Stopwatch.GetTimestamp();var publicKey = BigInteger.ModPow(G, this.ephemeral, N);computeTicks+=Stopwatch.GetTimestamp()-started;
+        var started=Stopwatch.GetTimestamp();var publicKey = SrpModularArithmetic.ModPow(G, this.ephemeral, N);computeTicks+=Stopwatch.GetTimestamp()-started;
         publicKeyBytes = paddedPublicKey ? Pad(publicKey) : ToMinimal(publicKey);
     }
 
@@ -81,9 +81,9 @@ public sealed class AppleSrpClient
             var passwordKey = DerivePassword(password, salt, iterations, protocol);
             var inner = Hash(Concat(":"u8.ToArray(), passwordKey));
             var x = ParseUnsigned(Hash(Concat(salt.ToArray(), inner)));
-            var baseValue = BigInteger.Remainder(b - K * BigInteger.ModPow(G, x, N), N);
+            var baseValue = BigInteger.Remainder(b - K * SrpModularArithmetic.ModPow(G, x, N), N);
             if (baseValue.Sign < 0) baseValue += N;
-            var s = BigInteger.ModPow(baseValue, ephemeral + u * x, N);
+            var s = SrpModularArithmetic.ModPow(baseValue, ephemeral + u * x, N);
             var key = Hash(ToMinimal(s));
             M1 = Hash(Concat(IdentityMix, Hash(AccountBytes), salt.ToArray(), publicKeyBytes, serverBytes, key));
             ExpectedServerProof = Hash(Concat(publicKeyBytes, M1, key));
@@ -128,19 +128,19 @@ public sealed class AppleSrpClient
         => ParseUnsigned(Hash(Concat(salt.ToArray(), Hash(Concat(":"u8.ToArray(), DerivePassword(password, salt, iterations, protocol))))));
 
     public static BigInteger Verifier(string password, ReadOnlySpan<byte> salt, int iterations, string protocol)
-        => BigInteger.ModPow(G, PasswordScalar(password, salt, iterations, protocol), N);
+        => SrpModularArithmetic.ModPow(G, PasswordScalar(password, salt, iterations, protocol), N);
 
     public static byte[] ServerPublicKey(BigInteger verifier, BigInteger serverSecret)
     {
-        var value = BigInteger.Remainder(K * verifier + BigInteger.ModPow(G, serverSecret, N), N);
+        var value = BigInteger.Remainder(K * verifier + SrpModularArithmetic.ModPow(G, serverSecret, N), N);
         return ToMinimal(value.Sign < 0 ? value + N : value);
     }
 
     public static (byte[] M1, byte[] M2) ServerProofs(byte[] account, byte[] salt, byte[] clientPublic, byte[] serverPublic, BigInteger verifier, BigInteger serverSecret)
     {
         var u = ParseUnsigned(Hash(Concat(clientPublic, serverPublic)));
-        var mixed = BigInteger.Remainder(ParseUnsigned(clientPublic) * BigInteger.ModPow(verifier, u, N), N);
-        var shared = BigInteger.ModPow(mixed, serverSecret, N);
+        var mixed = BigInteger.Remainder(ParseUnsigned(clientPublic) * SrpModularArithmetic.ModPow(verifier, u, N), N);
+        var shared = SrpModularArithmetic.ModPow(mixed, serverSecret, N);
         var key = Hash(ToMinimal(shared));
         var m1 = Hash(Concat(IdentityMix, Hash(account), salt, clientPublic, serverPublic, key));
         var m2 = Hash(Concat(clientPublic, m1, key));
