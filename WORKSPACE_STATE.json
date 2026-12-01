@@ -2,9 +2,9 @@
   "active_object": "D:\\c#gsa",
   "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
   "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
-  "current_task": "P1-A.DEVICE_POOL_MODULAR_VERIFICATION",
-  "last_confirmed_result": "73/73unit81/81API PASS; owner-scoped sticky device leases, cancel/EOF return without reset,7/15 reuse, retire15/no16, random1..3s baseid, per-row6/30 across restart;11 columns and explicit mock HTTP/business codes.200 concurrency10GiB finite window PASS after async batched device catalogue; same4roles and rollback exact. Known download-lock/export-cache IO issues remain open.",
-  "next_executable_action": "User closes old EXE and replaces it in its original runtime directory, preserving data. Separate follow-up should fix the two recorded IO issues; no automatic real-account requests.",
+  "current_task": "P1-A.UI_TRIM_HEADER_HIDE_LINK",
+  "last_confirmed_result": "Native top brand and hide-link checkbox removed; web D/title/SOCKS5 chip and hide-link toggle/handler removed. API stays plaintext.73/73 unit tests and web regression PASS; actual EXE HTML/native fixture checked. Baseline visible / modified absent / rollback visible; restored hash exact. Original running EXE left untouched.",
+  "next_executable_action": "User closes existing EXE and replaces it from ui-clean-win-x64, preserving original data folder. Known preexisting download-lock/export-cache IO issues remain open.",
   "input_paths": [
     "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.Simulation.cs",
     "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.History.cs",
@@ -12,7 +12,7 @@
   ],
   "acceptance_event": "Dated task directories created on start; history readonly results reopen after restart; clear scoped data only; same four roles rebuilt and reopened",
   "runtime_activation": "Own preview33892 stopped; all probe subprocesses exited normally; user native windows untouched",
-  "modified_exe_sha256": "173c426d3ea79fbc682ab0d677c7207665f641dd7ca068f6eaaf430dac308319",
+  "modified_exe_sha256": "581e312c7609b1401400da42161e298aba4751e6c00d7202317e35562f47bc8a",
   "roles": [
     "D:\\c#gsa\\artifacts\\transaction\\MODIFIED_FILE.zip",
     "D:\\c#gsa\\artifacts\\transaction\\DIFF_FILE.patch",
@@ -54,7 +54,7 @@
   },
   "server_package": "D:\\c#gsa\\artifacts\\NodeController-server-win-x64.zip",
   "packaging_script": "D:\\c#gsa\\scripts\\Package-Server.ps1",
-  "server_package_sha256": "5bb5e4a34d9764cf046ffbdb0f0560e54762cb9e35f0392f3631374ea9e7bd43",
+  "server_package_sha256": "6bd53175c705fccb96decbf7d7d3012c9fa5cb270bb57ad1fe646ecb8e534804",
   "user_screenshot_evidence": "User images show partial Google HTTP200+independent exits, Google200+exit failure, and several ~5000ms failures with concurrency200; not a complete batch/PID/hash acceptance record. This turn made no real provider or Google requests.",
   "server_ready_contract": {
     "api_display": "plaintext by default",
@@ -371,7 +371,7 @@
   },
   "device_pool_contract": {
     "status": "IMPLEMENTED_LOCAL_VERIFIED",
-    "exe": "D:\\c#gsa\\artifacts\\device-pool-win-x64\\NodeController.exe",
+    "exe": "D:\\c#gsa\\artifacts\\ui-clean-win-x64\\NodeController.exe",
     "deviceMaxUsesDefault": 15,
     "registration": "worker rents first; otherwise cancellable mock1..3s random baseid",
     "lease": "exclusive sticky per worker; returned on EOF/cancel only after verifier exits; usage preserved across tasks",
@@ -400,5 +400,41 @@
       "Slow downloads still hold the preexisting global file request lock.",
       "History deletion still leaves preexisting export caches/tickets."
     ]
-  }
+  },
+  "ui_trim": {
+    "baseline": {
+      "nativeHeaderBrandMounted": null,
+      "nativeHideLinkMounted": null,
+      "webHeaderBrandMounted": true,
+      "webHideLinkMounted": true,
+      "apiPlaintext": true,
+      "screenshot": "D:\\c#gsa\\artifacts\\ui-trim-3gbdtbkl\\native.png",
+      "externalRequests": 0
+    },
+    "modified": {
+      "nativeHeaderBrandMounted": false,
+      "nativeHideLinkMounted": false,
+      "webHeaderBrandMounted": false,
+      "webHideLinkMounted": false,
+      "apiPlaintext": true,
+      "screenshot": "D:\\c#gsa\\artifacts\\ui-trim-sb96bkbf\\native.png",
+      "externalRequests": 0
+    },
+    "rollback": {
+      "nativeHeaderBrandMounted": null,
+      "nativeHideLinkMounted": null,
+      "webHeaderBrandMounted": true,
+      "webHideLinkMounted": true,
+      "apiPlaintext": true,
+      "screenshot": "D:\\c#gsa\\artifacts\\ui-trim-wi06kbgw\\native.png",
+      "externalRequests": 0
+    },
+    "baselineExeSha256": "173c426d3ea79fbc682ab0d677c7207665f641dd7ca068f6eaaf430dac308319",
+    "modifiedExeSha256": "581e312c7609b1401400da42161e298aba4751e6c00d7202317e35562f47bc8a",
+    "restoredExeSha256": "173c426d3ea79fbc682ab0d677c7207665f641dd7ca068f6eaaf430dac308319",
+    "unitTests": 73,
+    "webRegression": true,
+    "scope": "UI only: remove native top title and hide-link checkbox; remove web brand D/title/SOCKS5 and hide-link button/handler. Verification semantics unchanged. Baseline native fields unavailable in old contract; baseline and rollback screenshots retained for visual inspection."
+  },
+  "current_exe": "D:\\c#gsa\\artifacts\\ui-clean-win-x64\\NodeController.exe"
 }

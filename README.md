@@ -1,10 +1,16 @@
+# 最新界面调整（2026-12-01）
+
+已去掉原生顶栏“数据模拟校验 · SOCKS5”和“隐藏链接”勾选框；网页同步去掉D图标、标题、SOCKS5标签以及显示/隐藏按钮。API保持明文。验证逻辑不变。73/73单元测试和网页回归通过。新版：`D:\c#gsa\artifacts\ui-clean-win-x64\NodeController.exe`，SHA256 `581e312c7609b1401400da42161e298aba4751e6c00d7202317e35562f47bc8a`。旧EXE正在运行，未强制关闭/覆盖；升级关闭旧版后覆盖原运行目录并保留data。
+
+---
+
 # NodeController：本地开发与版本管理
 
 Windows / C# / .NET 10。当前功能：数据流式模拟、SOCKS5握手、1000入口批次补池、真实网络超时、暂停/继续/终止、独立只读历史页与确认删除。Windows和HTML共用后端；不执行真实账号登录。
 
 ## 当前版本入口
 
-- 程序：`D:/c#gsa/artifacts/device-pool-win-x64/NodeController.exe`
+- 程序：`D:/c#gsa/artifacts/ui-clean-win-x64/NodeController.exe`
 - 分发包：`D:/c#gsa/artifacts/NodeController-server-win-x64.zip`
 - 最新项目状态：`D:/c#gsa/CURRENT_PROJECT.md`
 - 历史存储说明：`D:/c#gsa/artifacts/HISTORY_STORAGE_DESIGN.txt`
@@ -18,7 +24,7 @@ Windows / C# / .NET 10。当前功能：数据流式模拟、SOCKS5握手、1000
 |---|---|---|
 | src / tests / scripts / fixtures | 源码、测试、构建与合成夹具 | 是 |
 | 根目录文档、solution及构建配置 | 方案、状态与开发入口 | 是 |
-| artifacts/device-pool-win-x64 | 当前唯一推荐运行版本及其数据 | 否 |
+| artifacts/ui-clean-win-x64 | 当前唯一推荐运行版本及其数据 | 否 |
 | artifacts/archive | 合并的旧日志及保留的旧版运行数据 | 否 |
 | artifacts/transaction | 已验证交付包、补丁、证据及回滚基线依赖 | 否 |
 | .dotnet / .nuget / bin / obj | SDK、依赖、可重建编译缓存 | 否 |
