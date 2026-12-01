@@ -45,7 +45,7 @@ try:
   while export['state']=='Running':time.sleep(.02);export=call('/file-exports/'+export['id'])
   assert export['state']=='Completed';ticket=call('/file-exports/'+export['id']+'/download-ticket',{});download=call(ticket['url'],raw=True);assert download==''.join(x['account']+'----'+x['password']+'\r\n' for x in skipped).encode()
   stop();launch(data);reopened=call('/files/'+done['id']+'/rows?category=Skipped&page=1&size=100');assert reopened['rows']==filtered['rows']
-  native=subprocess.run([str(exe),'--data-task-contract'],capture_output=True,text=True,encoding='utf-8',timeout=30);contract=json.loads(native.stdout);assert contract['startSkipAfterAccountSuccess'] and contract['skipStatusLabel']=='已跳过'
+  native=subprocess.run([str(exe),'--data-task-contract'],capture_output=True,text=True,encoding='utf-8',timeout=30);contract=json.loads(native.stdout);assert (contract.get('checkedSkipAfterAccountSuccess',contract['startSkipAfterAccountSuccess'])) and contract['skipStatusLabel']=='已跳过'
   result.update(historyAndFilteredExport=True,nativeEnabled=True,deviceUsesNotConsumedBySkips=True)
   (work/'100-row-results.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2),encoding='utf-8')
  if passed and args.large:

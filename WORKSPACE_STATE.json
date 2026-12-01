@@ -2,9 +2,9 @@
   "active_object": "D:\\c#gsa",
   "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
   "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
-  "current_task": "P1-A.ACCOUNT_SUCCESS_SKIP_CHECKPOINT_RESUME",
-  "last_confirmed_result": "93/93unit81/81API+web;100 rows10configured ->23 verified/77 skipped.2000 actual-inflight kept,2100 new skipped. Pause/restart and stop/resume retain prefix+source; missing row37 resumes37,64bit offset2147483649 seek passes.10GiB finite warmed windows recorded, not full run. Same four roles/rollback exact.",
-  "next_executable_action": "User closes old EXE and replaces in original runtime directory preserving data. New tasks support saved Options and Continue; original TXT must remain unchanged. Existing download-lock/export-cache issues remain open.",
+  "current_task": "P1-A.SKIP_OPTION_FULL_1G_PERFORMANCE",
+  "last_confirmed_result": "Default-off native+HTML SkipAfterAccountSuccess checkbox, unchecked=false/checked=true/locked while running; full1GiB8runs2000 async slots synthetic ABBA with exact source SHA and recorded CPU/RAM/I/O/device counts; same4roles and exact rollback.",
+  "next_executable_action": "User closes older EXE and uses skip-option-win-x64 in original data directory, preserving data. New tasks default off; saved resume Options unchanged.",
   "input_paths": [
     "D:\\c#gsa\\src\\Node.Engine\\Verification\\DevicePool.cs",
     "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.Simulation.cs",
@@ -12,9 +12,9 @@
     "D:\\c#gsa\\src\\Node.Host\\LauncherForm.Files.cs",
     "D:\\c#gsa\\src\\Node.Host\\wwwroot\\file-io.js"
   ],
-  "acceptance_event": "Known-success account skips new requests without serializing inflight;100/10 and2000 controls pass; pause/stop checkpoints resume exact next uncommitted row and64bit offset, missing gaps replay safely; source/prefix unchanged; history/export and four roles/rollback verified.",
+  "acceptance_event": "Opt-in UI contract and full1GiB comparison completed; report resources honestly, no fixed50% claim; baseline/modified/rollback observed.",
   "runtime_activation": "Own preview33892 stopped; all probe subprocesses exited normally; user native windows untouched",
-  "modified_exe_sha256": "dd7824863d31156b7b117d5c57548b8c50f9277660dbc55c269a27d61608f469",
+  "modified_exe_sha256": "3eae8ab4b7b3bc64e3c74df1028564b70de160a3316bdfe1a11962c35a47f313",
   "roles": [
     "D:\\c#gsa\\artifacts\\transaction\\MODIFIED_FILE.zip",
     "D:\\c#gsa\\artifacts\\transaction\\DIFF_FILE.patch",
@@ -796,5 +796,32 @@
     "modifiedExeSha256": "dd7824863d31156b7b117d5c57548b8c50f9277660dbc55c269a27d61608f469",
     "restoredExeSha256": "a63537ae528cae78c49ba1c7969aaa6037a3476aeb186131ea9d2ef681a7f2f2",
     "scope": "Local-only synthetic device/account results. Only PasswordCorrect publishes success; already-admitted requests may finish. Fixed memory filter/cache/pending, batched private SQLite. Resume preserves committed prefix and replays uncommitted gap/window only. Original TXT stays read-only; no whole-prefix TXT scan or full-source rehash on resume. Restoring success filter reads success-index metadata. Existing old tasks without saved Options/ResumeVersion remain read-only.10GiB performance is finite warmed ABBA windows, not full validation or real upstream throughput. Earlier slow-download-lock/export-cache-residual issues remain open."
+  },
+  "skip_option_performance": {
+    "exe": "D:\\c#gsa\\artifacts\\skip-option-win-x64\\NodeController.exe",
+    "default": false,
+    "field": "SkipAfterAccountSuccess",
+    "report": "D:\\c#gsa\\artifacts\\SKIP_OPTION_1G_PERFORMANCE.json",
+    "summary": {
+      "unique": {
+        "offMeanSeconds": 9.96357369999896,
+        "onMeanSeconds": 35.44213270000182,
+        "throughputChangePercent": -72.03025381055942,
+        "offMeanCpuPercent": 8.627057507643165,
+        "onMeanCpuPercent": 3.182488874227454,
+        "offPeakWorkingSetMiB": 242.11328125,
+        "onPeakWorkingSetMiB": 273.625
+      },
+      "repeated1024": {
+        "offMeanSeconds": 15.173098500003107,
+        "onMeanSeconds": 13.216187899997749,
+        "throughputChangePercent": 3.3042964932188834,
+        "offMeanCpuPercent": 6.14893101881173,
+        "onMeanCpuPercent": 9.970635959565554,
+        "offPeakWorkingSetMiB": 249.0703125,
+        "onPeakWorkingSetMiB": 217.4765625
+      }
+    },
+    "scope": "Local synthetic verifier/registration only; no real authentication/proxy/device service requests. Full1GiB tests use1ms artificial delay/cooldown0/unlimited per-device uses, not user default limits."
   }
 }

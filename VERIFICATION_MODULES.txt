@@ -1,3 +1,5 @@
+2026-12-02 默认关闭选项：原生与HTML任务设置增加“成功账号自动跳过”。FileSimulationRequest.SkipAfterAccountSuccess 取勾选值，不再硬编码true；新打开默认false，Running时锁定，Resume沿用job.json已保存Options。底层默认false不变。1GiB完整8次合成基准见 PERFORMANCE_RESULT.md 和 artifacts/SKIP_OPTION_1G_PERFORMANCE.json；2000是异步槽不是系统线程，未接真实登录接口。
+
 成功账号跳过 / 原位断点续跑（最新模块交接）
 一、规则与性能
 FileSimulationRequest.SkipAfterAccountSuccess由原生与HTML主入口设true；低层API默认false保留旧I/O测试兼容。仅AccountOutcome.PasswordCorrect触发，HTTP200/锁定/二次验证不单独触发。
