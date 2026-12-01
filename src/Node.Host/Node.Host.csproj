@@ -9,6 +9,9 @@
     <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
     <PublishTrimmed>false</PublishTrimmed>
     <PublishReadyToRun>false</PublishReadyToRun>
+    <!-- The delivered dist contains only NodeController.exe. Bundle SQLite's
+         e_sqlite3 native runtime into the single-file extraction payload. -->
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Node.Probes/Node.Probes.csproj" />
