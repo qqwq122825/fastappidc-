@@ -145,7 +145,8 @@ public sealed partial class DataFileWorkspace : IDisposable
             if (jobs.TryGetValue(owner + ":" + id, out var found)) return found;
             var folder = Folder(owner, id); var saved = Load<Persisted>(Path.Combine(folder, "job.json"));
             var view = saved.View;
-            if ((view.VerificationEvidenceVersion>0&&(view.VerificationEvidenceVersion!=1||new FileInfo(Path.Combine(folder,"evidence.idx")).Length<checked(view.RowsCommitted*8))) || view.RowsCommitted < 0 || view.Counts.Values.Sum() != view.RowsCommitted ||
+            if ((view.VerificationEvidenceVersion>0&&(view.VerificationEvidenceVersion!=1||new FileInfo(Path.Combine(folder,"evidence.idx")).Length<checked(view.RowsCommitted*8))) ||
+                (view.VerificationDurationVersion>0&&(view.VerificationDurationVersion!=1||new FileInfo(Path.Combine(folder,"verification-ms.idx")).Length<checked(view.RowsCommitted*4))) || view.RowsCommitted < 0 || view.Counts.Values.Sum() != view.RowsCommitted ||
                 (view.UseDevicePool&&(view.DeviceIndexVersion!=1||new FileInfo(Path.Combine(folder,"devices.idx")).Length<checked(view.RowsCommitted*12))) ||
                 new FileInfo(Path.Combine(folder, "rows.bin")).Length < checked(view.RowsCommitted * 32) ||
                 Categories.Any(c => view.Counts.GetValueOrDefault(c) > 0 && new FileInfo(Path.Combine(folder, c + ".idx")).Length < checked(view.Counts.GetValueOrDefault(c) * 8)))
@@ -266,6 +267,7 @@ public sealed partial class DataFileWorkspace : IDisposable
         using var records = new FileStream(Path.Combine(job.Folder, "rows.bin"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var source = new FileStream(job.SourcePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         using var selected = category == "all" || total==0 ? null : new FileStream(Path.Combine(job.Folder, category + ".idx"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var durations=view.VerificationDurationVersion>0?new FileStream(Path.Combine(job.Folder,"verification-ms.idx"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite):null;
         if (selected is not null) selected.Position = skip * 8;
         var record = new byte[32]; var index = new byte[8]; var preview = new byte[1024];var proxyIds=new List<int>();
         for (long i = skip; i < total && result.Count < size; i++)
@@ -277,7 +279,8 @@ public sealed partial class DataFileWorkspace : IDisposable
             var proxyIndex=record[26]==2?-1:record[26]==1?BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(28)):(job.ProxyNodes.Count>0?(int)(row%job.ProxyNodes.Count):-1);
             var physicalLine=Math.Max(1,view.StartRow)+row;var bomSkip=physicalLine==1&&take>=3&&preview[0]==239&&preview[1]==187&&preview[2]==191?3:0;var account="";var password="";
             if(AccountPasswordFormat.TrySplit(preview.AsSpan(bomSkip,take-bomSkip),out var separator,out var delimiter)){account=Encoding.UTF8.GetString(preview,bomSkip,separator);password=Encoding.UTF8.GetString(preview,bomSkip+separator+delimiter,take-bomSkip-separator-delimiter);}else account=Encoding.UTF8.GetString(preview,bomSkip,take-bomSkip);
-            result.Add(new() { Account=account,Password=password,Reason=MockDetail(record[25]),TimeoutDetail=record[24]==10?MockDetail(record[25]):"",LineNumber = row + 1, Detail = MockDetail(record[25]), ProxyAddress = proxyIndex>=0&&proxyIndex<job.ProxyNodes.Count?job.ProxyNodes[proxyIndex].Address:"", Status = Categories[record[24]], ByteOffset = start, ByteLength = length, Preview = Encoding.UTF8.GetString(preview, 0, take).TrimStart('\uFEFF'), Truncated = length > take });
+            var verificationMs=0;if(durations is not null){if(durations.Position!=row*4)durations.Position=row*4;durations.ReadExactly(index.AsSpan(0,4));verificationMs=BinaryPrimitives.ReadInt32LittleEndian(index);}
+            result.Add(new() { Account=account,Password=password,Reason=MockDetail(record[25]),TimeoutDetail=record[24]==10?MockDetail(record[25]):"",VerificationElapsedMs=verificationMs,LineNumber = row + 1, Detail = MockDetail(record[25]), ProxyAddress = proxyIndex>=0&&proxyIndex<job.ProxyNodes.Count?job.ProxyNodes[proxyIndex].Address:"", Status = Categories[record[24]], ByteOffset = start, ByteLength = length, Preview = Encoding.UTF8.GetString(preview, 0, take).TrimStart('\uFEFF'), Truncated = length > take });
         }
         var addresses=history.ProxyAddresses(owner,id,proxyIds);for(var i=0;i<result.Count;i++)if(proxyIds[i]>0)result[i]=result[i] with{ProxyAddress=addresses.GetValueOrDefault(proxyIds[i],"")};
         AttachDeviceIds(owner,id,job.Folder,view.UseDevicePool,result);

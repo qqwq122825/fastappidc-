@@ -15,7 +15,7 @@ public sealed class DevicePool
         this.registrar=registrar;cooldown=reuseCooldown??TimeSpan.FromMilliseconds(DefaultCooldownMs);
         if(cooldown<TimeSpan.Zero||cooldown>TimeSpan.FromHours(1))throw new ArgumentOutOfRangeException(nameof(reuseCooldown));
     }
-    internal sealed class Entry(RegisteredDevice device,int limit){public RegisteredDevice Device=device;public int Used,Limit=limit;public bool Invalid,InUse,HasCompletedUse;public long CompletedAt;}
+    internal sealed class Entry(RegisteredDevice device,int limit){public RegisteredDevice Device=device;public int Used,Limit=limit;public bool Invalid,Delete,InUse,HasCompletedUse;public long CompletedAt;}
     private readonly object sync=new();private readonly Queue<Entry> idle=[];private readonly HashSet<string> ids=[];
     private SemaphoreSlim permits=new(1,1);private int capacity=1,leased,registering;private long registered,reused,retired,failed,cleanupFailed;
     private TimeSpan RemainingCooldown(Entry node)=>node.HasCompletedUse?cooldown-System.Diagnostics.Stopwatch.GetElapsedTime(node.CompletedAt):TimeSpan.Zero;
@@ -70,6 +70,12 @@ public sealed class DevicePool
         try{await registrar.RetireAsync(device,budget.Token).WaitAsync(budget.Token);}
         catch{lock(sync)cleanupFailed++;}
     }
+    private async Task DeleteQuietlyAsync(RegisteredDevice device)
+    {
+        using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try{await registrar.DeleteAsync(device,budget.Token).WaitAsync(budget.Token);}
+        catch{lock(sync)cleanupFailed++;}
+    }
     public async Task ClearIdleAsync()
     {
         List<RegisteredDevice> removed=[];lock(sync){if(leased!=0||registering!=0)throw new InvalidOperationException("Devices busy.");while(idle.TryDequeue(out var node)){ids.Remove(node.Device.Id);retired++;removed.Add(node.Device);}}
@@ -97,11 +103,12 @@ public sealed class DevicePool
         // Call in the verifier's finally, including failed/cancelled attempts; never start at request launch.
         public void CompleteUse(){var owner=pool??throw new ObjectDisposedException(nameof(Lease));lock(owner.sync){if(!node.InUse)return;node.InUse=false;node.CompletedAt=System.Diagnostics.Stopwatch.GetTimestamp();node.HasCompletedUse=true;}}
         public void Invalidate(){var owner=pool;if(owner is not null)lock(owner.sync)node.Invalid=true;}
+        public void Delete(){var owner=pool;if(owner is not null)lock(owner.sync){node.Invalid=true;node.Delete=true;}}
         public async ValueTask DisposeAsync()
         {
             var owner=pool;if(owner is null)return;var discard=false;
             lock(owner.sync){if(pool is null)return;if(node.InUse)throw new InvalidOperationException("Verifier must finish before device return.");pool=null;owner.leased--;discard=node.Invalid||node.Used>=node.Limit||owner.idle.Count>=owner.capacity;node.HasCompletedUse=false;if(discard){owner.ids.Remove(node.Device.Id);owner.retired++;}else owner.idle.Enqueue(node);}
-            owner.permits.Release();if(discard)await owner.RetireQuietlyAsync(node.Device);
+            owner.permits.Release();if(discard){if(node.Delete)await owner.DeleteQuietlyAsync(node.Device);else await owner.RetireQuietlyAsync(node.Device);}
         }
     }
 }

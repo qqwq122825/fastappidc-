@@ -50,6 +50,7 @@ public static class AppleVerdict
             "server" => (AccountOutcome.Timeout, "NET_SERVER", "Apple 服务或出口暂不可用（HTTP 5xx），未获得业务结论。"),
             "tls" => (AccountOutcome.Timeout, "NET_TLS", "TLS 握手或证书校验失败（检查代理是否截断 TLS）。"),
             "proxy" => (AccountOutcome.Timeout, "NET_PROXY", "代理链路异常，未获得 Apple 业务结论。"),
+            "network" => (AccountOutcome.Timeout, "NET_NETWORK", "代理或网络链路异常，未获得 Apple 业务结论。"),
             "timeout" => (AccountOutcome.Timeout, "NET_TIMEOUT", "网络超时，未获得 Apple 业务结论。"),
             _ => (AccountOutcome.Other, "NET_" + kind.ToUpperInvariant(), "请求未完成：" + error.GetType().Name)
         };

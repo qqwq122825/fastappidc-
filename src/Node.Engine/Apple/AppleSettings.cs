@@ -237,6 +237,18 @@ public sealed class AppleDeviceStateStore
         }
     }
 
+    public void Delete(string slot)
+    {
+        if (slot.Length is 0 or > 32 || slot.Any(ch => !char.IsLetterOrDigit(ch) && ch is not '-' and not '_'))
+            throw new ArgumentException("Invalid device slot name.", nameof(slot));
+        lock (sync)
+        {
+            var path=Path.GetFullPath(Path.Combine(root,slot));
+            if(!path.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Device slot escaped root.");
+            if(Directory.Exists(path))Directory.Delete(path,true);
+        }
+    }
+
     public static bool TryDecodeIdentifier(string identifier, out byte[] value)
     {
         value = [];

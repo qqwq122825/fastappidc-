@@ -68,6 +68,7 @@ internal static class AppleProtocolTests
             Check(AppleVerdict.Classify(-1, "The account does not exist").Outcome == AccountOutcome.NotExists, "not exists");
             Check(AppleVerdict.Classify(-22421, "An unknown error occurred").Outcome == AccountOutcome.Other, "unknown stays other");
             Check(AppleVerdict.FromTransport(new HttpRequestException("x", null, HttpStatusCode.ServiceUnavailable)).Outcome == AccountOutcome.Timeout, "503 is not a password verdict");
+            Check(AppleVerdict.FromTransport(new SocketException((int)SocketError.ConnectionRefused)).Outcome == AccountOutcome.Timeout, "proxy/network failures require IP replacement, never an account verdict");
             return Task.CompletedTask;
         });
 
@@ -122,7 +123,7 @@ internal static class AppleProtocolTests
         {
             await using var stub = new GsaStub("unavailable", null);
             var result = await VerifyGsaAsync(stub);
-            Check(result.Outcome == AccountOutcome.Timeout && result.Evidence is { BusinessCode: "NET_SERVER", HttpStatus: 503 }, "transport classification");
+            Check(result.Outcome == AccountOutcome.Timeout && result.Evidence is { BusinessCode: "NET_SERVER", HttpStatus: 503 } && result.Recovery==RecoveryAction.ReplaceIpAndDevice, "503 explicitly replaces both IP and device");
         });
 
         yield return ("IDMSA review: sa proves the password across a separate cookie session", async () =>

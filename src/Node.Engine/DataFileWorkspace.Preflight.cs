@@ -5,7 +5,28 @@ using Node.Contracts;
 namespace Node.Engine;
 public sealed partial class DataFileWorkspace
 {
-    // Bounded readiness check, NOT a full scan/count/hash or a validation task.
+    private const int PreloadRows=100_000;
+    private static (long Rows,long Bytes,bool Complete) Preload(string path,long length)
+    {
+        using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,1024*1024,FileOptions.SequentialScan);
+        var buffer=new byte[1024*1024];long rows=0,bytes=0;var pendingCr=false;var tail=false;
+        while(rows<PreloadRows)
+        {
+            var read=stream.Read(buffer);if(read==0)break;
+            for(var i=0;i<read;i++)
+            {
+                var value=buffer[i];bytes++;
+                if(value==13){rows++;pendingCr=true;tail=false;}
+                else if(value==10){if(pendingCr)pendingCr=false;else rows++;tail=false;}
+                else{pendingCr=false;tail=true;}
+                if(rows>=PreloadRows)return(rows,bytes,bytes==length);
+            }
+        }
+        if(tail)rows++;
+        return(rows,bytes,bytes==length);
+    }
+    // Validate only the first readable account, but preload/count up to100k physical rows
+    // so small files expose their exact total before validation begins.
     private DataFileView Prepare(string owner,string id,string source,string name,string kind)
     {
         if(!scanGate.Wait(0))throw new InvalidOperationException("A file task is running.");
@@ -40,11 +61,12 @@ public sealed partial class DataFileWorkspace
                 }
             }
             if(checkedRows==0)throw new FormatException("文件格式检查未找到可解析的账号----密码数据。");
+            var preload=Preload(source,originalLength);
             info.Refresh();if(info.LastWriteTimeUtc.Ticks!=modified||info.Length!=originalLength)throw new InvalidDataException("Source changed during preflight.");
             var folder=Folder(owner,id);Directory.CreateDirectory(folder);
             using(File.Create(Path.Combine(folder,"rows.bin"))){}
             foreach(var category in Categories){using var empty=File.Create(Path.Combine(folder,category+".idx"));}
-            var job=new Job{Owner=owner,Folder=folder,SourcePath=source,ModifiedTicks=modified,View=new(){Id=id,Name=name,Source=kind,State="Ready",Mode="PreflightOnly_NoBusinessValidation",TotalBytes=info.Length,RowsRead=0,PreflightBytes=buffer.Length,PreflightRows=checkedRows,HeaderEncoding=headerEncoding,DetectedRecordFormat="账号"+new string('-',delimiterLength)+"密码",Counts=Categories.ToDictionary(c=>c,_=>0L),ElapsedMs=clock.ElapsedMilliseconds,WorkingSetBytes=Environment.WorkingSet}};
+            var job=new Job{Owner=owner,Folder=folder,SourcePath=source,ModifiedTicks=modified,View=new(){Id=id,Name=name,Source=kind,State="Ready",Mode="PreflightOnly_NoBusinessValidation",TotalBytes=info.Length,TotalRows=preload.Complete?preload.Rows:0,RowsRead=preload.Rows,PreflightBytes=preload.Bytes,PreflightRows=checkedRows,HeaderEncoding=headerEncoding,DetectedRecordFormat="账号"+new string('-',delimiterLength)+"密码",Counts=Categories.ToDictionary(c=>c,_=>0L),ElapsedMs=clock.ElapsedMilliseconds,WorkingSetBytes=Environment.WorkingSet}};
             lock(sync){jobs[owner+":"+id]=job;Save(job);Store(Path.Combine(OwnerRoot(owner),"current.json"),id);}
             return job.View;
         }

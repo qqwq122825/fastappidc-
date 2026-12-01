@@ -16,6 +16,8 @@ public interface IDeviceRegistrar
 {
     Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request, CancellationToken token);
     Task RetireAsync(RegisteredDevice device, CancellationToken token);
+    Task RebindProxyAsync(RegisteredDevice device,string proxyAddress,CancellationToken token)=>Task.CompletedTask;
+    Task DeleteAsync(RegisteredDevice device,CancellationToken token)=>RetireAsync(device,token);
 }
 public enum AccountOutcome { PasswordCorrect, PasswordIncorrect, NotActivated, Locked, TwoFactor, NotExists, Timeout, Other }
 public sealed record AccountCredentials(string Account, string Password){public override string ToString()=>"AccountCredentials [redacted]";}
@@ -34,8 +36,9 @@ public readonly record struct AccountRecord(string SourcePath, long LineNumber, 
 }
 public readonly record struct AccountVerificationRequest(AccountRecord Record, RegisteredDevice? Device, string ProxyAddress, int DelayMs, int Seed, int SuccessPercent,RequestStageRunner? Stages=null);
 public sealed record VerificationEvidence(int? HttpStatus=null,string BusinessCode="",string WebReview="未执行",string Reason="",string TimeoutDetail="",bool IsSimulated=false);
+public enum RecoveryAction { None, ReplaceIp, ReplaceDevice, ReplaceIpAndDevice }
 // Au is a structured primary-response signal, not a substring parsed from Reason.
-public readonly record struct AccountVerificationResult(AccountOutcome Outcome, bool RetireDevice = false, VerificationEvidence? Evidence=null, string? Au=null, bool Retryable=false);
+public readonly record struct AccountVerificationResult(AccountOutcome Outcome, bool RetireDevice = false, VerificationEvidence? Evidence=null, string? Au=null, bool Retryable=false,RecoveryAction Recovery=RecoveryAction.None);
 public interface IAccountVerifier
 {
     Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request, CancellationToken token);

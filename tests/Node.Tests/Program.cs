@@ -204,13 +204,13 @@ var tests = new List<(string Name, Func<Task> Run)>
     ("Read total and classified completion are separate bounded live counters", async () =>
     {
         var dir=Path.Combine(Path.GetTempPath(),"node-progress-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"input.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Repeat("sim----MockOnly",600)));
-        using var lab=new DataFileWorkspace(Path.Combine(dir,"store"));var ready=lab.StartLocal("self",path,true);Equal(0L,ready.RowsRead??-1,"header sample is not admitted work");Equal(0L,ready.RowsCommitted,"header is not completion");
-        var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=20,DelayMs=80,ValidateRowFormat=false});var backlogSeen=false;var changed=new HashSet<long>();var previousRead=0L;var deadline=DateTime.UtcNow.AddSeconds(15);
+        using var lab=new DataFileWorkspace(Path.Combine(dir,"store"));var ready=lab.StartLocal("self",path,true);Equal(600L,ready.RowsRead??-1,"small file is fully preloaded");Equal(600L,ready.TotalRows,"small-file total is visible before start");Equal(0L,ready.RowsCommitted,"preload is not validation completion");
+        var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=20,DelayMs=80,ValidateRowFormat=false});var fullyLoadedBeforeCompletion=false;var previousRead=0L;var deadline=DateTime.UtcNow.AddSeconds(15);
         while(job.State=="Running")
         {
-            True(DateTime.UtcNow<deadline,"finite counter fixture");job=lab.Get("self",job.Id);var read=job.RowsRead??-1;True(read>=previousRead,"published read never regresses");previousRead=read;True(read>=job.RowsCommitted&&read<=600,"read includes completed prefix");True(read-job.RowsCommitted<=40,"published backlog bounded by2N");if(read>job.RowsCommitted)backlogSeen=true;changed.Add(read);await Task.Delay(15);
+            True(DateTime.UtcNow<deadline,"finite counter fixture");job=lab.Get("self",job.Id);var read=job.RowsRead??-1;True(read>=previousRead,"published read never regresses");previousRead=read;True(read>=job.RowsCommitted&&read<=600,"read includes completed prefix");True(read-job.RowsCommitted<=100000,"loaded shard is bounded by100k");if(read==600&&job.RowsCommitted<600)fullyLoadedBeforeCompletion=true;await Task.Delay(15);
         }
-        Equal("Completed",job.State,"counter completion");Equal(600L,job.RowsRead??-1,"exact admitted final total");Equal(600L,job.RowsCommitted,"only classified results complete");True(backlogSeen&&changed.Count>2,"read total moves before and during results");
+        Equal("Completed",job.State,"counter completion");Equal(100000,job.QueueCapacity,"large-file load shard is at least100k rows");Equal(600L,job.RowsRead??-1,"exact admitted final total");Equal(600L,job.TotalRows,"small file exact total is known before finish");Equal(600L,job.RowsCommitted,"only classified results complete");True(fullyLoadedBeforeCompletion,"small file is loaded in one batch before validation finishes");
     }),
     ("Account password parser prefers four hyphens and preserves password bytes", () => RunSync(() =>
     {
@@ -228,15 +228,15 @@ var tests = new List<(string Name, Func<Task> Run)>
         var rows=lab.Page("self",final.Id,"all",2,100).Rows;Equal(3,rows.Count,"tail rows");True(rows.Take(2).All(x=>x.Status=="Other"&&x.Detail.Contains("格式错误")),"malformed tail never simulated as valid");True(!rows[2].Detail.Contains("格式错误"),"hyphen password parse preserved");
         await File.WriteAllTextAsync(path,"sim----MockOnly\n   ----value");Equal("Ready",lab.StartLocal("other",path,true).State,"does not prevalidate every row");
     }),
-    ("Bounded preflight does not scan or count full file; Start streams every row", async () =>
+    ("Preflight fully loads small files and large inputs cap the first shard at100k", async () =>
     {
         var directory=Path.Combine(Path.GetTempPath(),"node-preflight-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);
         var path=Path.Combine(directory,"input.txt");var line="sim----"+new string('x',1016)+"\n";var bytes=Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat(line,4096)));await File.WriteAllBytesAsync(path,bytes);
         var store=Path.Combine(directory,"store");string id;
         using(var lab=new DataFileWorkspace(store))
         {
-            var ready=lab.StartLocal("self",path,prepareOnly:true);id=ready.Id;Equal("Ready",ready.State,"immediately ready, no full scan");Equal("PreflightOnly_NoBusinessValidation",ready.Mode,"preflight mode");
-            Equal(65536L,ready.PreflightBytes,"bounded first64KiB");Equal(1,ready.PreflightRows,"first readable nonempty example");Equal(0L,ready.TotalRows,"unknown total, not guessed");Equal(0L,ready.RowsCommitted,"sample not committed validation");Equal("",ready.Sha256,"no full source hash");True(!ready.ValidationStarted&&!lab.IsBusy,"idle until explicit Start");Equal(0L,lab.Page("self",id,"all",1,100).Total,"no fabricated result rows");
+            var ready=lab.StartLocal("self",path,prepareOnly:true);id=ready.Id;Equal("Ready",ready.State,"small file ready after one full preload");Equal("PreflightOnly_NoBusinessValidation",ready.Mode,"preflight mode");
+            Equal(bytes.Length,ready.PreflightBytes,"small file fully preloaded");Equal(1,ready.PreflightRows,"only first readable account is format checked");Equal(4096L,ready.RowsRead??0,"small-file loaded count visible");Equal(4096L,ready.TotalRows,"small-file exact total visible before start");Equal(0L,ready.RowsCommitted,"preload not committed validation");Equal("",ready.Sha256,"preload does not claim result checksum");True(!ready.ValidationStarted&&!lab.IsBusy,"idle until explicit Start");Equal(0L,lab.Page("self",id,"all",1,100).Total,"no fabricated result rows");
         }
         using(var lab=new DataFileWorkspace(store))
         {
@@ -490,6 +490,7 @@ tests.AddRange(RequestStageTests.Cases());
 tests.AddRange(AccountSkipTests.Cases());
 tests.AddRange(WebReviewTests.Cases());
 tests.AddRange(AppleProtocolTests.Cases());
+tests.AddRange(TimeoutRecoveryTests.Cases());
 Console.WriteLine("Node offline tests; scheduler peaks below are fixture observations, NOT Google/network acceptance.");
 foreach (var (name, run) in tests)
 {

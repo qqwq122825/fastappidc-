@@ -21,7 +21,7 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
     }
     public string Slot { get; }
     public AppleDeviceProfile Profile { get; }
-    public string ProxyAddress { get; }
+    public string ProxyAddress { get; private set; }
     public bool PublicHeadersThroughProxy { get; }
     public int ReuseLimit { get; }
     public int Uses => Volatile.Read(ref uses);
@@ -40,6 +40,19 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
             return headers;
         }
         finally { gate.Release(); }
+    }
+
+    public async Task RebindProxyAsync(AppleAnisetteClient anisette,string proxyAddress,CancellationToken token)
+    {
+        await gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var identity=anisette.Store.LoadOrCreate(Slot);
+            var route=PublicHeadersThroughProxy?AppleProxyRoute.Parse(proxyAddress):null;
+            headers=await anisette.GetHeadersAsync(Slot,identity,route,token).ConfigureAwait(false);
+            ProxyAddress=proxyAddress;stamp=Stopwatch.GetTimestamp();uses=0;
+        }
+        finally{gate.Release();}
     }
 }
 
@@ -206,7 +219,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier
         // Provisioning/header failures are environment problems, never account verdicts.
         if (error is InvalidOperationException)
             return new AccountVerificationResult(AccountOutcome.Timeout,
-                Evidence: new VerificationEvidence(null, "ANISETTE", "未执行", "注入环境不可用（Anisette provisioning 或公共头失败）。"));
+                RetireDevice:true,Evidence: new VerificationEvidence(null, "ANISETTE", "未执行", "注入环境不可用（Anisette provisioning 或公共头失败）。"),Retryable:true);
         var verdict = AppleVerdict.FromTransport(error);
         return new AccountVerificationResult(verdict.Outcome,
             Evidence: new VerificationEvidence(null, verdict.Code, "未执行", verdict.Detail), Retryable: verdict.Outcome==AccountOutcome.Timeout);
@@ -223,7 +236,8 @@ public sealed class AppleGsaVerifier : IAccountVerifier
             _ => "NET_HTTP"
         };
         return new AccountVerificationResult(AccountOutcome.Timeout,
-            Evidence: new VerificationEvidence(status, kind, "未执行", $"HTTP {status}；未获得 Apple 业务结论。"), Retryable: status is 407 or 429 or >=500);
+            Evidence: new VerificationEvidence(status, kind, "未执行", $"HTTP {status}；未获得 Apple 业务结论。"), Retryable: status is 407 or 429 or >=500,
+            Recovery:status==503?RecoveryAction.ReplaceIpAndDevice:RecoveryAction.None);
     }
 
     private static AccountVerificationResult Result(AccountOutcome outcome, string code, string detail, int status, string? appleMessage = null)

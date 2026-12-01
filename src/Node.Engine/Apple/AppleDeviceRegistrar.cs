@@ -50,7 +50,9 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar
         var slot = ResolveSlot(request.WorkerSlot);
         var identity = anisette.Store.LoadOrCreate(slot);
         var route = request.PublicHeadersThroughProxy ? AppleProxyRoute.Parse(request.ProxyAddress) : null;
-        var headers = await anisette.GetHeadersAsync(slot, identity, route, token).ConfigureAwait(false);
+        var headers = request.Stages is null
+            ? await anisette.GetHeadersAsync(slot, identity, route, token).ConfigureAwait(false)
+            : await request.Stages.RunAsync("设备注册/公共头",ct=>anisette.GetHeadersAsync(slot,identity,route,ct),token).ConfigureAwait(false);
         return new RegisteredDevice(identity.DeviceId, DateTimeOffset.UtcNow,
             new AppleDeviceContext(slot, identity.Profile, headers, Stopwatch.GetTimestamp(), request.ProxyAddress,
                 request.PublicHeadersThroughProxy, request.PublicHeaderReuse),
@@ -61,6 +63,16 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar
     {
         // The slot identity is persisted on purpose: a healthy device is reused, not rotated.
         token.ThrowIfCancellationRequested();
+        return Task.CompletedTask;
+    }
+
+    public Task RebindProxyAsync(RegisteredDevice device,string proxyAddress,CancellationToken token)
+        =>device.State is AppleDeviceContext context?context.RebindProxyAsync(anisette,proxyAddress,token):Task.CompletedTask;
+
+    public Task DeleteAsync(RegisteredDevice device,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if(device.State is AppleDeviceContext context)anisette.Store.Delete(context.Slot);
         return Task.CompletedTask;
     }
 }
