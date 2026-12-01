@@ -23,9 +23,9 @@ internal static class RequestStageTests
         {
             var (lab,ready)=Workspace(new Registrar(1,1),new Verifier(2,1,2));using(lab){var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=1,ProxyTimeoutSeconds=1}).Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();Check(done.State=="Completed"&&row.Status=="Timeout"&&row.HttpStatus is null&&row.BusinessCode=="STAGE_TIMEOUT"&&row.TimeoutDetail.Contains("验证/第二步")&&row.TimeoutDetail.Contains("1秒")&&done.DeviceUsesStarted==1,"timeout evidence and use retained");}
         });
-        yield return ("Registration stage timeout consumes no account and reports exact phase",async()=>
+        yield return ("Registration stage timeout isolates one row, discards its device and keeps the task alive",async()=>
         {
-            var (lab,ready)=Workspace(new Registrar(2,1,2),new Verifier(1,1));using(lab){var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,Concurrency=1,ProxyTimeoutSeconds=1}).Id);Check(done.State=="Failed"&&done.RowsCommitted==0&&done.DeviceUsesStarted==0&&done.DeviceRegistering==0&&done.DeviceLeased==0&&done.Error.Contains("注册/第二步"),"registration failure is not an account/password result");}
+            var registrar=new Registrar(2,1,2);var (lab,ready)=Workspace(registrar,new Verifier(1,1));using(lab){var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,Concurrency=1,ProxyTimeoutSeconds=1,ProxyRetryCount=0}).Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();Check(done.State=="Completed"&&done.RowsCommitted==1&&done.Counts["Timeout"]==1&&done.DeviceUsesStarted==0&&done.DeviceRegistering==0&&done.DeviceLeased==0,"one registration timeout must not fail the whole task");Check(row.BusinessCode=="STAGE_TIMEOUT"&&row.TimeoutDetail.Contains("注册/第二步")&&registrar.Discarded==1,"timed-out slot is deleted and the exact phase is retained");}
         });
     }
     private static void Check(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
@@ -40,11 +40,13 @@ internal static class RequestStageTests
     private static string Name(string prefix,int step)=>prefix+(step==2?"第二步":"步骤"+step);
     private sealed class Registrar(int count,int delay,int slow=0):IDeviceRegistrar
     {
+        public int Discarded;
         public async Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request,CancellationToken token)
         {
             var stages=request.Stages??throw new InvalidOperationException("missing request stages");for(var i=1;i<=count;i++)await stages.RunAsync(Name("注册/",i),ct=>Task.Delay(i==slow?2000:delay,ct),token);return new("fixture-device",DateTimeOffset.UtcNow);
         }
         public Task RetireAsync(RegisteredDevice device,CancellationToken token)=>Task.CompletedTask;
+        public Task DiscardRegistrationAsync(DeviceRegistrationRequest request,CancellationToken token){Interlocked.Increment(ref Discarded);return Task.CompletedTask;}
     }
     private sealed class Verifier(int count,int delay,int slow=0):IAccountVerifier
     {

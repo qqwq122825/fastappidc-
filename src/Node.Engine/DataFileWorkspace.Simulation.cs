@@ -324,11 +324,6 @@ public sealed partial class DataFileWorkspace
             {
                 return await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,proxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse),options.DeviceMaxUses,token);
             }
-            catch(Exception error)
-            {
-                if(error is RequestStageTimeoutException timeout)Interlocked.CompareExchange(ref registrationTimeout,timeout,null);
-                throw;
-            }
             finally{RecordStage("DevicePrepare",started);RecordStage("DevicePoolWarmup",started);PublishPool();}
         }
         async Task<ExpiringProxyPool.Lease?> AcquireVerifiedProxyAsync(long row,int attempt,string reason)
@@ -357,9 +352,9 @@ public sealed partial class DataFileWorkspace
             }
             throw new IOException("代理池中没有可用的 SOCKS5 入口。",last);
         }
-        async Task Worker(int slot,DevicePool.Lease? prepared,ExpiringProxyPool.Lease? workerProxy)
+        async Task Worker(int slot,DevicePool.Lease? prepared,ExpiringProxyPool.Lease? workerProxy,RequestStageTimeoutException? preparedTimeout=null)
         {
-            DevicePool.Lease? held=prepared;var deviceCatalogId=0;var workerProxyAddress=workerProxy?.Value.Address??"";
+            DevicePool.Lease? held=prepared;var deviceCatalogId=0;var workerProxyAddress=workerProxy?.Value.Address??"";var pendingRegistrationTimeout=preparedTimeout;
             async ValueTask ReleaseDevice()
             {
                 var released=held;var catalog=deviceCatalogId;held=null;deviceCatalogId=0;if(released is null)return;
@@ -370,6 +365,36 @@ public sealed partial class DataFileWorkspace
                 if(job.Devices is null)return;
                 held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,workerProxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse),options.DeviceMaxUses,token);
                 deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,token);
+            }
+            async Task<RequestStageTimeoutException?> EnsureDeviceForRow(long row,RequestStageTimeoutException? initial)
+            {
+                if(job.Devices is null)return null;
+                var last=initial;var firstAttempt=initial is null?0:1;
+                for(var attempt=firstAttempt;attempt<=options.ProxyRetryCount;attempt++)
+                {
+                    var deviceStarted=Stopwatch.GetTimestamp();
+                    try
+                    {
+                        if(options.UseProxyFlow&&workerProxy is null)
+                        {
+                            workerProxy=await AcquireVerifiedProxyAsync(row,attempt+1,"RegistrationRetry");
+                            workerProxyAddress=workerProxy?.Value.Address??"";
+                        }
+                        await ReleaseDevice();
+                        held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,workerProxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse),options.DeviceMaxUses,token);
+                        deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,token);
+                        return null;
+                    }
+                    catch(RequestStageTimeoutException error)when(!token.IsCancellationRequested)
+                    {
+                        last=error;
+                        if(trace is not null)await trace.Writer.WriteAsync(new(row,attempt+1,DateTimeOffset.UtcNow,"DeviceRegistration",workerProxy?.Value.Address??"","STAGE_TIMEOUT",attempt<options.ProxyRetryCount,Stopwatch.GetElapsedTime(deviceStarted).TotalMilliseconds),CancellationToken.None);
+                        if(workerProxy is not null){job.LivePool!.Evict(workerProxy);workerProxy.Dispose();workerProxy=null;workerProxyAddress="";}
+                        if(attempt>=options.ProxyRetryCount)return last;
+                    }
+                    finally{RecordStage("DeviceLease",deviceStarted);PublishPool();}
+                }
+                return last;
             }
             async Task RotateProxyAsync(bool deleteDevice,long row,int attempt,string reason)
             {
@@ -404,13 +429,12 @@ public sealed partial class DataFileWorkspace
                         if(accountSuccess is not null&&item.AccountKey is { } key&&accountSuccess.FindSuccess(key) is var known&&known>0){await output.Writer.WriteAsync(Skip(item),token);continue;}
                         if(job.Devices is not null&&(held is null||!held.CanUse))
                         {
-                            var deviceStarted=Stopwatch.GetTimestamp();
-                            try
+                            var registrationFailure=await EnsureDeviceForRow(item.Row,pendingRegistrationTimeout);pendingRegistrationTimeout=null;
+                            if(registrationFailure is not null)
                             {
-                                await ReleaseDevice();held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,workerProxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse),options.DeviceMaxUses,token);
-                                deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,token);
+                                result=item with{Status=10,Reason=2,Evidence=new(null,"STAGE_TIMEOUT","未执行","设备注册/公共头超时",registrationFailure.Message,verifier is MockAccountVerifier)};
+                                await output.Writer.WriteAsync(result,token);continue;
                             }
-                            finally { RecordStage("DeviceLease",deviceStarted); }
                         }
                         if(held is not null)await held.WaitUntilReadyAsync(token);
                         await WaitForResumeAsync(job,token);
@@ -498,18 +522,18 @@ public sealed partial class DataFileWorkspace
         }
         async Task PreparedWorker(int slot)
         {
-            ExpiringProxyPool.Lease? route=null;DevicePool.Lease? prepared=null;
+            ExpiringProxyPool.Lease? route=null;DevicePool.Lease? prepared=null;RequestStageTimeoutException? preparedTimeout=null;
             try
             {
                 route=await AcquireVerifiedProxyAsync(0,1,"InitialBind");
-                for(var setupAttempt=0;;setupAttempt++)
+                try{prepared=await PrepareDevice(slot,route?.Value.Address??"");}
+                catch(RequestStageTimeoutException error)when(!token.IsCancellationRequested)
                 {
-                    try{prepared=await PrepareDevice(slot,route?.Value.Address??"");break;}
-                    catch(RequestStageTimeoutException)when(!token.IsCancellationRequested&&setupAttempt<Math.Max(1,options.ProxyRetryCount))
-                    {if(route is not null){job.LivePool!.Evict(route);route.Dispose();}route=await AcquireVerifiedProxyAsync(0,setupAttempt+2,"RegistrationTimeout");}
+                    preparedTimeout=error;
+                    if(route is not null){job.LivePool!.Evict(route);route.Dispose();route=null;}
                 }
                 var handoff=prepared;prepared=null;
-                var handoffRoute=route;route=null;await Worker(slot,handoff,handoffRoute);
+                var handoffRoute=route;route=null;await Worker(slot,handoff,handoffRoute,preparedTimeout);
             }
             catch{failure.Cancel();throw;}
             finally{if(prepared is not null)await prepared.DisposeAsync();route?.Dispose();}

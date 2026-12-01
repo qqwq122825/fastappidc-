@@ -18,6 +18,7 @@ public interface IDeviceRegistrar
     Task RetireAsync(RegisteredDevice device, CancellationToken token);
     Task RebindProxyAsync(RegisteredDevice device,string proxyAddress,CancellationToken token)=>Task.CompletedTask;
     Task DeleteAsync(RegisteredDevice device,CancellationToken token)=>RetireAsync(device,token);
+    Task DiscardRegistrationAsync(DeviceRegistrationRequest request,CancellationToken token)=>Task.CompletedTask;
 }
 public enum AccountOutcome { PasswordCorrect, PasswordIncorrect, NotActivated, Locked, TwoFactor, NotExists, Timeout, Other }
 public sealed record AccountCredentials(string Account, string Password){public override string ToString()=>"AccountCredentials [redacted]";}

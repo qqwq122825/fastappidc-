@@ -75,4 +75,11 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar
         if(device.State is AppleDeviceContext context)anisette.Store.Delete(context.Slot);
         return Task.CompletedTask;
     }
+
+    public Task DiscardRegistrationAsync(DeviceRegistrationRequest request,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        anisette.Store.Delete(ResolveSlot(request.WorkerSlot));
+        return Task.CompletedTask;
+    }
 }

@@ -59,7 +59,14 @@ public sealed class DevicePool
                     registered++;leased++;accepted=true;transferring=true;return new(this,new Entry(created,useLimit));
                 }
             }
-            catch{lock(sync)failed++;throw;}
+            catch
+            {
+                lock(sync)failed++;
+                using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try{await registrar.DiscardRegistrationAsync(request,cleanup.Token).WaitAsync(cleanup.Token);}
+                catch{lock(sync)cleanupFailed++;}
+                throw;
+            }
             finally{lock(sync)registering--;if(created is not null&&!accepted)await RetireQuietlyAsync(created);}
         }
         finally{if(!transferring)permits.Release();}
