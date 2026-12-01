@@ -7,9 +7,9 @@ public sealed partial class DataFileWorkspace
     private readonly IDeviceRegistrar registrar;
     private readonly IAccountVerifier verifier;
     private readonly Dictionary<string,DevicePool> devicePools=[];
-    private DevicePool DevicePoolFor(string owner,int concurrency)
+    private DevicePool DevicePoolFor(string owner,int concurrency,int cooldownSeconds)
     {
-        lock(sync){if(!devicePools.TryGetValue(owner,out var pool))devicePools[owner]=pool=new(registrar);pool.Configure(concurrency);return pool;}
+        lock(sync){if(!devicePools.TryGetValue(owner,out var pool))devicePools[owner]=pool=new(registrar);pool.Configure(concurrency,TimeSpan.FromSeconds(cooldownSeconds));return pool;}
     }
     private void PublishDevices(Job job)
     {

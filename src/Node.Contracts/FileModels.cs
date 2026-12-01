@@ -25,6 +25,7 @@ public sealed record DataFileView
     public int DeviceIndexVersion { get; init; }
     public int VerificationEvidenceVersion { get; init; }
     public int DeviceMaxUses { get; init; }
+    public int DeviceCooldownMs { get; init; }
     public int DeviceIdle { get; init; }
     public int DeviceLeased { get; init; }
     public int DeviceRegistering { get; init; }
@@ -154,6 +155,7 @@ public sealed record FileSimulationRequest
     // Main UIs always enable this. False preserves low-level legacy I/O fixtures.
     public bool UseDevicePool { get; init; }
     public int DeviceMaxUses { get; init; } = 15;
+    public int DeviceCooldownSeconds { get; init; } = 3;
     public bool DebugMode { get; init; }
     // Main UI always60s; short values are available only for finite offline fixtures.
     public int ProxyTtlSeconds { get; init; } = 60;

@@ -16,6 +16,7 @@ public sealed partial class DataFileWorkspace
         // This budget applies only to the local simulator, not the proxy concurrency setting.
         if (options.Concurrency is < 1 or > 8192 || options.DelayMs is < 0 or > 60000 || options.MinDelayMs is < 1 or > 60000 || options.MaxDelayMs < options.MinDelayMs || options.MaxDelayMs > 60000 || options.SuccessPercent is < 0 or > 100)
             throw new ArgumentException("Mock concurrency 1..8192, delay 1..60000ms, success 0..100%.");
+        if(options.DeviceCooldownSeconds is <0 or >3600)throw new ArgumentException("设备冷却秒数必须为0..3600，0表示关闭。");
         if(options.DeviceMaxUses<1)throw new ArgumentException("设备使用次数必须为正整数。");
         if(options.ProxyTtlSeconds is <1 or >3600)throw new ArgumentException("IP TTL无效。");
         if (options.ProxyTimeoutSeconds is < 1 or > 60 || options.ProxyRetryCount is < 0 or > 5) throw new ArgumentException();
@@ -36,7 +37,7 @@ public sealed partial class DataFileWorkspace
                 livePool=new(target,options.ProxyTtlSeconds);livePool.Merge(selected.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),livePool.Timestamp-(long)(Math.Max(0,options.InitialProxyAgeMs)/1000d*TimeProvider.System.TimestampFrequency));
             }
             var job = new Job { Owner = owner, Folder = folder, SourcePath = source.SourcePath, ModifiedTicks = source.ModifiedTicks,
-                Devices=options.UseDevicePool?DevicePoolFor(owner,options.Concurrency):null,
+                Devices=options.UseDevicePool?DevicePoolFor(owner,options.Concurrency,options.DeviceCooldownSeconds):null,
                 Cancellation = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token), LivePool=livePool,Refill=refill, ProxyNodes = options.UseProxyFlow ? proxyNodes!.Select(p => p with { }).ToList() : [],
                 View = new() { UseDevicePool=options.UseDevicePool,DeviceIndexVersion=options.UseDevicePool?1:0,VerificationEvidenceVersion=(options.UseDevicePool||verifier is not MockAccountVerifier)?1:0,DeviceMaxUses=options.UseDevicePool?options.DeviceMaxUses:0,Id = id, Name = source.View.Name, Source = source.View.Source, State = "Running",CreatedUtc=created.ToString("O"),ResultDirectory=relative, Mode = options.UseProxyFlow ? "ProxyGreetingMock_NoConnectTarget_NoGoogle" : "LocalMock_AccountPassword_NoNetwork", ProxyFlow = options.UseProxyFlow, ProxyNodeCount = options.UseProxyFlow ? proxyNodes!.Count : 0,
                     ProxyActiveNodeCount=plan?.ActiveNodes??0,ProxySlotsPerNodeMin=plan?.Minimum??0,ProxySlotsPerNodeMax=plan?.Maximum??0,ProxyAssignmentVersion=options.UseProxyFlow?2:0,DebugMode=options.DebugMode,ProxyTtlSeconds=options.ProxyTtlSeconds,ProxyPoolTarget=livePool?.Target??0,ProxyPoolAvailable=livePool?.Snapshot().Available??0,
@@ -44,6 +45,7 @@ public sealed partial class DataFileWorkspace
                     MockDelayMs = options.DelayMs, MockMinDelayMs = options.DelayMs > 0 ? options.DelayMs : options.MinDelayMs, MockMaxDelayMs = options.DelayMs > 0 ? options.DelayMs : options.MaxDelayMs, MockSuccessPercent = options.SuccessPercent, MockSeed = options.Seed, RowFormatValidation=options.ValidateRowFormat, QueueCapacity = options.Concurrency * 2,
                     ProcessorCount = Environment.ProcessorCount } };
             job.DeviceBaseline=job.Devices?.Snapshot();
+            job.View=job.View with{DeviceCooldownMs=job.Devices?.CooldownMilliseconds??0};
             lock (sync) { jobs[owner + ":" + id] = job; Save(job); Store(Path.Combine(OwnerRoot(owner), "current.json"), id); }
             _ = Task.Run(() => SimulateAsync(job, options)); return job.View;
         }
@@ -260,6 +262,7 @@ public sealed partial class DataFileWorkspace
                         await ReleaseDevice();held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot),options.DeviceMaxUses,token);
                         deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,token);
                     }
+                    if(held is not null)await held.WaitUntilReadyAsync(token);
                     await WaitForResumeAsync(job,token);
                     if(!input.Reader.TryRead(out var received))continue;
                     var item=received with{DeviceIndex=deviceCatalogId,DeviceUsed=held?.Used??0,DeviceLimit=held is null?0:options.DeviceMaxUses};var result=item.Status==0?item:item with{Status=11,Reason=(byte)(item.Status==6?6:item.Status+2)};
@@ -280,8 +283,11 @@ public sealed partial class DataFileWorkspace
                                     do{prior=Volatile.Read(ref scheduledMin);if(prior<=delay)break;}while(Interlocked.CompareExchange(ref scheduledMin,delay,prior)!=prior);
                                     do{prior=Volatile.Read(ref scheduledMax);if(prior>=delay)break;}while(Interlocked.CompareExchange(ref scheduledMax,delay,prior)!=prior);
                                     await WaitForResumeAsync(job,token);stage="AccountVerification";begin=Stopwatch.GetTimestamp();
+                                    token.ThrowIfCancellationRequested();
                                     if(held is not null){item=item with{DeviceUsed=held.BeginUse()};Interlocked.Increment(ref job.DeviceUses);}
-                                    var verification=await verifier.VerifyAsync(new(new(job.SourcePath,item.Row,item.Offset,item.Length),held?.Device,lease?.Value.Address??"",delay,options.Seed,options.SuccessPercent),token);
+                                    AccountVerificationResult verification;
+                                    try{verification=await verifier.VerifyAsync(new(new(job.SourcePath,item.Row,item.Offset,item.Length),held?.Device,lease?.Value.Address??"",delay,options.Seed,options.SuccessPercent),token);}
+                                    finally{held?.CompleteUse();}
                                     Interlocked.Add(ref waitTicks,Stopwatch.GetTimestamp()-begin);Interlocked.Increment(ref waits);
                                     if(verification.RetireDevice)held?.Invalidate();
                                     await WaitForResumeAsync(job,token);var outcome=Array.IndexOf(Categories,verification.Outcome.ToString());if(outcome<4)throw new InvalidOperationException("Verifier returned invalid outcome.");result=item with{Status=outcome,Reason=(byte)(outcome==11?8:0),Evidence=verification.Evidence};

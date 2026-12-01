@@ -75,7 +75,7 @@ try:
     print('Host readiness ' + json.dumps({'url': local, 'pid': ready['pid'], 'httpPort': http_port}), flush=True)
     page_code, page_html = request(local + '/')
     check(page_code == 200, 'embedded HTML served by packaged EXE')
-    check(('SOCKS5' in page_html and ('id="mockProxyFlow"' in page_html or '<option value="2">SOCKS5</option>' in page_html)) and '<option value="1">HTTP CONNECT</option>' not in page_html,
+    check(('id="mockProxyFlow"' in page_html or '<option value="2">SOCKS5</option>' in page_html) and '<option value="1">HTTP CONNECT</option>' not in page_html,
           'packaged HTML offers SOCKS5 nodes only, no HTTP proxy option')
     check('poolTextForm' not in page_html and 'poolUseButton' not in page_html, 'packaged primary UI contains no manual-text or node-picking controls')
     check("window.confirm('此 HTTP API" not in page_html, 'packaged web Test action has no extra HTTP plaintext confirmation')

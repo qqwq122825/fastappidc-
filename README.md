@@ -1,3 +1,11 @@
+# 最新：可调设备冷却（2026-12-01）
+
+设备次数下方新增“设备冷却 / 秒（0关闭）”，默认3、整数0..3600；开始任务时锁定参数，原生/HTML同步。每次验证结束（含失败）后同设备冷却；异步等待不阻塞其他设备。终止取消等待，归还后不携带剩余冷却，但保留使用次数；暂停持有且不派发。
+
+77/77单元、81/81API、网页回归及真实间隔测试通过。EXE：`D:\c#gsa\artifacts\device-cooldown-win-x64\NodeController.exe`，SHA256 `061b23bf2da735f4de8c78c17349378191e7d3523876b34f0e707f32a0cb87e9`。覆盖原运行目录并保留data，先关闭旧窗口。既有慢下载锁/历史导出缓存问题未修改。接口交接见VERIFICATION_MODULES.txt。
+
+---
+
 # 最新界面调整（2026-12-01）
 
 已去掉原生顶栏“数据模拟校验 · SOCKS5”和“隐藏链接”勾选框；网页同步去掉D图标、标题、SOCKS5标签以及显示/隐藏按钮。API保持明文。验证逻辑不变。73/73单元测试和网页回归通过。新版：`D:\c#gsa\artifacts\ui-clean-win-x64\NodeController.exe`，SHA256 `581e312c7609b1401400da42161e298aba4751e6c00d7202317e35562f47bc8a`。旧EXE正在运行，未强制关闭/覆盖；升级关闭旧版后覆盖原运行目录并保留data。
@@ -10,7 +18,7 @@ Windows / C# / .NET 10。当前功能：数据流式模拟、SOCKS5握手、1000
 
 ## 当前版本入口
 
-- 程序：`D:/c#gsa/artifacts/ui-clean-win-x64/NodeController.exe`
+- 程序：`D:/c#gsa/artifacts/device-cooldown-win-x64/NodeController.exe`
 - 分发包：`D:/c#gsa/artifacts/NodeController-server-win-x64.zip`
 - 最新项目状态：`D:/c#gsa/CURRENT_PROJECT.md`
 - 历史存储说明：`D:/c#gsa/artifacts/HISTORY_STORAGE_DESIGN.txt`
@@ -24,7 +32,7 @@ Windows / C# / .NET 10。当前功能：数据流式模拟、SOCKS5握手、1000
 |---|---|---|
 | src / tests / scripts / fixtures | 源码、测试、构建与合成夹具 | 是 |
 | 根目录文档、solution及构建配置 | 方案、状态与开发入口 | 是 |
-| artifacts/ui-clean-win-x64 | 当前唯一推荐运行版本及其数据 | 否 |
+| artifacts/device-cooldown-win-x64 | 当前唯一推荐运行版本及其数据 | 否 |
 | artifacts/archive | 合并的旧日志及保留的旧版运行数据 | 否 |
 | artifacts/transaction | 已验证交付包、补丁、证据及回滚基线依赖 | 否 |
 | .dotnet / .nuget / bin / obj | SDK、依赖、可重建编译缓存 | 否 |

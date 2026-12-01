@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts\ui-clean-win-x64'))
+param([string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts\device-cooldown-win-x64'))
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)

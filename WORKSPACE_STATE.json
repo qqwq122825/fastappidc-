@@ -2,17 +2,19 @@
   "active_object": "D:\\c#gsa",
   "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
   "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
-  "current_task": "P1-A.UI_TRIM_HEADER_HIDE_LINK",
-  "last_confirmed_result": "Native top brand and hide-link checkbox removed; web D/title/SOCKS5 chip and hide-link toggle/handler removed. API stays plaintext.73/73 unit tests and web regression PASS; actual EXE HTML/native fixture checked. Baseline visible / modified absent / rollback visible; restored hash exact. Original running EXE left untouched.",
-  "next_executable_action": "User closes existing EXE and replaces it from ui-clean-win-x64, preserving original data folder. Known preexisting download-lock/export-cache IO issues remain open.",
+  "current_task": "P1-A.DEVICE_COOLDOWN_CONFIGURABLE",
+  "last_confirmed_result": "DeviceCooldownSeconds request0..3600 default3; native/web editable numeric input, locked while running; per-device completion->monotonic async wait->next verification.77/77 unit and81/81API plus web regression PASS. Real default gap3002.517ms, configured1s1002.941ms,0s1.377ms; cancel while cooling305.475ms, no next account consumed; next task has no remaining cooldown, usage preserved. Baseline no cooldown / modified cooldown / rollback no cooldown, exact restored SHA.",
+  "next_executable_action": "User closes old EXE and replaces it from device-cooldown-win-x64 in original runtime directory, preserving data. Preexisting download-lock/export-cache issues remain open.",
   "input_paths": [
+    "D:\\c#gsa\\src\\Node.Engine\\Verification\\DevicePool.cs",
     "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.Simulation.cs",
-    "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.History.cs",
-    "D:\\c#gsa\\src\\Node.Host\\LauncherForm.History.cs"
+    "D:\\c#gsa\\src\\Node.Contracts\\FileModels.cs",
+    "D:\\c#gsa\\src\\Node.Host\\LauncherForm.Files.cs",
+    "D:\\c#gsa\\src\\Node.Host\\wwwroot\\file-io.js"
   ],
-  "acceptance_event": "Dated task directories created on start; history readonly results reopen after restart; clear scoped data only; same four roles rebuilt and reopened",
+  "acceptance_event": "Native/web input sends chosen seconds; same-device default3s and configured0/1s observed; cancel stops wait without consuming next account or carrying cooldown; rollback restores pristine SHA; stable four roles reopened.",
   "runtime_activation": "Own preview33892 stopped; all probe subprocesses exited normally; user native windows untouched",
-  "modified_exe_sha256": "581e312c7609b1401400da42161e298aba4751e6c00d7202317e35562f47bc8a",
+  "modified_exe_sha256": "061b23bf2da735f4de8c78c17349378191e7d3523876b34f0e707f32a0cb87e9",
   "roles": [
     "D:\\c#gsa\\artifacts\\transaction\\MODIFIED_FILE.zip",
     "D:\\c#gsa\\artifacts\\transaction\\DIFF_FILE.patch",
@@ -54,7 +56,7 @@
   },
   "server_package": "D:\\c#gsa\\artifacts\\NodeController-server-win-x64.zip",
   "packaging_script": "D:\\c#gsa\\scripts\\Package-Server.ps1",
-  "server_package_sha256": "6bd53175c705fccb96decbf7d7d3012c9fa5cb270bb57ad1fe646ecb8e534804",
+  "server_package_sha256": "cce2505929fba553a5b54ac16b0741bb211ef3066a9b3fcdfb991c91b3cd679f",
   "user_screenshot_evidence": "User images show partial Google HTTP200+independent exits, Google200+exit failure, and several ~5000ms failures with concurrency200; not a complete batch/PID/hash acceptance record. This turn made no real provider or Google requests.",
   "server_ready_contract": {
     "api_display": "plaintext by default",
@@ -371,7 +373,7 @@
   },
   "device_pool_contract": {
     "status": "IMPLEMENTED_LOCAL_VERIFIED",
-    "exe": "D:\\c#gsa\\artifacts\\ui-clean-win-x64\\NodeController.exe",
+    "exe": "D:\\c#gsa\\artifacts\\device-cooldown-win-x64\\NodeController.exe",
     "deviceMaxUsesDefault": 15,
     "registration": "worker rents first; otherwise cancellable mock1..3s random baseid",
     "lease": "exclusive sticky per worker; returned on EOF/cancel only after verifier exits; usage preserved across tasks",
@@ -399,7 +401,8 @@
     "knownOpenIoIssues": [
       "Slow downloads still hold the preexisting global file request lock.",
       "History deletion still leaves preexisting export caches/tickets."
-    ]
+    ],
+    "cooldown": "Configurable0..3600seconds default3, completion-based, monotonic per-device; cancel/EOF return clears cooldown, not usage."
   },
   "ui_trim": {
     "baseline": {
@@ -436,5 +439,65 @@
     "webRegression": true,
     "scope": "UI only: remove native top title and hide-link checkbox; remove web brand D/title/SOCKS5 and hide-link button/handler. Verification semantics unchanged. Baseline native fields unavailable in old contract; baseline and rollback screenshots retained for visual inspection."
   },
-  "current_exe": "D:\\c#gsa\\artifacts\\ui-clean-win-x64\\NodeController.exe"
+  "current_exe": "D:\\c#gsa\\artifacts\\device-cooldown-win-x64\\NodeController.exe",
+  "device_cooldown": {
+    "baseline": {
+      "deviceCooldownMs": 0,
+      "sameDeviceCompletionGapMs": 1.177,
+      "sameDeviceUsage": [
+        1,
+        2
+      ],
+      "externalRequests": 0,
+      "work": "D:\\c#gsa\\artifacts\\device-cooldown-u_svheev"
+    },
+    "modified": {
+      "deviceCooldownMs": 3000,
+      "sameDeviceCompletionGapMs": 3002.5170000000003,
+      "sameDeviceUsage": [
+        1,
+        2
+      ],
+      "externalRequests": 0,
+      "work": "D:\\c#gsa\\artifacts\\device-cooldown-6lja5g54",
+      "cancelDuringCooldownMs": 305.47479999950156,
+      "cancelConsumesNoNextAccount": true,
+      "nextTaskMs": 1406.7417999904137,
+      "nextTaskUsage": 4,
+      "stopClearsCooldownButPreservesUses": true,
+      "configuredSeconds": {
+        "0": {
+          "metadataMs": 0,
+          "sameDeviceGapMs": 1.377
+        },
+        "1": {
+          "metadataMs": 1000,
+          "sameDeviceGapMs": 1002.941
+        }
+      },
+      "invalidBoundsRejected": true,
+      "nativeAndWebInputDefault3": true
+    },
+    "rollback": {
+      "deviceCooldownMs": 0,
+      "sameDeviceCompletionGapMs": 3.7239999999999998,
+      "sameDeviceUsage": [
+        1,
+        2
+      ],
+      "externalRequests": 0,
+      "work": "D:\\c#gsa\\artifacts\\device-cooldown-i11qzbu9"
+    },
+    "baselineExeSha256": "581e312c7609b1401400da42161e298aba4751e6c00d7202317e35562f47bc8a",
+    "modifiedExeSha256": "061b23bf2da735f4de8c78c17349378191e7d3523876b34f0e707f32a0cb87e9",
+    "restoredExeSha256": "581e312c7609b1401400da42161e298aba4751e6c00d7202317e35562f47bc8a",
+    "unitTests": 77,
+    "apiTests": 81,
+    "webRegression": true,
+    "knownOpenIoIssues": [
+      "Slow download still holds preexisting global file request lock.",
+      "History deletion still leaves preexisting export caches/tickets."
+    ],
+    "scope": "Per-device async cooldown during running validation only; configurable integer0..3600seconds, default3,0disabled. Starts after verifier completes including exceptions. Stop cancels wait and return clears cooldown while preserving usage. No real device/account requests.10GiB regression explicitly cooldown0 and1ms delay, finite4s, not full validation throughput."
+  }
 }

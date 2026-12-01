@@ -17,6 +17,7 @@ internal sealed partial class LauncherForm
     private readonly Label proxyPoolInfo = new() { Text = "IP池：每批请求1000个入口，首批即用；并发平均分配到入口，同一IP可同时多路使用。", AutoSize = true, MaximumSize = new Size(285,0), ForeColor=Color.SlateGray };
     private readonly NumericUpDown mockConcurrency = new() { Minimum = 1, Maximum = 8192, Value = 2000, Width = 120, AccessibleName = "并发数" };
     private readonly NumericUpDown deviceMaxUses=new(){Minimum=1,Maximum=int.MaxValue,Value=15,Width=120,AccessibleName="设备次数"};
+    private readonly NumericUpDown deviceCooldownSeconds=new(){Minimum=0,Maximum=3600,Value=3,Width=120,AccessibleName="设备冷却 / 秒（0关闭）"};
     private bool fileStarting;
     private ProgressBar fileProcessBar => runProgress;
     private ProgressBar fileExportBar => runProgress;
@@ -43,7 +44,7 @@ internal sealed partial class LauncherForm
         add(new Label { Text = "数据文件", AutoSize = true, ForeColor = Color.SlateGray }, 20);
         add(openDataFile, 7); add(dataDropZone, 6); add(dataFileInfo, 5);
         add(new Label { Text = "并发数", AutoSize = true }, 14); add(mockConcurrency, 5);
-        add(new Label{Text="设备次数",AutoSize=true},10);add(deviceMaxUses,5);
+        add(new Label{Text="设备次数",AutoSize=true},10);add(deviceMaxUses,5);add(new Label{Text="设备冷却 / 秒（0关闭）",AutoSize=true},10);add(deviceCooldownSeconds,5);
         openDataFile.Click += async (_, _) =>
         {
             using var picker = new OpenFileDialog { Filter = "TXT 数据文件|*.txt", Multiselect = false, Title = "选择本地数据文件（原位只读）" };
@@ -60,7 +61,7 @@ internal sealed partial class LauncherForm
             await SaveSettingsAsync(false);
             operationResult.Text = "正在提取首批IP；返回后立即共享给全部并发，不等待等量IP…";
             currentDataFile = await ApiAsync<DataFileView>("/files/" + currentDataFile.Id + "/simulate", HttpMethod.Post,
-                new FileSimulationRequest { Concurrency = (int)mockConcurrency.Value, UseProxyFlow = true, ValidateRowFormat=false,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 });
+                new FileSimulationRequest { Concurrency = (int)mockConcurrency.Value, UseProxyFlow = true, ValidateRowFormat=false,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 });
             if(currentDataFile is not null)operationResult.Text=FilePhaseText(currentDataFile);
             dataPage = 1; fileRowsStamp = ""; await PollDataFileAsync();
         }
@@ -83,7 +84,7 @@ internal sealed partial class LauncherForm
         try
         {
             var view = await ApiAsync<DataFileView>("/files/current"); if (view is null || expected != baseUrl || inputEpoch!=fileSelectionEpoch || IsDisposed || Disposing) return;
-            if(view.UseDevicePool&&view.State=="Running")deviceMaxUses.Value=Math.Clamp(view.DeviceMaxUses,1,int.MaxValue);
+            if(view.UseDevicePool&&view.State=="Running"){deviceMaxUses.Value=Math.Clamp(view.DeviceMaxUses,1,int.MaxValue);deviceCooldownSeconds.Value=Math.Clamp(view.DeviceCooldownMs/1000,0,3600);}
             var changed = currentDataFile?.Id != view.Id; currentDataFile = view;
             if (changed) { dataPage = 1; fileRowsStamp = ""; SetResultsView(true); }
             if (!dataResultsView) return;
