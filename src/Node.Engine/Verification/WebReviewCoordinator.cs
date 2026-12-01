@@ -8,14 +8,15 @@ public sealed class WebReviewCoordinator(IWebReviewVerifier reviewer)
     public static bool Required(AccountVerificationResult primary)
         =>string.Equals(primary.Au,TriggerAu,StringComparison.Ordinal);
 
-    public async Task<AccountVerificationResult> ReviewAsync(AccountVerificationRequest request,AccountVerificationResult primary,CancellationToken token)
+    public async Task<AccountVerificationResult> ReviewAsync(WebReviewRequest request,CancellationToken token)
     {
+        var primary=request.Primary;
         token.ThrowIfCancellationRequested();if(!Required(primary))return primary;
         var evidence=primary.Evidence??new VerificationEvidence();
         var label="复核失败";var detail="Web复核失败，仍需二次验证。";var timeout=evidence.TimeoutDetail;var simulated=evidence.IsSimulated;
         try
         {
-            var reviewed=await reviewer.ReviewAsync(new(request,primary),token);
+            var reviewed=await reviewer.ReviewAsync(request,token);
             token.ThrowIfCancellationRequested();
             if(reviewed.Reason.Length>512||!Enum.IsDefined(reviewed.Outcome))throw new InvalidDataException("Web review result exceeds contract.");
             label=reviewed.Outcome switch {WebReviewOutcome.NotConfigured=>"接口未接入",WebReviewOutcome.RequiresUserAction=>"需人工二次验证",WebReviewOutcome.Reviewed=>"已复核",_=>"复核失败"};

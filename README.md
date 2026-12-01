@@ -1,3 +1,23 @@
+# 当前：Web网页协议与设备解耦
+
+Web网页HTTP协议接口：无设备依赖（2026-12-02）
+接口：D:\c#gsa\src\Node.Engine\Verification\IWebReviewVerifier.cs -> ReviewAsync(WebReviewRequest, CancellationToken)。
+WebReviewRequest只含Record、ProxyAddress、Stages、Primary，不再封装AccountVerificationRequest，不接收RegisteredDevice、设备ID/baseid、Device.State或设备连接。Web CookieContainer/HTTP会话由Web实现逐次独立管理。
+触发条件仍为结构化Au严格等于"reper"。默认NotConfiguredWebReviewVerifier不发真实HTTP、不读账号密码，显示“接口未接入”，保持TwoFactor；复核注释不是登录/MFA成功，不写入成功跳过索引。
+主验证finally立即CompleteUse并开始设备冷却，随后关闭主验证TCP连接，再进入独立Web协议接口。Web不租借/注册/消耗设备，不额外计设备次数，不推迟冷却。原工作槽持续持有主设备以备下一次主验证的模型保留；设备列只代表主验证。
+复用有界工作槽，但不是设备协议；每个Web HTTP请求分别用Stages.RunAsync，停止取消有效。新任务WebReviewContractVersion=2，原生/HTML与重启历史保持现有Web复核列。
+102/102单元、81/81API及暂停停止继续回归通过。注入的本地假Web回调测试：1秒设备冷却与1.3秒回调等待重叠：下一次主验证在Web完成后0.038ms进入，没有再等1秒；两个主验证只计两次设备使用，Web不另计次数。
+BASELINE：编译引擎接口反射可取得Device上下文，协议独立性探针退出2；EXE版本1。
+MODIFIED：编译引擎仅四个协议字段、无Device上下文，探针退出0；同100条EXE版本2，7条TwoFactor复核占位，历史重启一致。
+ROLLBACK：单独EXE及引擎副本经既有ROLLBACK.sh恢复，探针又退出2、EXE版本1；两个恢复SHA均与基线完全一致，修改版未覆盖。
+未实现真实网站协议请求/验证码操作。之前两处I/O问题（慢下载锁、历史删除残留导出缓存/票据）本次未修；仍仅合成数据测试版。
+EXE：D:\c#gsa\artifacts\web-protocol-win-x64\NodeController.exe
+EXE_SHA256：5e5e97a701fba2dc816ca90bd2a91b62d953333fc21832ab649f4730fa40684b
+ZIP：D:\c#gsa\artifacts\NodeController-server-win-x64.zip
+ZIP_SHA256：406ce28a36c38aef3deaa5b2ea89b606b9f7566f389a74c991e5b4688c1f53d8
+
+--- 以下为历史版本记录 ---
+
 # 最新：Web二次复核接口（本地占位）
 
 Web二次复核接口已预留（2026-12-02）

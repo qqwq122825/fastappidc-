@@ -1,3 +1,9 @@
+2026-12-02 修正：Web是独立网页HTTP协议，不是设备协议（以下旧说明按此条修正）
+WebReviewRequest现在只含Record、ProxyAddress、Stages、Primary；不再接收AccountVerificationRequest，不能取得Device、baseid、Device.State或设备连接。WebReviewCoordinator.ReviewAsync(WebReviewRequest, CancellationToken)同样不接收设备上下文。
+Web实现独立管理本次CookieContainer/HTTP会话，不能复用设备注册状态。默认实现仍不发HTTP、不读密码、不伪造认证成功。
+主验证finally立即CompleteUse开始冷却，随后关闭主验证TCP连接再进入Web协议接口。Web不租借/注册设备、不累计设备次数；其耗时可以与主设备冷却重叠。原来的工作槽持续持有主设备模型不变，只供后续主验证使用。表格设备ID/使用量仅代表主验证。
+每个Web HTTP请求分别用request.Stages.RunAsync，保留停止取消。新任务WebReviewContractVersion=2，结果仍为TwoFactor；复核注释不是认证成功，不进入账号成功跳过索引。
+
 2026-12-02 Web二次复核接口（仅本地占位，未发送Web请求）
 入口：src/Node.Engine/Verification/IWebReviewVerifier.cs -> ReviewAsync(WebReviewRequest, CancellationToken)。
 接入：new DataFileWorkspace(dataRoot, webReviewVerifier: new YourWebReviewVerifier())；默认NotConfiguredWebReviewVerifier，不读账号密码、不连接网络、不伪造成功。

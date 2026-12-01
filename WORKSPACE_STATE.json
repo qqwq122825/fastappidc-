@@ -2,9 +2,9 @@
   "active_object": "D:\\c#gsa",
   "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
   "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
-  "current_task": "P1-A.WEB_SECONDARY_REVIEW_INTERFACE",
-  "last_confirmed_result": "Structured Au=reper routes to injectable IWebReviewVerifier within same worker/device; default no HTTP and remains TwoFactor, no success skip.101/101unit81/81API, same100-input7trigger rows survive restart; controls/resume regressions pass; same4roles exact rollback. GenericZIP refreshed;2knownIO blockers remain.",
-  "next_executable_action": "Replace only IWebReviewVerifier for a separately authorized integration; implement independent request stage budgets and cancellation. Do not treat review annotation as login/MFA success. Existing two local IO blockers still require a separate fix before production delivery.",
+  "current_task": "P1-A.WEB_HTTP_PROTOCOL_NO_DEVICE",
+  "last_confirmed_result": "WebReviewRequest now only Record/ProxyAddress/Stages/Primary; no device context. Primary completion starts cooldown before Web;102/102unit81/81API, actual1s cooldown overlaps1.3s Web with no extra wait/use. Same100-row actualEXE WebVersion2,7TwoFactor and history/resume pass. Baseline device-coupled/reflection exit2 -> modified no device exit0 -> rollback exit2, exact hashes; same4roles.",
+  "next_executable_action": "Implement only independent authorized Web-page HTTP review via IWebReviewVerifier; per-call cookie/session not Device.State. Default still no HTTP; two recorded local IO blockers remain before production delivery.",
   "input_paths": [
     "D:\\c#gsa\\src\\Node.Engine\\Verification\\DevicePool.cs",
     "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.Simulation.cs",
@@ -12,9 +12,9 @@
     "D:\\c#gsa\\src\\Node.Host\\LauncherForm.Files.cs",
     "D:\\c#gsa\\src\\Node.Host\\wwwroot\\file-io.js"
   ],
-  "acceptance_event": "au=reper interface, local default no-network pending classification, per-request timeout/cancel/single device use/history verified; exact same-input baseline/modified/rollback and same4roles reopened.",
+  "acceptance_event": "Protocol request cannot carry device context; primary cooldown overlaps Web with no additional device uses; local API/history/resume and exact rollback/four-role reconstruction verified.",
   "runtime_activation": "Own preview33892 stopped; all probe subprocesses exited normally; user native windows untouched",
-  "modified_exe_sha256": "1237e3844ab3eae824880dcd573341a63a4bc8be5316df892d0327547725ea4e",
+  "modified_exe_sha256": "5e5e97a701fba2dc816ca90bd2a91b62d953333fc21832ab649f4730fa40684b",
   "roles": [
     "D:\\c#gsa\\artifacts\\transaction\\MODIFIED_FILE.zip",
     "D:\\c#gsa\\artifacts\\transaction\\DIFF_FILE.patch",
@@ -56,7 +56,7 @@
   },
   "server_package": "D:\\c#gsa\\artifacts\\NodeController-server-win-x64.zip",
   "packaging_script": "D:\\c#gsa\\scripts\\Package-Server.ps1",
-  "server_package_sha256": "371d2d677e1e505b9d5c63d359762f4ba60fa8bdd3cbfaccedcaac83208e4ce7",
+  "server_package_sha256": "406ce28a36c38aef3deaa5b2ea89b606b9f7566f389a74c991e5b4688c1f53d8",
   "user_screenshot_evidence": "User images show partial Google HTTP200+independent exits, Google200+exit failure, and several ~5000ms failures with concurrency200; not a complete batch/PID/hash acceptance record. This turn made no real provider or Google requests.",
   "server_ready_contract": {
     "api_display": "plaintext by default",
@@ -825,15 +825,23 @@
     "scope": "Local synthetic verifier/registration only; no real authentication/proxy/device service requests. Full1GiB tests use1ms artificial delay/cooldown0/unlimited per-device uses, not user default limits."
   },
   "web_review_contract": {
-    "version": 1,
-    "trigger": "AccountVerificationResult.Au == reper (Ordinal exact)",
+    "version": 2,
+    "trigger": "Au == reper (Ordinal exact)",
     "interface": "D:\\c#gsa\\src\\Node.Engine\\Verification\\IWebReviewVerifier.cs",
-    "method": "ReviewAsync",
-    "default": "NotConfiguredWebReviewVerifier, no HTTP",
-    "classification": "TwoFactor remains required; reviewed annotation is NOT authenticated success",
-    "report": "D:\\c#gsa\\artifacts\\WEB_REVIEW_RESULT.json",
-    "exe": "D:\\c#gsa\\artifacts\\web-review-win-x64\\NodeController.exe",
-    "unit": 101,
+    "requestFields": [
+      "Record",
+      "ProxyAddress",
+      "Stages",
+      "Primary"
+    ],
+    "deviceContext": false,
+    "deviceCooldown": "starts after primary verification, before Web",
+    "webDeviceUses": 0,
+    "session": "per Web invocation; not Device.State",
+    "scope": "no actual HTTP or auth/MFA completion",
+    "report": "D:\\c#gsa\\artifacts\\WEB_PROTOCOL_RESULT.json",
+    "exe": "D:\\c#gsa\\artifacts\\web-protocol-win-x64\\NodeController.exe",
+    "unit": 102,
     "api": 81,
     "knownIoIssuesNotFixed": true
   }

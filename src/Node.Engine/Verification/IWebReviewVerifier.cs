@@ -2,10 +2,13 @@ namespace Node.Engine.Verification;
 
 public enum WebReviewOutcome { NotConfigured, RequiresUserAction, Reviewed, Failed }
 
-/// <summary>Transient context only. Reuse the worker's device/proxy and lazy record.
-/// Implementations must honor cancellation and use Account.Stages.RunAsync separately
-/// for EACH independent HTTP request. Never log credentials, cookies or response bodies.</summary>
-public readonly record struct WebReviewRequest(AccountVerificationRequest Account, AccountVerificationResult Primary)
+/// <summary>Independent Web-page HTTP protocol context, NOT a device protocol.
+/// No device, baseid, device state or device connection is exposed. The implementation
+/// owns its per-call CookieContainer/session; never derive it from device registration.
+/// Honor cancellation and use Stages.RunAsync separately for EACH HTTP request.
+/// Never log credentials, cookies or response bodies.</summary>
+public readonly record struct WebReviewRequest(AccountRecord Record, string ProxyAddress,
+    RequestStageRunner? Stages, AccountVerificationResult Primary)
 {
     public override string ToString()=>"WebReviewRequest [redacted]";
 }

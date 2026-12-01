@@ -31,7 +31,7 @@ try:
     assert job['state']=='Completed' and job['rowsCommitted']==100
     rows=call('/files/'+job['id']+'/rows?category=all&page=1&size=100')['rows']
     triggered=[v for v in rows if v['status']=='TwoFactor'];assert triggered
-    supported=job.get('webReviewContractVersion')==1
+    supported=job.get('webReviewContractVersion',0)>=1
     passed=supported and all(v['webReview']=='接口未接入' and 'au=reper' in v['reason'] and v['httpStatus']==202 for v in triggered)
     stop();launch();old=call('/files/'+job['id']+'/rows?category=all&page=1&size=100')['rows'];assert old==rows
     assert hashlib.sha256(source.read_bytes()).hexdigest()==original
