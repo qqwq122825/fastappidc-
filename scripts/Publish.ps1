@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts\history-export-win-x64'))
+param([string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts\device-pool-win-x64'))
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $env:DOTNET_CLI_HOME = Join-Path $root 'artifacts\cli-home'

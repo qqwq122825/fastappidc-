@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Channels;
 using Node.Contracts;
+using Node.Engine.Verification;
 
 namespace Node.Engine;
 
@@ -15,6 +16,7 @@ public sealed partial class DataFileWorkspace
         // This budget applies only to the local simulator, not the proxy concurrency setting.
         if (options.Concurrency is < 1 or > 8192 || options.DelayMs is < 0 or > 60000 || options.MinDelayMs is < 1 or > 60000 || options.MaxDelayMs < options.MinDelayMs || options.MaxDelayMs > 60000 || options.SuccessPercent is < 0 or > 100)
             throw new ArgumentException("Mock concurrency 1..8192, delay 1..60000ms, success 0..100%.");
+        if(options.DeviceMaxUses<1)throw new ArgumentException("设备使用次数必须为正整数。");
         if(options.ProxyTtlSeconds is <1 or >3600)throw new ArgumentException("IP TTL无效。");
         if (options.ProxyTimeoutSeconds is < 1 or > 60 || options.ProxyRetryCount is < 0 or > 5) throw new ArgumentException();
         if (options.UseProxyFlow && (proxyNodes is null || proxyNodes.Count == 0 || proxyNodes.Any(p => p.ProxyKind != ProxyKind.Socks5 || !Uri.TryCreate("socks5://" + p.Address, UriKind.Absolute, out var u) || u.Port is < 1 or > 65535))) throw new ArgumentException("SOCKS5 pool is required.");
@@ -34,12 +36,14 @@ public sealed partial class DataFileWorkspace
                 livePool=new(target,options.ProxyTtlSeconds);livePool.Merge(selected.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),livePool.Timestamp-(long)(Math.Max(0,options.InitialProxyAgeMs)/1000d*TimeProvider.System.TimestampFrequency));
             }
             var job = new Job { Owner = owner, Folder = folder, SourcePath = source.SourcePath, ModifiedTicks = source.ModifiedTicks,
+                Devices=options.UseDevicePool?DevicePoolFor(owner,options.Concurrency):null,
                 Cancellation = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token), LivePool=livePool,Refill=refill, ProxyNodes = options.UseProxyFlow ? proxyNodes!.Select(p => p with { }).ToList() : [],
-                View = new() { Id = id, Name = source.View.Name, Source = source.View.Source, State = "Running",CreatedUtc=created.ToString("O"),ResultDirectory=relative, Mode = options.UseProxyFlow ? "ProxyGreetingMock_NoConnectTarget_NoGoogle" : "LocalMock_AccountPassword_NoNetwork", ProxyFlow = options.UseProxyFlow, ProxyNodeCount = options.UseProxyFlow ? proxyNodes!.Count : 0,
+                View = new() { UseDevicePool=options.UseDevicePool,DeviceIndexVersion=options.UseDevicePool?1:0,VerificationEvidenceVersion=(options.UseDevicePool||verifier is not MockAccountVerifier)?1:0,DeviceMaxUses=options.UseDevicePool?options.DeviceMaxUses:0,Id = id, Name = source.View.Name, Source = source.View.Source, State = "Running",CreatedUtc=created.ToString("O"),ResultDirectory=relative, Mode = options.UseProxyFlow ? "ProxyGreetingMock_NoConnectTarget_NoGoogle" : "LocalMock_AccountPassword_NoNetwork", ProxyFlow = options.UseProxyFlow, ProxyNodeCount = options.UseProxyFlow ? proxyNodes!.Count : 0,
                     ProxyActiveNodeCount=plan?.ActiveNodes??0,ProxySlotsPerNodeMin=plan?.Minimum??0,ProxySlotsPerNodeMax=plan?.Maximum??0,ProxyAssignmentVersion=options.UseProxyFlow?2:0,DebugMode=options.DebugMode,ProxyTtlSeconds=options.ProxyTtlSeconds,ProxyPoolTarget=livePool?.Target??0,ProxyPoolAvailable=livePool?.Snapshot().Available??0,
                     TotalBytes = source.View.TotalBytes, TotalRows = source.View.TotalRows, RowsRead=0, PreflightBytes=source.View.PreflightBytes, PreflightRows=source.View.PreflightRows,HeaderEncoding=source.View.HeaderEncoding,DetectedRecordFormat=source.View.DetectedRecordFormat,SpeedAverageSeconds=1, Counts = Categories.ToDictionary(c => c, _ => 0L), Concurrency = options.Concurrency,
                     MockDelayMs = options.DelayMs, MockMinDelayMs = options.DelayMs > 0 ? options.DelayMs : options.MinDelayMs, MockMaxDelayMs = options.DelayMs > 0 ? options.DelayMs : options.MaxDelayMs, MockSuccessPercent = options.SuccessPercent, MockSeed = options.Seed, RowFormatValidation=options.ValidateRowFormat, QueueCapacity = options.Concurrency * 2,
                     ProcessorCount = Environment.ProcessorCount } };
+            job.DeviceBaseline=job.Devices?.Snapshot();
             lock (sync) { jobs[owner + ":" + id] = job; Save(job); Store(Path.Combine(OwnerRoot(owner), "current.json"), id); }
             _ = Task.Run(() => SimulateAsync(job, options)); return job.View;
         }
@@ -62,7 +66,7 @@ public sealed partial class DataFileWorkspace
     }
     private static string MockDetail(int code) => code switch
     {
-        1 => "代理连接/协商失败（历史记录归超时）", 2 => "代理连接超时", 3 => "空行（归其他）", 4 => "UTF-8错误（归其他）", 5 => "行过长（归其他）", 6 => "格式错误（归其他）", 7 => "随机模拟超时（历史记录）", 8 => "随机模拟其他", 9 => "代理池无可用入口（非超时）", 10 => "SOCKS5协商拒绝（非超时）", 11 => "代理连接失败（非超时）", 12 => "代理读写失败（非超时）", _ => ""
+        1 => "代理连接/协商失败（历史记录归超时）", 2 => "代理连接超时", 3 => "空行（归其他）", 4 => "UTF-8错误（归其他）", 5 => "行过长（归其他）", 6 => "格式错误（归其他）", 7 => "随机模拟超时（历史记录）", 8 => "随机模拟其他", 9 => "代理池无可用入口（非超时）", 10 => "SOCKS5协商拒绝（非超时）", 11 => "代理连接失败（非超时）", 12 => "代理读写失败（非超时）", 14=>"代理连接超时（TCP连接）",15=>"代理连接超时（SOCKS5协商）",16=>"验证阶段超时", _ => ""
     };
     private static async Task<TcpClient> OpenMockProxyAsync(string address, int timeoutSeconds, int retries, CancellationToken token, Action attempt, Action succeeded,Action<string>? stage=null)
     {
@@ -81,11 +85,12 @@ public sealed partial class DataFileWorkspace
             catch{client.Dispose();throw;}
         }
     }
-    private readonly record struct MockLine(long Row, long Offset, long Length, long Span, int Status, byte Reason = 0, int ProxyIndex = -1);
+    private readonly record struct MockLine(long Row, long Offset, long Length, long Span, int Status, byte Reason = 0, int ProxyIndex = -1, int DeviceIndex = 0,int DeviceUsed=0,int DeviceLimit=0,VerificationEvidence? Evidence=null);
     private async Task SimulateAsync(Job job, FileSimulationRequest options)
     {
         using var failure = CancellationTokenSource.CreateLinkedTokenSource(job.Cancellation!.Token);
         var token = failure.Token; var capacity = options.Concurrency * 2;
+        var deviceCatalogue=options.UseDevicePool?new DeviceCatalogue(history,job.Owner,job.View.Id,capacity):null;
         var trace=options.DebugMode?Channel.CreateBounded<ProxyAttemptTrace>(new BoundedChannelOptions(capacity){SingleReader=true,FullMode=BoundedChannelFullMode.Wait}):null;
         long tracesWritten=0;
         var providerAttempt=0;
@@ -121,9 +126,10 @@ public sealed partial class DataFileWorkspace
         }
         var traceWriter=WriteTraceAsync();
         if(trace is not null&&options.UseProxyFlow)trace.Writer.TryWrite(new(0,0,DateTimeOffset.UtcNow,"InitialProxyExtraction","","ImportedEntries:"+job.View.ProxyPoolAvailable,false,options.InitialProxyAgeMs));
-        async Task DrainSidecars(){refillStop.Cancel();await refiller;trace?.Writer.TryComplete();await traceWriter;}
+        async Task DrainSidecars(){if(deviceCatalogue is not null)await deviceCatalogue.CompleteAsync();refillStop.Cancel();await refiller;trace?.Writer.TryComplete();await traceWriter;}
         void PublishPool()
         {
+            PublishDevices(job);
             if(job.LivePool is null)return;var pool=job.LivePool.Snapshot();lock(sync)job.View=job.View with{ProxyNodeCount=pool.Available,ProxyPoolAvailable=pool.Available,ProxyPoolTarget=pool.Target,ProxyPoolExpired=pool.Expired,ProxyPoolEvicted=pool.Evicted,ProxyPoolRefills=pool.Refills,ProxyPoolState=pool.State,ProxyPoolError=pool.Error,DebugAttemptsWritten=Interlocked.Read(ref tracesWritten)};
         }
         var input = Channel.CreateBounded<MockLine>(new BoundedChannelOptions(capacity) { SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
@@ -133,7 +139,7 @@ public sealed partial class DataFileWorkspace
         var clock = Stopwatch.StartNew(); long rows = 0, producedRows=0, committed = 0, readTicks = 0, scanTicks = 0, commitTicks = 0;
         var counts = new long[Categories.Length]; long handshakeAttempts = 0, handshakes = 0; long waitTicks = 0, waits = 0; var scheduledMin = int.MaxValue; var scheduledMax = 0; var inFlight = 0; var peak = 0; var reorderPeak = 0; var sha = "";
         var heapPeak = GC.GetTotalMemory(false); long wsPeak = 0; double cpuPeak = 0, lastCpu = initialCpu; long lastSample = 0;
-        FileStream? records = null; var categoryStreams = new List<FileStream>(); var lastCommit = 0L; var gateReleased = false;
+        FileStream? records = null;FileStream? deviceIndex=null;VerificationEvidenceStore? evidenceStore=null; var categoryStreams = new List<FileStream>(); var lastCommit = 0L; var gateReleased = false;
         var rate=new CompletionRateWindow();using var rateStop=CancellationTokenSource.CreateLinkedTokenSource(token);
         async Task PublishSpeedAsync()
         {
@@ -161,7 +167,7 @@ public sealed partial class DataFileWorkspace
         }
         void Commit(string state, string error = "")
         {
-            var start = Stopwatch.GetTimestamp(); records?.Flush(); foreach (var f in categoryStreams) f.Flush(); commitTicks += Stopwatch.GetTimestamp() - start;
+            var start = Stopwatch.GetTimestamp(); evidenceStore?.Flush();deviceIndex?.Flush();records?.Flush(); foreach (var f in categoryStreams) f.Flush(); commitTicks += Stopwatch.GetTimestamp() - start;
             process.Refresh(); var cpu = process.TotalProcessorTime.TotalMilliseconds; var elapsed = clock.Elapsed.TotalMilliseconds; var sampleMs = elapsed - lastSample;
             var current = sampleMs > 0 ? (cpu - lastCpu) / sampleMs / Environment.ProcessorCount * 100 : 0;
             if (sampleMs >= 250) { cpuPeak = Math.Max(cpuPeak, current); lastCpu = cpu; lastSample = (long)elapsed; }
@@ -174,7 +180,7 @@ public sealed partial class DataFileWorkspace
                     ElapsedMs = (long)elapsed, ReadMs = Interlocked.Read(ref readTicks) * 1000d / Stopwatch.Frequency,
                     ScanMs = Interlocked.Read(ref scanTicks) * 1000d / Stopwatch.Frequency, CommitMs = commitTicks * 1000d / Stopwatch.Frequency,
                     CurrentRowsPerSecond = state=="Running"?rate.Current:0,CurrentSpeedSampleMs=rate.SampleAtMs,CurrentSpeedWindowMs=rate.WindowMs,CurrentSpeedSampleRows=rate.SampleRows, RowsPerSecond = elapsed > 0 ? rows * 1000 / elapsed : 0, MiBPerSecond = elapsed > 0 ? committed / 1048576d * 1000 / elapsed : 0,
-                    PeakManagedBytes = heapPeak, WorkingSetBytes = process.WorkingSet64, PeakWorkingSetBytes = wsPeak, ResultIndexBytes = rows * 40,
+                    PeakManagedBytes = heapPeak, WorkingSetBytes = process.WorkingSet64, PeakWorkingSetBytes = wsPeak, ResultIndexBytes = rows * (40+(options.UseDevicePool?12:0)+(job.View.VerificationEvidenceVersion>0?8:0)),
                     ProxyHandshakeAttempts = Interlocked.Read(ref handshakeAttempts), ProxyHandshakeSucceeded = Interlocked.Read(ref handshakes), InFlight = Volatile.Read(ref inFlight), PeakInFlight = Volatile.Read(ref peak), ReorderPeak = reorderPeak,
                     ScheduledDelayMinMs = scheduledMin == int.MaxValue ? 0 : scheduledMin, ScheduledDelayMaxMs = scheduledMax,
                     MeanObservedWaitMs = Interlocked.Read(ref waits) > 0 ? Interlocked.Read(ref waitTicks) * 1000d / Stopwatch.Frequency / Interlocked.Read(ref waits) : 0,
@@ -238,12 +244,25 @@ public sealed partial class DataFileWorkspace
         }
         async Task Worker(int slot)
         {
+            DevicePool.Lease? held=null;var deviceCatalogId=0;
+            async ValueTask ReleaseDevice()
+            {
+                var released=held;var catalog=deviceCatalogId;held=null;deviceCatalogId=0;if(released is null)return;
+                try{if(catalog>0)await deviceCatalogue!.UpdateAsync(catalog,released.Used);}finally{await released.DisposeAsync();}
+            }
             try
             {
-                await foreach(var received in input.Reader.ReadAllAsync(token))
+                while(await input.Reader.WaitToReadAsync(token))
                 {
                     await WaitForResumeAsync(job,token);
-                    var item=received;var result=item.Status==0?item:item with{Status=11,Reason=(byte)(item.Status==6?6:item.Status+2)};
+                    if(job.Devices is not null&&(held is null||!held.CanUse))
+                    {
+                        await ReleaseDevice();held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot),options.DeviceMaxUses,token);
+                        deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,token);
+                    }
+                    await WaitForResumeAsync(job,token);
+                    if(!input.Reader.TryRead(out var received))continue;
+                    var item=received with{DeviceIndex=deviceCatalogId,DeviceUsed=held?.Used??0,DeviceLimit=held is null?0:options.DeviceMaxUses};var result=item.Status==0?item:item with{Status=11,Reason=(byte)(item.Status==6?6:item.Status+2)};
                     if(item.Status==0)
                     {
                         var active=Interlocked.Increment(ref inFlight);int old;do{old=Volatile.Read(ref peak);if(old>=active)break;}while(Interlocked.CompareExchange(ref peak,active,old)!=old);
@@ -260,19 +279,23 @@ public sealed partial class DataFileWorkspace
                                     var delay=options.DelayMs>0?options.DelayMs:Random.Shared.Next(options.MinDelayMs,options.MaxDelayMs+1);int prior;
                                     do{prior=Volatile.Read(ref scheduledMin);if(prior<=delay)break;}while(Interlocked.CompareExchange(ref scheduledMin,delay,prior)!=prior);
                                     do{prior=Volatile.Read(ref scheduledMax);if(prior>=delay)break;}while(Interlocked.CompareExchange(ref scheduledMax,delay,prior)!=prior);
-                                    stage="MockDelay";begin=Stopwatch.GetTimestamp();await Task.Delay(delay,token);Interlocked.Add(ref waitTicks,Stopwatch.GetTimestamp()-begin);Interlocked.Increment(ref waits);
-                                    await WaitForResumeAsync(job,token);var outcome=Array.IndexOf(Categories,MockOutcome(item.Row,options.Seed,options.SuccessPercent));result=item with{Status=outcome,Reason=(byte)(outcome==11?8:0)};
+                                    await WaitForResumeAsync(job,token);stage="AccountVerification";begin=Stopwatch.GetTimestamp();
+                                    if(held is not null){item=item with{DeviceUsed=held.BeginUse()};Interlocked.Increment(ref job.DeviceUses);}
+                                    var verification=await verifier.VerifyAsync(new(new(job.SourcePath,item.Row,item.Offset,item.Length),held?.Device,lease?.Value.Address??"",delay,options.Seed,options.SuccessPercent),token);
+                                    Interlocked.Add(ref waitTicks,Stopwatch.GetTimestamp()-begin);Interlocked.Increment(ref waits);
+                                    if(verification.RetireDevice)held?.Invalidate();
+                                    await WaitForResumeAsync(job,token);var outcome=Array.IndexOf(Categories,verification.Outcome.ToString());if(outcome<4)throw new InvalidOperationException("Verifier returned invalid outcome.");result=item with{Status=outcome,Reason=(byte)(outcome==11?8:0),Evidence=verification.Evidence};
                                     if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,"MockResult",lease?.Value.Address??"",Categories[outcome],false,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);break;
                                 }
                                 catch(Exception error)when(error is SocketException or IOException or InvalidDataException or OperationCanceledException)
                                 {
-                                    if(lease is not null&&!token.IsCancellationRequested&&stage!="MockDelay")job.LivePool!.Evict(lease);
+                                    if(lease is not null&&!token.IsCancellationRequested&&stage is "TCPConnect" or "SOCKS5Handshake")job.LivePool!.Evict(lease);
                                     var timedOut=error is OperationCanceledException || error is SocketException { SocketErrorCode: SocketError.TimedOut };
-                                    var retry=!token.IsCancellationRequested&&attempt<options.ProxyRetryCount;var code=error is SocketException socket?"Socket:"+socket.SocketErrorCode:error is OperationCanceledException?(token.IsCancellationRequested?"Cancelled":"Timeout"):"SOCKS5/IO";
+                                    var retry=!token.IsCancellationRequested&&stage!="AccountVerification"&&attempt<options.ProxyRetryCount;var code=error is SocketException socket?"Socket:"+socket.SocketErrorCode:error is OperationCanceledException?(token.IsCancellationRequested?"Cancelled":"Timeout"):"SOCKS5/IO";
                                     if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,stage,lease?.Value.Address??"",code,retry,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);
                                     token.ThrowIfCancellationRequested();if(retry)continue;
                                     // Refusal, protocol rejection and pool exhaustion are not elapsed timeouts.
-                                    result=item with{Status=timedOut?10:11,Reason=(byte)(timedOut?2:stage=="AcquireProxy"?9:error is InvalidDataException?10:error is SocketException?11:12)};break;
+                                    result=item with{Status=timedOut?10:11,Reason=(byte)(timedOut?(stage=="TCPConnect"?14:stage=="SOCKS5Handshake"?15:stage=="AccountVerification"?16:2):stage=="AcquireProxy"?9:error is InvalidDataException?10:error is SocketException?11:12)};break;
                                 }
                                 finally{proxy?.Dispose();lease?.Dispose();}
                             }
@@ -283,12 +306,13 @@ public sealed partial class DataFileWorkspace
                 }
             }
             catch{failure.Cancel();throw;}
+            finally{await ReleaseDevice();}
         }
         async Task WriteResults()
         {
             try
             {
-                var waiting = new Dictionary<long, MockLine>(); var record = new byte[32]; var index = new byte[8];
+                var waiting = new Dictionary<long, MockLine>(); var record = new byte[32]; var index = new byte[8];var deviceBytes=new byte[12];
                 await foreach (var result in output.Reader.ReadAllAsync())
                 {
                     await WaitForResumeAsync(job,token);
@@ -296,7 +320,9 @@ public sealed partial class DataFileWorkspace
                     while (waiting.Remove(rows + 1, out var item))
                     {
                         BinaryPrimitives.WriteInt64LittleEndian(record, item.Offset); BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(8), item.Length); BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(16), item.Span); record[24] = (byte)item.Status; record[25] = item.Reason;
+                        evidenceStore?.Append(item.Evidence);
                         record[26]=options.UseProxyFlow?(byte)2:(byte)0;record[27]=0;BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(28),item.ProxyIndex);
+                        if(deviceIndex is not null){BinaryPrimitives.WriteInt32LittleEndian(deviceBytes,item.DeviceIndex);BinaryPrimitives.WriteInt32LittleEndian(deviceBytes.AsSpan(4),item.DeviceUsed);BinaryPrimitives.WriteInt32LittleEndian(deviceBytes.AsSpan(8),item.DeviceLimit);deviceIndex.Write(deviceBytes);}
                         records!.Write(record); BinaryPrimitives.WriteInt64LittleEndian(index, rows); categoryStreams[item.Status].Write(index);
                         rows++; counts[item.Status]++; committed = item.Offset + item.Span; window.Release();
                     }
@@ -308,18 +334,20 @@ public sealed partial class DataFileWorkspace
         try
         {
             records = new FileStream(Path.Combine(job.Folder, "rows.bin"), FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1024 * 1024);
+            if(job.View.VerificationEvidenceVersion>0)evidenceStore=new(job.Folder);
+            if(options.UseDevicePool)deviceIndex=new FileStream(Path.Combine(job.Folder,"devices.idx"),FileMode.CreateNew,FileAccess.Write,FileShare.Read,65536);
             foreach (var category in Categories) categoryStreams.Add(new FileStream(Path.Combine(job.Folder, category + ".idx"), FileMode.CreateNew, FileAccess.Write, FileShare.Read, 65536));
             var workers = Enumerable.Range(0, options.Concurrency).Select(slot => Worker(slot)).ToArray(); var producer = Task.Run(Produce); var writer = WriteResults();
             var finishWorkers = Task.Run(async () => { try { await Task.WhenAll(workers); } finally { output.Writer.TryComplete(); } });
             await Task.WhenAll(producer, finishWorkers, writer);
             token.ThrowIfCancellationRequested(); if (committed != job.View.TotalBytes) throw new InvalidDataException("Uncommitted result gap.");
-            await DrainSidecars();records.Flush(true); foreach (var stream in categoryStreams) stream.Flush(true); Commit("Completed");
+            await DrainSidecars();evidenceStore?.Flush(true);deviceIndex?.Flush(true);records.Flush(true); foreach (var stream in categoryStreams) stream.Flush(true); Commit("Completed");
         }
         catch (Exception error)
         {
             try { await DrainSidecars();Commit(job.Cancellation.IsCancellationRequested ? "Cancelled" : "Failed", job.Cancellation.IsCancellationRequested ? "本地模拟已取消；仅连续已提交前缀可导出。" : "本地模拟未完成：" + error.GetType().Name); }
             catch { lock (sync) job.View = job.View with { State = "Failed", Error = "结果或检查点写入失败；请检查磁盘。" }; }
         }
-        finally { refillStop.Cancel();trace?.Writer.TryComplete();try{await refiller;await traceWriter;}catch{}rateStop.Cancel();await speedPublisher;records?.Dispose(); foreach (var stream in categoryStreams) stream.Dispose(); if (!gateReleased) scanGate.Release(); }
+        finally { refillStop.Cancel();trace?.Writer.TryComplete();try{await refiller;await traceWriter;}catch{}rateStop.Cancel();await speedPublisher;evidenceStore?.Dispose();deviceIndex?.Dispose();records?.Dispose(); foreach (var stream in categoryStreams) stream.Dispose(); if (!gateReleased) scanGate.Release(); }
     }
 }

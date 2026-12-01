@@ -1,0 +1,58 @@
+设备注册与账号验证：模块交接说明
+
+当前主界面流程是模拟。默认设备注册随机等待1..3秒，生成baseid-GUID；默认验证等待3..5秒并产生种子固定的模拟分类。HTTP和业务码是模拟映射，不是观察到真实服务器响应。Web复核默认未执行。
+
+一、同事最常改的入口（绝对路径）
+D:/c#gsa/src/Node.Engine/Verification/VerificationContracts.cs
+  IDeviceRegistrar.RegisterAsync(request, token) -> RegisteredDevice
+  IDeviceRegistrar.RetireAsync(device, token)
+  IAccountVerifier.VerifyAsync(request, token) -> AccountVerificationResult
+D:/c#gsa/src/Node.Engine/Verification/MockDeviceRegistrar.cs
+  仅替换注册/注销逻辑。request含Owner、TaskId、WorkerSlot。返回Id必须非空、<=200字符且在活跃设备中唯一；可将模块私有会话放RegisteredDevice.State，不能序列化到日志。
+D:/c#gsa/src/Node.Engine/Verification/MockAccountVerifier.cs
+  仅替换账号验证业务。request含Record、Device、ProxyAddress、DelayMs、Seed、SuccessPercent。
+  如确需账号密码：var credentials = await request.Record.ReadCredentialsAsync(token);
+  此调用逐行按偏移读取（<=1MiB），不要读取整个TXT，不要记录credentials；默认Mock完全不读取账号内容、不发送真实请求。
+D:/c#gsa/src/Node.Engine/Verification/MockResponseMapper.cs
+  独立演示映射：正确200、错误401、未激活403、锁定423、二次验证202、不存在404、其他500；不向真实网络发送请求。真实响应不可套用这个模拟映射。
+
+二、统一返回格式
+return new AccountVerificationResult(
+    AccountOutcome.PasswordCorrect,
+    RetireDevice: false,
+    Evidence: new VerificationEvidence(
+        HttpStatus: 200,
+        BusinessCode: "YOUR_BUSINESS_CODE",
+        WebReview: "未执行",
+        Reason: "结果原因",
+        TimeoutDetail: "",
+        IsSimulated: false));
+
+例子只是返回值形状，不包含实际接口地址/登录协议。真实模块必须按真实响应返回HTTP/业务码，不要伪造成功；只有实际执行过Web复核才改变WebReview。无HTTP响应时用null。设备失效时返回RetireDevice=true，而不是直接操作设备池。实现必须线程安全、遵守CancellationToken及有限超时，不能从后台线程直接改UI。后续若发送网络请求，需明确使用request.ProxyAddress并保持证书校验，不偷偷直连回退。
+
+三、替换实现而不改调度器
+组合入口：D:/c#gsa/src/Node.Host/Backend.cs 里创建DataFileWorkspace的位置。
+构造器支持：new DataFileWorkspace(dataPath, new TeamDeviceRegistrar(...), new TeamAccountVerifier(...));
+不传参数时默认MockDeviceRegistrar/MockAccountVerifier。Windows与HTML共用该后端，不能在两套UI各写一份验证逻辑。
+独立测试可直接向DataFileWorkspace注入可控注册器/验证器；现有范例见D:/c#gsa/tests/Node.Tests/DevicePoolTests.cs。
+
+四、设备池调度边界
+D:/c#gsa/src/Node.Engine/Verification/DevicePool.cs 只管互斥租约、次数与生命周期，不管GUI、文件扫描、SQLite和业务分类。
+工作槽先借池，没设备则自己注册；注册成功才消费账号。工作槽持续持有，不每个账号来回归还。每次进入VerifyAsync前预留1次；同账号的前置代理连接重试不重复领账号、未进入验证不扣次数。
+到15/15允许本次完成后淘汰；暂停持有且不派新账号；正常结束/EOF/终止在在途调用真正退出后归还健康未耗尽设备。取消已开始的验证不回退次数。7/15放回，下任务仍7/15。池按Owner隔离，仅活在当前后端内存，停止文件任务不清池，后端重启不复用旧设备；历史不恢复、不重新验证。
+改变下任务次数上限时，已用次数保留，达到新上限的空闲设备直接淘汰。注册失败会终止当前模拟任务而不伪造账号结果；若需要注册重试，请在注册器内做有限、可取消的策略。退役回调有5秒预算，失败只记录清理失败计数，不能让账号被误分类。
+
+五、大文件与历史
+D:/c#gsa/src/Node.Engine/DataFileWorkspace.Devices.cs 连接池和持久化；TaskHistoryStore.Devices.cs 管设备目录。
+原rows.bin仍32B/行，分类索引8B/行。新增devices.idx版本1为12B/行：设备目录ID、该行使用次数、上限（各Int32）。evidence.idx版本1为8B/行偏移；evidence.jsonl保存有界响应信息，常见模拟响应模板去重，内存模板缓存最多256项。
+完整新模式固定索引60B/行（原40+设备12+证据8），千万行约600MiB，不含可变证据正文。默认Mock少量模板不按每条账号复制长JSON；不在SQLite/设备日志复制账号密码。设备目录由DeviceCatalogue.cs的有界Channel收集获得/归还租约事件，每10ms合并最多1024条为一个事务；工作槽异步等待目录ID，不逐设备阻塞线程，也不每个账号同步提交SQLite。200并发逐条提交曾出现状态响应超时，批量化后10GiB输入窗口暂停/终止复测通过。
+每行使用量是当时快照，例如6/30，不能从设备当前最终次数反推。旧历史无新索引则设备/HTTP等显示空值，不改旧文件。
+表头：#、账号、密码、状态、设备ID、使用、HTTP、业务码、Web复核、原因、超时详情。旧字节偏移/行字节数/代理入口不再显示，但原始定位和代理字段仍保留在内部/API。账号密码表格预览最多原行前1024字节，长内容可省略；TXT导出仍按原文件读取完整行。
+响应约束：HTTP为null或100..599；业务码/Web复核<=256字符，原因/超时详情<=1024字符；单个证据JSON<=16KiB。超限会失败，不静默截断或伪造。
+
+六、前端与兼容
+主界面删除手动刷新按钮，保留自动轮询；显示文件名/大小/简短状态；设备次数默认15。连接重试、超时、调试移到设置/高级区域。两套主UI都发送UseDevicePool=true、DeviceMaxUses；底层旧I/O夹具省略UseDevicePool时保持兼容，不参与设备注册。
+更新EXE请先关闭旧版，将新EXE覆盖到原运行目录，保留data目录以继续查看历史；不要把运行目录反复搬到不同构建目录。关闭后端会清空内存设备池，这是明确边界。
+
+七、尚未包含的修复
+此前审查发现的“慢下载占全局文件锁”和“删除历史未回收导出缓存”仍待单独修复。本次模块化不冒称已解决这两处IO问题；也未接真实设备/账号接口、未验收真实供应商2000并发能力。

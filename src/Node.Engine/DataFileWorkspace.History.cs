@@ -25,7 +25,7 @@ public sealed partial class DataFileWorkspace
                 var suffix=".clear-"+Guid.NewGuid().ToString("N");var retired=root+suffix;var retiredTasks=tasksRoot+suffix;
                 Directory.Move(root,retired);try{Directory.Move(tasksRoot,retiredTasks);}catch{Directory.Move(retired,root);throw;}
                 Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);
-                try{history.Clear();}
+                try{foreach(var pool in devicePools.Values)pool.ClearIdleAsync().GetAwaiter().GetResult();history.Clear();}
                 catch{Directory.Delete(root);Directory.Delete(tasksRoot);Directory.Move(retired,root);Directory.Move(retiredTasks,tasksRoot);throw;}
                 foreach(var job in jobs.Values)job.Cancellation?.Dispose();jobs.Clear();
                 foreach(var export in exports.Values)export.Cancel.Dispose();exports.Clear();historyImported.Clear();uploadLocks.Clear();

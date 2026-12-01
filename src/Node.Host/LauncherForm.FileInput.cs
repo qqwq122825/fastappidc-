@@ -10,11 +10,7 @@ internal sealed partial class LauncherForm
     private bool fileInputFailed;
     private int fileSelectionEpoch;
     private static string InputSize(long n)=>n>=1073741824?$"{n/1073741824d:N2}GiB":n>=1048576?$"{n/1048576d:N2}MiB":$"{n/1024d:N1}KiB";
-    private static string DescribeInput(DataFileView view)
-    {
-        var source=view.Source=="LocalOriginal"?"本地原位只读":view.Source=="Upload"?"网页上传缓存":"数据文件";
-        return $"{view.Name} · {InputSize(view.TotalBytes)}\n{source} · 文件头 {(!string.IsNullOrEmpty(view.HeaderEncoding)?view.HeaderEncoding:"未检查")} · {(!string.IsNullOrEmpty(view.DetectedRecordFormat)?view.DetectedRecordFormat:"格式未检查")}\n{FilePhaseText(view)}"+(view.ResultDirectory.Length>0?"\n结果：data/"+view.ResultDirectory:"");
-    }
+    private static string DescribeInput(DataFileView view) => $"{view.Name} · {InputSize(view.TotalBytes)} · "+(view.State=="Ready"?"就绪":view.Paused?"已暂停":view.State=="Running"?"处理中":view.State=="Completed"?"已完成":"已停止");
     private static bool TryDroppedFile(IDataObject? data,out string path,out string error)
     {
         path="";error="请一次拖入1个TXT文件，不是文字或多个文件。";

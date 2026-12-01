@@ -2,9 +2,9 @@
   "active_object": "D:\\c#gsa",
   "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
   "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
-  "current_task": "P1-A.HISTORY_EXPORT_TXT",
-  "last_confirmed_result": "History top-toolbar Export TXT in Windows+HTML; all205 + filtered44 account----password UTF8/CRLF exact after restart; malformed rows fail without publishing.66/66unit81/81API. Baseline/new/rollback=2/0/2; restored EXE hash exact; raw source unchanged.",
-  "next_executable_action": "User closes old running version and opens final history-export EXE; no automatic real account requests.",
+  "current_task": "P1-A.DEVICE_POOL_MODULAR_VERIFICATION",
+  "last_confirmed_result": "73/73unit81/81API PASS; owner-scoped sticky device leases, cancel/EOF return without reset,7/15 reuse, retire15/no16, random1..3s baseid, per-row6/30 across restart;11 columns and explicit mock HTTP/business codes.200 concurrency10GiB finite window PASS after async batched device catalogue; same4roles and rollback exact. Known download-lock/export-cache IO issues remain open.",
+  "next_executable_action": "User closes old EXE and replaces it in its original runtime directory, preserving data. Separate follow-up should fix the two recorded IO issues; no automatic real-account requests.",
   "input_paths": [
     "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.Simulation.cs",
     "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.History.cs",
@@ -12,7 +12,7 @@
   ],
   "acceptance_event": "Dated task directories created on start; history readonly results reopen after restart; clear scoped data only; same four roles rebuilt and reopened",
   "runtime_activation": "Own preview33892 stopped; all probe subprocesses exited normally; user native windows untouched",
-  "modified_exe_sha256": "b97c3669ce01a7fc1610c3434c6a2191d3b2b9fb112fa6a312bd6cdd9c83aa9b",
+  "modified_exe_sha256": "173c426d3ea79fbc682ab0d677c7207665f641dd7ca068f6eaaf430dac308319",
   "roles": [
     "D:\\c#gsa\\artifacts\\transaction\\MODIFIED_FILE.zip",
     "D:\\c#gsa\\artifacts\\transaction\\DIFF_FILE.patch",
@@ -54,7 +54,7 @@
   },
   "server_package": "D:\\c#gsa\\artifacts\\NodeController-server-win-x64.zip",
   "packaging_script": "D:\\c#gsa\\scripts\\Package-Server.ps1",
-  "server_package_sha256": "52aaccbfd4d829f6a69927ad63cb9a0ed6e989db837362642522f7097c4570b0",
+  "server_package_sha256": "5bb5e4a34d9764cf046ffbdb0f0560e54762cb9e35f0392f3631374ea9e7bd43",
   "user_screenshot_evidence": "User images show partial Google HTTP200+independent exits, Google200+exit failure, and several ~5000ms failures with concurrency200; not a complete batch/PID/hash acceptance record. This turn made no real provider or Google requests.",
   "server_ready_contract": {
     "api_display": "plaintext by default",
@@ -368,5 +368,37 @@
     "api": 81,
     "report": "D:\\c#gsa\\artifacts\\HISTORY_EXPORT_RESULT.json",
     "legacyOriginalApi": "unchanged default original format"
+  },
+  "device_pool_contract": {
+    "status": "IMPLEMENTED_LOCAL_VERIFIED",
+    "exe": "D:\\c#gsa\\artifacts\\device-pool-win-x64\\NodeController.exe",
+    "deviceMaxUsesDefault": 15,
+    "registration": "worker rents first; otherwise cancellable mock1..3s random baseid",
+    "lease": "exclusive sticky per worker; returned on EOF/cancel only after verifier exits; usage preserved across tasks",
+    "scope": "owner-scoped host memory; backend restart creates a new pool",
+    "indexBytesPerRow": 60,
+    "deviceSidecar": "version1,12B catalogID/used/limit snapshot",
+    "responseEvidence": "version1,8B offset plus bounded/deduplicated templates; no credentials",
+    "columns": [
+      "#",
+      "账号",
+      "密码",
+      "状态",
+      "设备ID",
+      "使用",
+      "HTTP",
+      "业务码",
+      "Web复核",
+      "原因",
+      "超时详情"
+    ],
+    "modulesDoc": "D:\\c#gsa\\VERIFICATION_MODULES.txt",
+    "unit": 73,
+    "api": 81,
+    "report": "D:\\c#gsa\\artifacts\\DEVICE_POOL_RESULT.json",
+    "knownOpenIoIssues": [
+      "Slow downloads still hold the preexisting global file request lock.",
+      "History deletion still leaves preexisting export caches/tickets."
+    ]
   }
 }

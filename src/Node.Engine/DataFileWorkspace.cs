@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Node.Contracts;
+using Node.Engine.Verification;
 
 namespace Node.Engine;
 
@@ -25,7 +26,7 @@ public sealed partial class DataFileWorkspace : IDisposable
     private readonly CancellationTokenSource stopping = new();
     public bool IsBusy => scanGate.CurrentCount == 0 || exportGate.CurrentCount == 0;
 
-    public DataFileWorkspace(string dataRoot) { var data=Path.GetFullPath(dataRoot);root = Path.Combine(data, "file-cache");tasksRoot=Path.Combine(data,"tasks"); Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);history=new(Path.Combine(data,"history.sqlite")); }
+    public DataFileWorkspace(string dataRoot,IDeviceRegistrar? deviceRegistrar=null,IAccountVerifier? accountVerifier=null) { registrar=deviceRegistrar??new MockDeviceRegistrar();verifier=accountVerifier??new MockAccountVerifier();var data=Path.GetFullPath(dataRoot);root = Path.Combine(data, "file-cache");tasksRoot=Path.Combine(data,"tasks"); Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);history=new(Path.Combine(data,"history.sqlite")); }
     public string HistoryDatabasePath=>history.Path;
     public bool ProxyFlowBusy { get { lock (sync) return jobs.Values.Any(j => j.View.State == "Running" && j.View.ProxyFlow); } }
     private string OwnerRoot(string owner) => Path.Combine(root, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(owner))));
@@ -132,7 +133,8 @@ public sealed partial class DataFileWorkspace : IDisposable
             if (jobs.TryGetValue(owner + ":" + id, out var found)) return found;
             var folder = Folder(owner, id); var saved = Load<Persisted>(Path.Combine(folder, "job.json"));
             var view = saved.View;
-            if (view.RowsCommitted < 0 || view.Counts.Values.Sum() != view.RowsCommitted ||
+            if ((view.VerificationEvidenceVersion>0&&(view.VerificationEvidenceVersion!=1||new FileInfo(Path.Combine(folder,"evidence.idx")).Length<checked(view.RowsCommitted*8))) || view.RowsCommitted < 0 || view.Counts.Values.Sum() != view.RowsCommitted ||
+                (view.UseDevicePool&&(view.DeviceIndexVersion!=1||new FileInfo(Path.Combine(folder,"devices.idx")).Length<checked(view.RowsCommitted*12))) ||
                 new FileInfo(Path.Combine(folder, "rows.bin")).Length < checked(view.RowsCommitted * 32) ||
                 Categories.Any(c => view.Counts.GetValueOrDefault(c) > 0 && new FileInfo(Path.Combine(folder, c + ".idx")).Length < checked(view.Counts.GetValueOrDefault(c) * 8)))
                 throw new InvalidDataException("Committed index prefix is incomplete; refusing corrupted recovery.");
@@ -261,9 +263,13 @@ public sealed partial class DataFileWorkspace : IDisposable
             source.Position = start; var take = (int)Math.Min(length, preview.Length); source.ReadExactly(preview.AsSpan(0, take));
             proxyIds.Add(record[26]==2?BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(28)):0);
             var proxyIndex=record[26]==2?-1:record[26]==1?BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(28)):(job.ProxyNodes.Count>0?(int)(row%job.ProxyNodes.Count):-1);
-            result.Add(new() { LineNumber = row + 1, Detail = MockDetail(record[25]), ProxyAddress = proxyIndex>=0&&proxyIndex<job.ProxyNodes.Count?job.ProxyNodes[proxyIndex].Address:"", Status = Categories[record[24]], ByteOffset = start, ByteLength = length, Preview = Encoding.UTF8.GetString(preview, 0, take).TrimStart('\uFEFF'), Truncated = length > take });
+            var bomSkip=row==0&&take>=3&&preview[0]==239&&preview[1]==187&&preview[2]==191?3:0;var account="";var password="";
+            if(AccountPasswordFormat.TrySplit(preview.AsSpan(bomSkip,take-bomSkip),out var separator,out var delimiter)){account=Encoding.UTF8.GetString(preview,bomSkip,separator);password=Encoding.UTF8.GetString(preview,bomSkip+separator+delimiter,take-bomSkip-separator-delimiter);}else account=Encoding.UTF8.GetString(preview,bomSkip,take-bomSkip);
+            result.Add(new() { Account=account,Password=password,Reason=MockDetail(record[25]),TimeoutDetail=record[24]==10?MockDetail(record[25]):"",LineNumber = row + 1, Detail = MockDetail(record[25]), ProxyAddress = proxyIndex>=0&&proxyIndex<job.ProxyNodes.Count?job.ProxyNodes[proxyIndex].Address:"", Status = Categories[record[24]], ByteOffset = start, ByteLength = length, Preview = Encoding.UTF8.GetString(preview, 0, take).TrimStart('\uFEFF'), Truncated = length > take });
         }
         var addresses=history.ProxyAddresses(owner,id,proxyIds);for(var i=0;i<result.Count;i++)if(proxyIds[i]>0)result[i]=result[i] with{ProxyAddress=addresses.GetValueOrDefault(proxyIds[i],"")};
+        AttachDeviceIds(owner,id,job.Folder,view.UseDevicePool,result);
+        if(view.VerificationEvidenceVersion>0)VerificationEvidenceStore.Attach(job.Folder,result);
         return new() { Total = total, Page = page, PageSize = size, Rows = result, QueryMs = clock.Elapsed.TotalMilliseconds };
     }
     public async Task<long> ExportAsync(string owner, string id, string category, Stream output, CancellationToken token, Action<long, long>? progress = null)
@@ -308,6 +314,7 @@ public sealed partial class DataFileWorkspace : IDisposable
     private sealed class Job
     {
         public string Owner = "", Folder = "", SourcePath = ""; public long ModifiedTicks;public TaskCompletionSource? PauseSignal;
+        public DevicePool? Devices;public DevicePoolSnapshot? DeviceBaseline;public long DeviceUses;
         public ExpiringProxyPool? LivePool;public Func<CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? Refill;
         public List<ProxyPoolNode> ProxyNodes = []; public DataFileView View = new(); public CancellationTokenSource? Cancellation;
     }

@@ -19,7 +19,7 @@ internal sealed partial class LauncherForm : Form
     private readonly NumericUpDown concurrency = new() { Minimum = 1, Maximum = int.MaxValue, Value = 20, Width = 120 };
     private readonly Button saveButton = new() { Text = "保存", AutoSize = true, Enabled = false };
     private readonly Button testButton = new() { Text = "测试", AutoSize = true, Enabled = false };
-    private readonly Label operationResult = new() { AutoSize = true, MaximumSize = new Size(278, 0), Text = "请选择数据文件；快速可读性检查后点击“开始验证”，不等全量扫描。" };
+    private readonly Label operationResult = new() { AutoSize = true, MaximumSize = new Size(278, 0), Text = "请选择TXT，点击开始验证。" };
     private readonly Label tableTitle = new() { AutoSize = true, Text = "Google 节点检查", Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold) };
     private readonly Label activity = new() { AutoSize = true, Text = "等待服务就绪", ForeColor = Color.DarkSlateBlue };
     private readonly DataGridView grid = new()
@@ -76,6 +76,7 @@ internal sealed partial class LauncherForm : Form
         clearDataButton.Enabled=running&&!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&!busy&&currentDataFile?.State!="Running";
         if(clearingData)openDataFile.Enabled=false;else openDataFile.Enabled=running&&!registeringFile&&currentDataFile?.State!="Running";
         cancelBatch.Enabled = running && !busy && (dataResultsView ? activeExportId.Length > 0 || (!fileExporting && currentDataFile?.State == "Running") : !testPending && localNetworkBusy);
+        deviceMaxUses.Enabled=!clearingData&&!fileStarting&&currentDataFile?.State!="Running";
         refreshBatch.Enabled = running && !busy;
     }
 
@@ -238,9 +239,9 @@ internal sealed partial class LauncherForm : Form
         using var dialog = new Form
         {
             Text = "设置", StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
-            MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(470, 380), Font = Font, AutoScaleMode = AutoScaleMode.Dpi
+            MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(470, 500), Font = Font, AutoScaleMode = AutoScaleMode.Dpi
         };
-        var content = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 7 };
+        var content = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 10 };
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125)); content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var enableHttp = new CheckBox { Text = "允许外部 HTTP 访问", Checked = externalEnabled, AutoSize = true };
         var port = new NumericUpDown { Minimum = 1024, Maximum = 65535, Value = externalPort, Width = 120 };
@@ -255,12 +256,13 @@ internal sealed partial class LauncherForm : Form
         }
         content.Controls.Add(enableHttp, 0, 0); content.SetColumnSpan(enableHttp, 2); content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Field(1, "外部 HTTP 端口", port); Field(2, "访问密码", password); Field(3, "代理节点协议", protocol);
+        var retries=new NumericUpDown{Minimum=0,Maximum=5,Value=retryCount.Value};var timeout=new NumericUpDown{Minimum=1,Maximum=60,Value=timeoutSeconds.Value};var debug=new CheckBox{Text="记录连接/重试明细",AutoSize=true,Checked=debugMode.Checked};Field(4,"连接重试",retries);Field(5,"连接超时/秒",timeout);Field(6,"调试模式",debug);
         var note = new Label
         {
             AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray, Margin = new Padding(0, 18, 0, 0),
             Text = "本机服务启动后自动可用。外部 HTTP 不加密，仅适合可信网络；本程序不会开放防火墙。应用将显式重启服务，终止当前任务。"
         };
-        content.Controls.Add(note, 0, 4); content.SetColumnSpan(note, 2); content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        content.Controls.Add(note, 0, 7); content.SetColumnSpan(note, 2); content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var footer = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 20, 0, 0) };
         var apply = new Button { Text = "应用并重启服务", AutoSize = true };
         var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
@@ -272,7 +274,7 @@ internal sealed partial class LauncherForm : Form
             dialog.DialogResult = DialogResult.OK; dialog.Close();
         };
         footer.Controls.Add(apply); footer.Controls.Add(cancel); footer.Controls.Add(stop);
-        content.Controls.Add(footer, 0, 5); content.SetColumnSpan(footer, 2); dialog.Controls.Add(content); dialog.CancelButton = cancel;
+        content.Controls.Add(footer, 0, 8); content.SetColumnSpan(footer, 2); dialog.Controls.Add(content); dialog.CancelButton = cancel;
         enableHttp.CheckedChanged += (_, _) => { port.Enabled = password.Enabled = enableHttp.Checked; };
         port.Enabled = password.Enabled = enableHttp.Checked;
         var choice = dialog.ShowDialog(this);
@@ -283,6 +285,7 @@ internal sealed partial class LauncherForm : Form
         }
         if (choice != DialogResult.OK) return;
         if (child is { HasExited: false } && MessageBox.Show(this, "应用设置将停止并重启当前服务，正在执行的任务也会终止。确定继续？", "应用并重启", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        retryCount.Value=retries.Value;timeoutSeconds.Value=timeout.Value;debugMode.Checked=debug.Checked;
         var pending = CurrentSettings() with { ProxyKind = ProxyKind.Socks5 };
         externalEnabled = enableHttp.Checked; externalPort = (int)port.Value; accessPassword = password.Text;
         proxyProtocol = pending.ProxyKind;
@@ -336,7 +339,7 @@ internal sealed partial class LauncherForm : Form
                 status.Text = $"服务运行中 · PID {child.Id} · {(external ? $"外部 HTTP :{externalPort}" : "仅本机")}";
                 _ = child.StandardOutput.ReadToEndAsync(); break;
             }
-            await LoadSettingsAsync(); operationResult.Text = "请选择数据文件；快速可读性检查后点击“开始验证”，不等全量扫描。";
+            await LoadSettingsAsync(); operationResult.Text = "请选择TXT，点击开始验证。";
         }
         catch (Exception error)
         {

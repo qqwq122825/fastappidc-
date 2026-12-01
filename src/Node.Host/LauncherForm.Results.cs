@@ -10,10 +10,15 @@ internal sealed partial class LauncherForm
     {
         grid.CurrentCell = null; grid.Rows.Clear(); grid.Columns.Clear(); nodeRows.Clear();
         var columns = file
-            ? new (string,string,int)[] { ("line","原始行号",85),("preview","数据",330),("state","账号状态",140),("proxy","代理入口",150),("detail","说明",220),("offset","字节偏移",110),("bytes","行字节数",90) }
+            ? new (string,string,int)[] { ("number","#",60),("account","账号",160),("password","密码",160),("state","状态",110),("deviceId","设备ID",200),("deviceUsage","使用",70),("http","HTTP",65),("businessCode","业务码",160),("webReview","Web复核",90),("reason","原因",180),("timeoutDetail","超时详情",200) }
             : new (string,string,int)[] { ("number","#",45),("kind","协议",70),("address","代理入口",155),("google","Google",90),("http","HTTP",60),("exit","出口 IP",145),("elapsed","耗时",85),("note","说明",170) };
         foreach (var (name,title,width) in columns) grid.Columns.Add(new DataGridViewTextBoxColumn { Name=name,HeaderText=title,Width=width,SortMode=DataGridViewColumnSortMode.NotSortable });
-        var fill = grid.Columns[file ? "preview" : "note"]!; fill.AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill;fill.MinimumWidth=file?240:150;grid.RowTemplate.Height=30;
+        if(file)
+        {
+            var weights=new float[]{4,14,14,10,16,5,5,10,7,12,14};var minimums=new[]{35,110,110,105,125,45,45,85,65,100,100};
+            for(var i=0;i<grid.Columns.Count;i++){grid.Columns[i].AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill;grid.Columns[i].FillWeight=weights[i];grid.Columns[i].MinimumWidth=minimums[i];}grid.RowTemplate.Height=30;return;
+        }
+        var fill = grid.Columns[file ? "account" : "note"]!; fill.AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill;fill.MinimumWidth=file?240:150;grid.RowTemplate.Height=30;
     }
     private void SetResultsView(bool file)
     {
@@ -21,7 +26,7 @@ internal sealed partial class LauncherForm
     }
     private static string FilePhaseText(DataFileView view) => view.Paused?"已暂停（在途连接可结束，不再派发；可继续或终止）":!view.ValidationStarted
         ? view.State switch { "Ready"=>"快速可读性检查通过（账号----密码），点击开始验证", "Running"=>"扫描中，尚未开始验证", "Completed"=>"文件已就绪，点击开始验证", "Cancelled"=>"扫描已停止，可直接流式验证", _=>"文件未就绪："+view.Error }
-        : view.State switch { "Running"=>view.ProxyFlow?"验证中：SOCKS5连接后生成模拟分类":"本地模拟验证中", "Completed"=>"验证完成，可分类导出", "Cancelled"=>"验证已停止，可导出已完成结果", _=>"验证未完成："+view.Error };
+        : view.State switch { "Running"=>view.ProxyFlow?"验证中（设备/HTTP/业务码为模拟）":"本地模拟验证中", "Completed"=>"验证完成，可分类导出", "Cancelled"=>"验证已停止，可导出已完成结果", _=>"验证未完成："+view.Error };
     private void ApplyFileSummary(DataFileView view)
     {
         if(!dataResultsView)return;tableTitle.Text=viewingHistory?"历史结果 · "+view.Name:"当前任务结果";
@@ -36,7 +41,7 @@ internal sealed partial class LauncherForm
         if(fileExporting)return;
         var percent=view.TotalBytes>0?view.BytesRead*100d/view.TotalBytes:view.State=="Completed"?100:0;
         runProgress.Value=(int)Math.Clamp(percent*10,0,1000);progressCaption.Text=$"{view.Name} · {FilePhaseText(view)} · {percent:N1}% · {(view.ValidationStarted?"已完成":"已读取")} {view.RowsCommitted:N0} 行";
-        stageCaption.Text=view.ValidationStarted?$"累计平均速度（完成数÷验证耗时） · 并发 {view.InFlight}/{view.Concurrency} · 峰值 {view.PeakInFlight} · CPU {view.CpuAveragePercent:N2}% · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · 累计平均 {view.RowsPerSecond:N1}条/s · {view.Error}":prepared?$"仅格式检查 {view.PreflightBytes/1048576d:N2}MiB / {view.PreflightRows} 个非空样本行；尚未全量读取，点击开始后流式验证。":$"尚未开始验证 · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · {view.Error}";
+        stageCaption.Text=view.ValidationStarted?$"累计平均速度（完成数÷验证耗时） · 并发 {view.InFlight}/{view.Concurrency} · 设备注册{view.DeviceRegistering}/使用{view.DeviceLeased}/空闲{view.DeviceIdle} · 峰值 {view.PeakInFlight} · CPU {view.CpuAveragePercent:N2}% · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · 累计平均 {view.RowsPerSecond:N1}条/s · {view.Error}":prepared?$"仅格式检查 {view.PreflightBytes/1048576d:N2}MiB / {view.PreflightRows} 个非空样本行；尚未全量读取，点击开始后流式验证。":$"尚未开始验证 · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · {view.Error}";
     }
     // Purpose-built, no-window/no-backend layout contract for the packaged executable.
     internal object LayoutContract()
@@ -54,7 +59,7 @@ internal sealed partial class LauncherForm
     internal object DataTaskContract()
     {
         activityTimer.Stop();
-        var buttonLabels=new[]{testButton.Text,cancelBatch.Text,refreshBatch.Text};
+        var buttonLabels=new[]{testButton.Text,pauseTask.Text,cancelBatch.Text};
         var averageSpeedPhases=new List<object>();
         void AveragePhase(DataFileView view){ApplyFileSummary(view);averageSpeedPhases.Add(new{state=view.State,value=metricLabels["rate"].Text,elapsedMs=view.ElapsedMs,completed=view.RowsCommitted,average=view.RowsPerSecond,current=view.CurrentRowsPerSecond});}
         var averageBase=new DataFileView{Mode="LocalMock_AccountPassword_NoNetwork",Concurrency=40,State="Running",RowsRead=300,RowsCommitted=100,ElapsedMs=2500,RowsPerSecond=40,CurrentRowsPerSecond=42.5};
@@ -91,7 +96,7 @@ internal sealed partial class LauncherForm
         var layout=LayoutContract();
         int Named(Control c,string text)=>(c is Label l&&l.Text.Contains(text)?1:0)+c.Controls.Cast<Control>().Sum(x=>Named(x,text));
         var plan=new Node.Engine.ProxySlotPlan(2000,1000);var nodeSlots=new int[plan.NodeCount];for(var slot=0;slot<plan.Concurrency;slot++)nodeSlots[plan.NodeIndex(slot)]++;
-        return new{ttlDebugHistoryContractVersion=1,defaultDebug=debugMode.Checked,ttlSeconds=60,refillSeconds=1,historyButtonMounted=historyButton.Parent is not null,proxyPoolContractVersion=1,proxySwitchMounted=mockProxyFlow.Parent is not null,slotAllocation=new{concurrency=plan.Concurrency,nodes=plan.NodeCount,activeNodes=plan.ActiveNodes,minimum=plan.Minimum,maximum=plan.Maximum,totalSlots=nodeSlots.Sum(),nodeSlots},averageSpeedContractVersion=1,averageSpeedPhases,speedFileContractVersion=1,dataOnly=true,layout,parseRunningSpeed,readySpeed,parseAverage,activeSpeed,remainingAlwaysVisible=true,remainingPhases,preflightUi,buttonLabels,progressPhases,phaseTexts=new[]{FilePhaseText(parse),FilePhaseText(ready),FilePhaseText(active),FilePhaseText(active with{State="Completed"})},startPaths=calls,startConcurrency=startedRequest?.Concurrency,startUseProxy=startedRequest?.UseProxyFlow,rowFormatValidation=startedRequest?.ValidateRowFormat,defaultMinDelayMs=startedRequest?.MinDelayMs,defaultMaxDelayMs=startedRequest?.MaxDelayMs,visibleDelayLabels=Named(this,"随机延迟"),proxyDetectionLabels=Named(this,"代理检测"),sourceSelectorMounted=resultsView.Parent is not null,startsRealBackend=false};
+        return new{devicePoolContractVersion=1,defaultDeviceMaxUses=(int)deviceMaxUses.Value,startUseDevicePool=startedRequest?.UseDevicePool,startDeviceMaxUses=startedRequest?.DeviceMaxUses,refreshMounted=refreshBatch.Parent is not null,compactFileInfo=DescribeInput(prepared),ttlDebugHistoryContractVersion=1,defaultDebug=debugMode.Checked,ttlSeconds=60,refillSeconds=1,historyButtonMounted=historyButton.Parent is not null,proxyPoolContractVersion=1,proxySwitchMounted=mockProxyFlow.Parent is not null,slotAllocation=new{concurrency=plan.Concurrency,nodes=plan.NodeCount,activeNodes=plan.ActiveNodes,minimum=plan.Minimum,maximum=plan.Maximum,totalSlots=nodeSlots.Sum(),nodeSlots},averageSpeedContractVersion=1,averageSpeedPhases,speedFileContractVersion=1,dataOnly=true,layout,parseRunningSpeed,readySpeed,parseAverage,activeSpeed,remainingAlwaysVisible=true,remainingPhases,preflightUi,buttonLabels,progressPhases,phaseTexts=new[]{FilePhaseText(parse),FilePhaseText(ready),FilePhaseText(active),FilePhaseText(active with{State="Completed"})},startPaths=calls,startConcurrency=startedRequest?.Concurrency,startUseProxy=startedRequest?.UseProxyFlow,rowFormatValidation=startedRequest?.ValidateRowFormat,defaultMinDelayMs=startedRequest?.MinDelayMs,defaultMaxDelayMs=startedRequest?.MaxDelayMs,visibleDelayLabels=Named(this,"随机延迟"),proxyDetectionLabels=Named(this,"代理检测"),sourceSelectorMounted=resultsView.Parent is not null,startsRealBackend=false};
     }
 
 }

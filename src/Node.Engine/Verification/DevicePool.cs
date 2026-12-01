@@ -1,0 +1,80 @@
+namespace Node.Engine.Verification;
+
+public sealed record DevicePoolSnapshot(int Idle,int Leased,int Registering,long Registered,long Reused,long Retired,long RegistrationFailures,long CleanupFailures);
+
+/// <summary>Owner-scoped, host-lifetime pool. Exclusive sticky worker leases;
+/// no account bytes, task replay, disk I/O or UI logic belongs here.</summary>
+public sealed class DevicePool(IDeviceRegistrar registrar)
+{
+    internal sealed class Entry(RegisteredDevice device,int limit){public RegisteredDevice Device=device;public int Used,Limit=limit;public bool Invalid;}
+    private readonly object sync=new();private readonly Queue<Entry> idle=[];private readonly HashSet<string> ids=[];
+    private SemaphoreSlim permits=new(1,1);private int capacity=1,leased,registering;private long registered,reused,retired,failed,cleanupFailed;
+    public void Configure(int slots)
+    {
+        if(slots is <1 or >8192)throw new ArgumentOutOfRangeException(nameof(slots));
+        lock(sync){if(leased!=0||registering!=0)throw new InvalidOperationException("Pool still in use.");permits.Dispose();capacity=slots;permits=new(slots,slots);}
+    }
+    public DevicePoolSnapshot Snapshot(){lock(sync)return new(idle.Count,leased,registering,registered,reused,retired,failed,cleanupFailed);}
+    public async Task<Lease> RentAsync(DeviceRegistrationRequest request,int useLimit,CancellationToken token)
+    {
+        if(useLimit<1)throw new ArgumentOutOfRangeException(nameof(useLimit));await permits.WaitAsync(token);var transferring=false;
+        try
+        {
+            while(true)
+            {
+                Entry? old=null;lock(sync)
+                {
+                    if(idle.TryDequeue(out var candidate))
+                    {
+                        candidate.Limit=useLimit;
+                        if(!candidate.Invalid&&candidate.Used<useLimit){leased++;reused++;transferring=true;return new(this,candidate);}
+                        ids.Remove(candidate.Device.Id);retired++;old=candidate;
+                    }
+                }
+                if(old is null)break;await RetireQuietlyAsync(old.Device);
+            }
+            lock(sync)registering++;
+            RegisteredDevice? created=null;var accepted=false;
+            try
+            {
+                created=await registrar.RegisterAsync(request,token);token.ThrowIfCancellationRequested();
+                if(string.IsNullOrWhiteSpace(created.Id)||created.Id.Length>200)throw new InvalidOperationException("Device ID invalid.");
+                lock(sync)
+                {
+                    if(!ids.Add(created.Id)){created=null;throw new InvalidOperationException("Registrar returned an already-live device ID.");}
+                    registered++;leased++;accepted=true;transferring=true;return new(this,new Entry(created,useLimit));
+                }
+            }
+            catch{lock(sync)failed++;throw;}
+            finally{lock(sync)registering--;if(created is not null&&!accepted)await RetireQuietlyAsync(created);}
+        }
+        finally{if(!transferring)permits.Release();}
+    }
+    private async Task RetireQuietlyAsync(RegisteredDevice device)
+    {
+        using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try{await registrar.RetireAsync(device,budget.Token).WaitAsync(budget.Token);}
+        catch{lock(sync)cleanupFailed++;}
+    }
+    public async Task ClearIdleAsync()
+    {
+        List<RegisteredDevice> removed=[];lock(sync){if(leased!=0||registering!=0)throw new InvalidOperationException("Devices busy.");while(idle.TryDequeue(out var node)){ids.Remove(node.Device.Id);retired++;removed.Add(node.Device);}}
+        foreach(var device in removed)await RetireQuietlyAsync(device);
+    }
+    public sealed class Lease : IAsyncDisposable
+    {
+        private DevicePool? pool;private readonly Entry node;
+        internal Lease(DevicePool pool,Entry node){this.pool=pool;this.node=node;}
+        public RegisteredDevice Device=>node.Device;
+        public int Used{get{var owner=pool??throw new ObjectDisposedException(nameof(Lease));lock(owner.sync)return node.Used;}}
+        public bool CanUse{get{var owner=pool;if(owner is null)return false;lock(owner.sync)return !node.Invalid&&node.Used<node.Limit;}}
+        public int BeginUse(){var owner=pool??throw new ObjectDisposedException(nameof(Lease));lock(owner.sync){if(node.Invalid||node.Used>=node.Limit)throw new InvalidOperationException("Device exhausted.");return ++node.Used;}}
+        public void Invalidate(){var owner=pool;if(owner is not null)lock(owner.sync)node.Invalid=true;}
+        public async ValueTask DisposeAsync()
+        {
+            var owner=Interlocked.Exchange(ref pool,null);if(owner is null)return;var discard=false;
+            lock(owner.sync){owner.leased--;discard=node.Invalid||node.Used>=node.Limit||owner.idle.Count>=owner.capacity;if(discard){owner.ids.Remove(node.Device.Id);owner.retired++;}else owner.idle.Enqueue(node);}
+            owner.permits.Release();if(discard)await owner.RetireQuietlyAsync(node.Device);
+        }
+    }
+}

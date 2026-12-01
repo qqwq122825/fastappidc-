@@ -21,6 +21,17 @@ public sealed record UploadFileView
 }
 public sealed record DataFileView
 {
+    public bool UseDevicePool { get; init; }
+    public int DeviceIndexVersion { get; init; }
+    public int VerificationEvidenceVersion { get; init; }
+    public int DeviceMaxUses { get; init; }
+    public int DeviceIdle { get; init; }
+    public int DeviceLeased { get; init; }
+    public int DeviceRegistering { get; init; }
+    public long DevicesRegistered { get; init; }
+    public long DevicesReused { get; init; }
+    public long DevicesRetired { get; init; }
+    public long DeviceUsesStarted { get; init; }
     public string Id { get; init; } = "";
     public string Name { get; init; } = "";
     public string Source { get; init; } = "";
@@ -108,6 +119,17 @@ public sealed record DataFileView
 }
 public sealed record DataFileRow
 {
+    public string Account { get; init; } = "";
+    public string Password { get; init; } = "";
+    public int? HttpStatus { get; init; }
+    public bool HttpIsSimulated { get; init; }
+    public string BusinessCode { get; init; } = "";
+    public string WebReview { get; init; } = "未执行";
+    public string Reason { get; init; } = "";
+    public string TimeoutDetail { get; init; } = "";
+    public string DeviceId { get; init; } = "";
+    public int DeviceUsed { get; init; }
+    public int DeviceMaxUses { get; init; }
     public long LineNumber { get; init; }
     public string Status { get; init; } = "";
     public long ByteOffset { get; init; }
@@ -129,6 +151,9 @@ public sealed record DataFilePage
 // Synthetic outcomes only. Optional proxy flow negotiates SOCKS5, never an account target.
 public sealed record FileSimulationRequest
 {
+    // Main UIs always enable this. False preserves low-level legacy I/O fixtures.
+    public bool UseDevicePool { get; init; }
+    public int DeviceMaxUses { get; init; } = 15;
     public bool DebugMode { get; init; }
     // Main UI always60s; short values are available only for finite offline fixtures.
     public int ProxyTtlSeconds { get; init; } = 60;

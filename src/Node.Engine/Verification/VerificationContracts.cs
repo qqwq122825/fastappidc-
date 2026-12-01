@@ -1,0 +1,34 @@
+using System.Text;
+
+namespace Node.Engine.Verification;
+
+public sealed record DeviceRegistrationRequest(string Owner, string TaskId, int WorkerSlot);
+// State is owned by the implementation, never serialized into task/log records.
+public sealed record RegisteredDevice(string Id, DateTimeOffset CreatedUtc, object? State = null);
+public interface IDeviceRegistrar
+{
+    Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request, CancellationToken token);
+    Task RetireAsync(RegisteredDevice device, CancellationToken token);
+}
+public enum AccountOutcome { PasswordCorrect, PasswordIncorrect, NotActivated, Locked, TwoFactor, NotExists, Timeout, Other }
+public sealed record AccountCredentials(string Account, string Password){public override string ToString()=>"AccountCredentials [redacted]";}
+// Lazy bounded input access: the mock does not open/read credentials. A replacement
+// verifier may explicitly call ReadCredentialsAsync; never log the returned value.
+public readonly record struct AccountRecord(string SourcePath, long LineNumber, long Offset, long Length)
+{
+    public async ValueTask<AccountCredentials> ReadCredentialsAsync(CancellationToken token)
+    {
+        if(Length is <=0 or >DataFileWorkspace.MaximumLineBytes)throw new FormatException("Account line size invalid.");
+        var bytes=new byte[(int)Length];await using var stream=new FileStream(SourcePath,FileMode.Open,FileAccess.Read,FileShare.Read,65536,true);stream.Position=Offset;await stream.ReadExactlyAsync(bytes,token);
+        var skip=LineNumber==1&&bytes.AsSpan().StartsWith(new byte[]{239,187,191})?3:0;
+        if(!AccountPasswordFormat.TrySplit(bytes.AsSpan(skip),out var separator,out var delimiter))throw new FormatException("Account delimiter invalid.");
+        var utf8=new UTF8Encoding(false,true);return new(utf8.GetString(bytes,skip,separator),utf8.GetString(bytes,skip+separator+delimiter,bytes.Length-skip-separator-delimiter));
+    }
+}
+public readonly record struct AccountVerificationRequest(AccountRecord Record, RegisteredDevice? Device, string ProxyAddress, int DelayMs, int Seed, int SuccessPercent);
+public sealed record VerificationEvidence(int? HttpStatus=null,string BusinessCode="",string WebReview="未执行",string Reason="",string TimeoutDetail="",bool IsSimulated=false);
+public readonly record struct AccountVerificationResult(AccountOutcome Outcome, bool RetireDevice = false, VerificationEvidence? Evidence=null);
+public interface IAccountVerifier
+{
+    Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request, CancellationToken token);
+}

@@ -19,6 +19,10 @@ internal static class Program
             return;
         }
         ApplicationConfiguration.Initialize();
+        if(args.Contains("--device-ui-contract",StringComparer.Ordinal))
+        {
+            using var form=new LauncherForm();Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(form.DeviceUiContract(args.Contains("--screenshot",StringComparer.Ordinal)?args[Array.IndexOf(args,"--screenshot")+1]:null)));return;
+        }
         if(args.Contains("--history-ui-contract",StringComparer.Ordinal))
         {
             using var form=new LauncherForm();Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(form.HistoryUiContract(args.Contains("--screenshot",StringComparer.Ordinal)?args[Array.IndexOf(args,"--screenshot")+1]:null)));return;

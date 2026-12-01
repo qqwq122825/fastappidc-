@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Node.Engine;
 
 /// <summary>Small task catalogue plus proxy IDs; account rows stay in streamed files.</summary>
-internal sealed class TaskHistoryStore
+internal sealed partial class TaskHistoryStore
 {
     private readonly object sync=new();
     private readonly string connectionString;
@@ -24,6 +24,10 @@ internal sealed class TaskHistoryStore
         CREATE TABLE IF NOT EXISTS proxy_entries(
           id INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT NOT NULL,task_id TEXT NOT NULL,address TEXT NOT NULL,
           UNIQUE(owner,task_id,address));
+        CREATE TABLE IF NOT EXISTS device_entries(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT NOT NULL,task_id TEXT NOT NULL,device_id TEXT NOT NULL,
+          created_utc TEXT NOT NULL,used INTEGER NOT NULL,max_uses INTEGER NOT NULL,
+          UNIQUE(owner,task_id,device_id));
         PRAGMA user_version=1;
         """;cmd.ExecuteNonQuery();
     }
@@ -37,7 +41,7 @@ internal sealed class TaskHistoryStore
         lock(sync)
         {
             using var db=Open();using var cmd=db.CreateCommand();
-            cmd.CommandText="BEGIN IMMEDIATE; DELETE FROM proxy_entries; DELETE FROM tasks; DELETE FROM sqlite_sequence WHERE name='proxy_entries'; COMMIT;";
+            cmd.CommandText="BEGIN IMMEDIATE; DELETE FROM proxy_entries; DELETE FROM device_entries; DELETE FROM tasks; DELETE FROM sqlite_sequence WHERE name IN ('proxy_entries','device_entries'); COMMIT;";
             cmd.ExecuteNonQuery();cmd.CommandText="PRAGMA wal_checkpoint(TRUNCATE);";cmd.ExecuteNonQuery();
             cmd.CommandText="VACUUM;";cmd.ExecuteNonQuery();
         }
@@ -62,7 +66,7 @@ internal sealed class TaskHistoryStore
     }
     public void Delete(string owner,string id)
     {
-        lock(sync){using var db=Open();using var tx=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.CommandText="DELETE FROM proxy_entries WHERE owner=$owner AND task_id=$id; DELETE FROM tasks WHERE owner=$owner AND id=$id;";cmd.Parameters.AddWithValue("$owner",owner);cmd.Parameters.AddWithValue("$id",id);cmd.ExecuteNonQuery();tx.Commit();}
+        lock(sync){using var db=Open();using var tx=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.CommandText="DELETE FROM proxy_entries WHERE owner=$owner AND task_id=$id; DELETE FROM device_entries WHERE owner=$owner AND task_id=$id; DELETE FROM tasks WHERE owner=$owner AND id=$id;";cmd.Parameters.AddWithValue("$owner",owner);cmd.Parameters.AddWithValue("$id",id);cmd.ExecuteNonQuery();tx.Commit();}
     }
     public int[] RegisterProxies(string owner,string taskId,IReadOnlyList<ProxyPoolNode> nodes)
     {
