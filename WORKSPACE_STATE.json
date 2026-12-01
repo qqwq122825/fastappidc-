@@ -2,9 +2,9 @@
   "active_object": "D:\\c#gsa",
   "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
   "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
-  "current_task": "P1-A.REQUEST_STAGE_TIMEOUT_UI_COPY",
-  "last_confirmed_result": "82/82unit81/81API+web PASS. UI notice/simulation display labels removed, account/password and raw mock evidence preserved. Independent fresh per-request stages for registrar/verifier; separate TCP/handshake budgets.3x300ms budgets completed in548.686ms; exact slow stage and user cancellation distinguished; full engine >2s workflow with1s per-step budgets passes. Registration timeout consumes no account; verifier timeout persists stage details. Sticky device/cooldown unchanged. Stable four roles/patch reconstruction/rollback verified.",
-  "next_executable_action": "User closes old EXE and replaces current EXE in original runtime directory preserving data. Colleagues wrap each new device/verification request with request.Stages.RunAsync and honor the token. Existing download-lock/export-cache issues remain open.",
+  "current_task": "P1-A.ACCOUNT_SUCCESS_SKIP_CHECKPOINT_RESUME",
+  "last_confirmed_result": "93/93unit81/81API+web;100 rows10configured ->23 verified/77 skipped.2000 actual-inflight kept,2100 new skipped. Pause/restart and stop/resume retain prefix+source; missing row37 resumes37,64bit offset2147483649 seek passes.10GiB finite warmed windows recorded, not full run. Same four roles/rollback exact.",
+  "next_executable_action": "User closes old EXE and replaces in original runtime directory preserving data. New tasks support saved Options and Continue; original TXT must remain unchanged. Existing download-lock/export-cache issues remain open.",
   "input_paths": [
     "D:\\c#gsa\\src\\Node.Engine\\Verification\\DevicePool.cs",
     "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.Simulation.cs",
@@ -12,9 +12,9 @@
     "D:\\c#gsa\\src\\Node.Host\\LauncherForm.Files.cs",
     "D:\\c#gsa\\src\\Node.Host\\wwwroot\\file-io.js"
   ],
-  "acceptance_event": "Native/web display labels absent while raw data preserved; per-request budgets independently reset, exact timeout phase visible, no total task deadline; rollback restores prior display/contract and pristine hash; four roles reopened.",
+  "acceptance_event": "Known-success account skips new requests without serializing inflight;100/10 and2000 controls pass; pause/stop checkpoints resume exact next uncommitted row and64bit offset, missing gaps replay safely; source/prefix unchanged; history/export and four roles/rollback verified.",
   "runtime_activation": "Own preview33892 stopped; all probe subprocesses exited normally; user native windows untouched",
-  "modified_exe_sha256": "a63537ae528cae78c49ba1c7969aaa6037a3476aeb186131ea9d2ef681a7f2f2",
+  "modified_exe_sha256": "dd7824863d31156b7b117d5c57548b8c50f9277660dbc55c269a27d61608f469",
   "roles": [
     "D:\\c#gsa\\artifacts\\transaction\\MODIFIED_FILE.zip",
     "D:\\c#gsa\\artifacts\\transaction\\DIFF_FILE.patch",
@@ -56,7 +56,7 @@
   },
   "server_package": "D:\\c#gsa\\artifacts\\NodeController-server-win-x64.zip",
   "packaging_script": "D:\\c#gsa\\scripts\\Package-Server.ps1",
-  "server_package_sha256": "01a6c8e9650ac86dc0fd528c50277f948932d2fb0b336c5de5e2fdd21bb38668",
+  "server_package_sha256": "a34b0e072f93eb11b3c1c690b55f3cbed71d09c21798f086ee182b0627e81970",
   "user_screenshot_evidence": "User images show partial Google HTTP200+independent exits, Google200+exit failure, and several ~5000ms failures with concurrency200; not a complete batch/PID/hash acceptance record. This turn made no real provider or Google requests.",
   "server_ready_contract": {
     "api_display": "plaintext by default",
@@ -373,7 +373,7 @@
   },
   "device_pool_contract": {
     "status": "IMPLEMENTED_LOCAL_VERIFIED",
-    "exe": "D:\\c#gsa\\artifacts\\request-stages-win-x64\\NodeController.exe",
+    "exe": "D:\\c#gsa\\artifacts\\account-skip-win-x64\\NodeController.exe",
     "deviceMaxUsesDefault": 15,
     "registration": "worker rents first; otherwise cancellable mock1..3s random baseid",
     "lease": "exclusive sticky per worker; returned on EOF/cancel only after verifier exits; usage preserved across tasks",
@@ -439,7 +439,7 @@
     "webRegression": true,
     "scope": "UI only: remove native top title and hide-link checkbox; remove web brand D/title/SOCKS5 and hide-link button/handler. Verification semantics unchanged. Baseline native fields unavailable in old contract; baseline and rollback screenshots retained for visual inspection."
   },
-  "current_exe": "D:\\c#gsa\\artifacts\\request-stages-win-x64\\NodeController.exe",
+  "current_exe": "D:\\c#gsa\\artifacts\\account-skip-win-x64\\NodeController.exe",
   "device_cooldown": {
     "baseline": {
       "deviceCooldownMs": 0,
@@ -572,5 +572,229 @@
     "modifiedExeSha256": "a63537ae528cae78c49ba1c7969aaa6037a3476aeb186131ea9d2ef681a7f2f2",
     "restoredExeSha256": "061b23bf2da735f4de8c78c17349378191e7d3523876b34f0e707f32a0cb87e9",
     "scope": "UI copy only removes display labels/notice; raw data and mock markers preserved. Fresh budget per TCP connect, SOCKS5 handshake and explicit registrar/verifier request stage. No whole-task timeout; waiting/cooling excluded. New integrations must use request.Stages.RunAsync for EACH request and honor its token. No real upstream account/device requests. Existing slow-download lock/history-export-cache issues remain open."
+  },
+  "account_skip_resume": {
+    "baseline": {
+      "sourcePath": "D:\\c#gsa\\test-inputs\\虚拟账号密码-100条-重复账号.txt",
+      "sourceRows": 100,
+      "sourceSha256": "272f898dab5664fa7f6a7f6af987562592c05465c579ffdc0a0b23e568986784",
+      "configuredConcurrency": 10,
+      "observedPeakInFlight": 4,
+      "enabled": false,
+      "verified": 100,
+      "skipped": 0,
+      "counts": {
+        "Parsed": 0,
+        "Empty": 0,
+        "InvalidUtf8": 0,
+        "TooLong": 0,
+        "PasswordCorrect": 38,
+        "PasswordIncorrect": 35,
+        "NotActivated": 6,
+        "Locked": 7,
+        "TwoFactor": 2,
+        "NotExists": 6,
+        "Timeout": 0,
+        "Other": 6
+      },
+      "externalRequests": 0,
+      "work": "D:\\c#gsa\\artifacts\\account-skip-8k5_33cm"
+    },
+    "baselineResume": {
+      "resumeContractVersion": 0,
+      "checkpointResume": false
+    },
+    "modified": {
+      "sourcePath": "D:\\c#gsa\\test-inputs\\虚拟账号密码-100条-重复账号.txt",
+      "sourceRows": 100,
+      "sourceSha256": "272f898dab5664fa7f6a7f6af987562592c05465c579ffdc0a0b23e568986784",
+      "configuredConcurrency": 10,
+      "observedPeakInFlight": 2,
+      "enabled": true,
+      "verified": 23,
+      "skipped": 77,
+      "counts": {
+        "Parsed": 0,
+        "Empty": 0,
+        "InvalidUtf8": 0,
+        "TooLong": 0,
+        "PasswordCorrect": 10,
+        "PasswordIncorrect": 4,
+        "NotActivated": 1,
+        "Locked": 3,
+        "TwoFactor": 0,
+        "NotExists": 3,
+        "Timeout": 0,
+        "Other": 2,
+        "Skipped": 77
+      },
+      "externalRequests": 0,
+      "work": "D:\\c#gsa\\artifacts\\account-skip-iiefdues",
+      "historyAndFilteredExport": true,
+      "nativeEnabled": true,
+      "deviceUsesNotConsumedBySkips": true,
+      "largeInputWindows": {
+        "sourceBytes": 10737418240,
+        "configuredConcurrency": 2000,
+        "delayMs": 1,
+        "deviceCooldownSeconds": 0,
+        "order": "OFF ON ON OFF; separate host/data per sample",
+        "samples": [
+          {
+            "enabled": false,
+            "windowSeconds": 5.1311878000124125,
+            "committedDelta": 449536,
+            "rowsPerSecond": 87608.56501859328,
+            "cpuDeltaMs": 11312.5,
+            "cpuMsPer1000Rows": 25.164836631548976,
+            "successWriteMsDelta": 0,
+            "successWrittenDelta": 0,
+            "successPendingPeak": 0,
+            "workingSetBytes": 263598080,
+            "peakManagedBytes": 58016120,
+            "successDbBytes": 0,
+            "skipped": 0,
+            "rowsCommittedAtStop": 483985,
+            "queueCapacity": 4000
+          },
+          {
+            "enabled": true,
+            "windowSeconds": 5.00341770000523,
+            "committedDelta": 196913,
+            "rowsPerSecond": 39355.69880559726,
+            "cpuDeltaMs": 4328.125,
+            "cpuMsPer1000Rows": 21.979884517528046,
+            "successWriteMsDelta": 1809.0802,
+            "successWrittenDelta": 63495,
+            "successPendingPeak": 4096,
+            "workingSetBytes": 264552448,
+            "peakManagedBytes": 66009056,
+            "successDbBytes": 3645440,
+            "skipped": 0,
+            "rowsCommittedAtStop": 229682,
+            "queueCapacity": 4000
+          },
+          {
+            "enabled": true,
+            "windowSeconds": 5.013260099993204,
+            "committedDelta": 211195,
+            "rowsPerSecond": 42127.27761727071,
+            "cpuDeltaMs": 4093.75,
+            "cpuMsPer1000Rows": 19.38374488032387,
+            "successWriteMsDelta": 1502.2761,
+            "successWrittenDelta": 76095,
+            "successPendingPeak": 4096,
+            "workingSetBytes": 262963200,
+            "peakManagedBytes": 64232952,
+            "successDbBytes": 3735552,
+            "skipped": 0,
+            "rowsCommittedAtStop": 233475,
+            "queueCapacity": 4000
+          },
+          {
+            "enabled": false,
+            "windowSeconds": 5.015371000001323,
+            "committedDelta": 378027,
+            "rowsPerSecond": 75373.68621382152,
+            "cpuDeltaMs": 13562.5,
+            "cpuMsPer1000Rows": 35.87706698198806,
+            "successWriteMsDelta": 0,
+            "successWrittenDelta": 0,
+            "successPendingPeak": 0,
+            "workingSetBytes": 257593344,
+            "peakManagedBytes": 58064672,
+            "successDbBytes": 0,
+            "skipped": 0,
+            "rowsCommittedAtStop": 466944,
+            "queueCapacity": 4000
+          }
+        ],
+        "meanOffRowsPerSecond": 81491.1256162074,
+        "meanOnRowsPerSecond": 40741.488211433985,
+        "onVersusOffPercent": -50.005000049562334,
+        "scope": "Four finite5s warmed local windows on physical10GiB input; not a full10GiB verification run, not real authentication throughput, no exact overhead guarantee."
+      }
+    },
+    "resume": {
+      "resumeContractVersion": 1,
+      "configuredConcurrency": 100,
+      "pauseRestart": {
+        "committedBeforeRestart": 300,
+        "savedByteOffset": 8700,
+        "resumedFromRow": 301,
+        "sameTaskId": true,
+        "prefixUnchanged": true,
+        "finalRows": 1000
+      },
+      "stopResume": {
+        "savedRows": 500,
+        "savedByteOffset": 14500,
+        "resumedFromRow": 501,
+        "prefixUnchanged": true,
+        "finalRows": 1000
+      },
+      "sourceNeverMovedOrModified": true,
+      "completedTaskReadOnly": true,
+      "noFalseTimeoutOnCancel": true,
+      "scope": "Actual saved contiguous prefix; uncommitted in-flight window may replay, never skip gaps. Resume reads success-index metadata, not TXT prefix.",
+      "work": "D:\\c#gsa\\artifacts\\account-resume-9jzexyth",
+      "externalRequests": 0
+    },
+    "controlledInflight2000": {
+      "configured": 2000,
+      "actualPeak": 2000,
+      "alreadyStartedVerified": 2000,
+      "firstCorrect": 1,
+      "inflightIncorrect": 1999,
+      "newRowsSkipped": 2100,
+      "totalRows": 4100
+    },
+    "missingResult100": {
+      "committedPrefix": 36,
+      "resumeRow": 37,
+      "deliberatelyMissingRow": 37,
+      "finalRows": 1000
+    },
+    "largeOffsetFixture": {
+      "offset": 2147483649,
+      "elapsedMs": 23,
+      "scope": "Constructed checkpoint and large sparse-file fixture; not full validation of its2GiB prefix."
+    },
+    "rollback": {
+      "sourcePath": "D:\\c#gsa\\test-inputs\\虚拟账号密码-100条-重复账号.txt",
+      "sourceRows": 100,
+      "sourceSha256": "272f898dab5664fa7f6a7f6af987562592c05465c579ffdc0a0b23e568986784",
+      "configuredConcurrency": 10,
+      "observedPeakInFlight": 6,
+      "enabled": false,
+      "verified": 100,
+      "skipped": 0,
+      "counts": {
+        "Parsed": 0,
+        "Empty": 0,
+        "InvalidUtf8": 0,
+        "TooLong": 0,
+        "PasswordCorrect": 38,
+        "PasswordIncorrect": 35,
+        "NotActivated": 6,
+        "Locked": 7,
+        "TwoFactor": 2,
+        "NotExists": 6,
+        "Timeout": 0,
+        "Other": 6
+      },
+      "externalRequests": 0,
+      "work": "D:\\c#gsa\\artifacts\\account-skip-uaecbqqk"
+    },
+    "rollbackResume": {
+      "resumeContractVersion": 0,
+      "checkpointResume": false
+    },
+    "unitTests": 93,
+    "apiTests": 81,
+    "baselineExeSha256": "a63537ae528cae78c49ba1c7969aaa6037a3476aeb186131ea9d2ef681a7f2f2",
+    "modifiedExeSha256": "dd7824863d31156b7b117d5c57548b8c50f9277660dbc55c269a27d61608f469",
+    "restoredExeSha256": "a63537ae528cae78c49ba1c7969aaa6037a3476aeb186131ea9d2ef681a7f2f2",
+    "scope": "Local-only synthetic device/account results. Only PasswordCorrect publishes success; already-admitted requests may finish. Fixed memory filter/cache/pending, batched private SQLite. Resume preserves committed prefix and replays uncommitted gap/window only. Original TXT stays read-only; no whole-prefix TXT scan or full-source rehash on resume. Restoring success filter reads success-index metadata. Existing old tasks without saved Options/ResumeVersion remain read-only.10GiB performance is finite warmed ABBA windows, not full validation or real upstream throughput. Earlier slow-download-lock/export-cache-residual issues remain open."
   }
 }

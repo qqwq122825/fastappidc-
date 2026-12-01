@@ -257,3 +257,14 @@ EXE：`D:\c#gsa\artifacts\device-pool-win-x64\NodeController.exe`，SHA256 `173c
 EXE：`D:\c#gsa\artifacts\request-stages-win-x64\NodeController.exe`，SHA256 `a63537ae528cae78c49ba1c7969aaa6037a3476aeb186131ea9d2ef681a7f2f2`。升级关闭旧窗口，在原运行目录覆盖EXE并保留data。既有下载锁/历史导出缓存问题未修；新增阶段只做本地测试，无真实设备/账号请求。
 
 ---
+
+
+# 最新交付：成功账号跳过与原位断点继续
+
+原TXT不移动不修改，暂停/停止保存连续已落盘行号和64位字节偏移；下次从下一条继续。不按最大完成行号或估算位置跳过缺口；少量未提交在途窗口可能补跑。主页面“继续任务”，原ID/结果目录追加，已完成历史只读，旧任务缺少续跑参数不自动迁移。
+
+成功账号仅阻止新验证，在途2000请求不串行/不强取消。8MiB过滤器+有界缓存+批量私有索引；原生与HTML启用，Skipped可筛选/导出。93/93单元、81/81API和暂停重启/停止续跑、100并发缺第37条、超过2GiB定位均通过。10GiB仅有限热身窗口测量，并发2000，开关均值40741.5/81491.1行/s，相对-50.01%，非全量/真实接口性能保证。
+
+EXE：`D:\c#gsa\artifacts\account-skip-win-x64\NodeController.exe`，SHA256 `dd7824863d31156b7b117d5c57548b8c50f9277660dbc55c269a27d61608f469`。升级关闭旧程序，覆盖原运行目录EXE并保留data。源码/同事入口见VERIFICATION_MODULES.txt；此前下载锁/历史导出缓存问题仍未修。
+
+---

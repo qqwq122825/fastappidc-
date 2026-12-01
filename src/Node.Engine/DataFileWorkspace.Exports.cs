@@ -93,7 +93,7 @@ public sealed partial class DataFileWorkspace
         var job=Find(owner,id);var view=Get(owner,id);VerifySource(job);
         var total=category=="all"?view.RowsCommitted:view.Counts.GetValueOrDefault(category);var clock=Stopwatch.StartNew();
         using var records=new FileStream(Path.Combine(job.Folder,"rows.bin"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite,65536);
-        using var index=category=="all"?null:new FileStream(Path.Combine(job.Folder,category+".idx"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite,65536);
+        using var index=category=="all"||total==0?null:new FileStream(Path.Combine(job.Folder,category+".idx"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite,65536);
         using var source=new FileStream(job.SourcePath,FileMode.Open,FileAccess.Read,FileShare.Read,65536);
         var record=new byte[32];var rowIndex=new byte[8];var line=new byte[MaximumLineBytes];var strict=new System.Text.UTF8Encoding(false,true);var delimiterBytes="----"u8.ToArray();var newlineBytes="\r\n"u8.ToArray();long written=0;
         for(long selected=0;selected<total;selected++)

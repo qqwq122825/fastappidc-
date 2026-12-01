@@ -13,7 +13,7 @@ public sealed partial class DataFileWorkspace : IDisposable
 {
     public const int ChunkBytes = 4 * 1024 * 1024, MaximumLineBytes = 1024 * 1024;
     public const long MaximumFileBytes = 16L * 1024 * 1024 * 1024;
-    public static readonly string[] Categories = ["Parsed", "Empty", "InvalidUtf8", "TooLong", "PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked", "TwoFactor", "NotExists", "Timeout", "Other"];
+    public static readonly string[] Categories = ["Parsed", "Empty", "InvalidUtf8", "TooLong", "PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked", "TwoFactor", "NotExists", "Timeout", "Other", "Skipped"];
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly string root;
     private readonly string tasksRoot;
@@ -125,7 +125,7 @@ public sealed partial class DataFileWorkspace : IDisposable
         }
         catch { scanGate.Release(); throw; }
     }
-    private void Save(Job job) { Store(Path.Combine(job.Folder, "job.json"), new Persisted { Owner=job.Owner,View = job.View, SourcePath = job.SourcePath, ModifiedTicks = job.ModifiedTicks, ProxyNodes = job.ProxyNodes });history.Upsert(job.Owner,job.View,job.SourcePath); }
+    private void Save(Job job) { Store(Path.Combine(job.Folder, "job.json"), new Persisted { Options=job.RunOptions,Owner=job.Owner,View = job.View, SourcePath = job.SourcePath, ModifiedTicks = job.ModifiedTicks, ProxyNodes = job.ProxyNodes });history.Upsert(job.Owner,job.View,job.SourcePath); }
     private Job Find(string owner, string id)
     {
         lock (sync)
@@ -138,8 +138,8 @@ public sealed partial class DataFileWorkspace : IDisposable
                 new FileInfo(Path.Combine(folder, "rows.bin")).Length < checked(view.RowsCommitted * 32) ||
                 Categories.Any(c => view.Counts.GetValueOrDefault(c) > 0 && new FileInfo(Path.Combine(folder, c + ".idx")).Length < checked(view.Counts.GetValueOrDefault(c) * 8)))
                 throw new InvalidDataException("Committed index prefix is incomplete; refusing corrupted recovery.");
-            if (view.State == "Running") view = view with { State = "Interrupted", Paused=false, Error = "进程中断；仅已提交前缀可分页和导出，尚未实现扫描断点恢复。" };
-            var job = new Job { Owner = owner, Folder = folder, SourcePath = saved.SourcePath, ModifiedTicks = saved.ModifiedTicks, ProxyNodes = saved.ProxyNodes, View = view };
+            if (view.State == "Running") view = view with { State = "Interrupted", Paused=false, Error = view.ResumeVersion==1?"进程中断，可从已保存位置继续。":"旧任务仅可分页和导出。" };
+            var job = new Job { RunOptions=saved.Options,Owner = owner, Folder = folder, SourcePath = saved.SourcePath, ModifiedTicks = saved.ModifiedTicks, ProxyNodes = saved.ProxyNodes, View = view };
             jobs[owner + ":" + id] = job; return job;
         }
     }
@@ -253,7 +253,7 @@ public sealed partial class DataFileWorkspace : IDisposable
         if (skip >= total) return new() { Total = total, Page = page, PageSize = size, QueryMs = clock.Elapsed.TotalMilliseconds };
         using var records = new FileStream(Path.Combine(job.Folder, "rows.bin"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var source = new FileStream(job.SourcePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var selected = category == "all" ? null : new FileStream(Path.Combine(job.Folder, category + ".idx"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var selected = category == "all" || total==0 ? null : new FileStream(Path.Combine(job.Folder, category + ".idx"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         if (selected is not null) selected.Position = skip * 8;
         var record = new byte[32]; var index = new byte[8]; var preview = new byte[1024];var proxyIds=new List<int>();
         for (long i = skip; i < total && result.Count < size; i++)
@@ -280,7 +280,7 @@ public sealed partial class DataFileWorkspace : IDisposable
         var total = category == "all" ? view.RowsCommitted : view.Counts.GetValueOrDefault(category);
         if (total == 0) { progress?.Invoke(0, 0); return 0; }
         using var records = new FileStream(Path.Combine(job.Folder, "rows.bin"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536);
-        using var selected = category == "all" ? null : new FileStream(Path.Combine(job.Folder, category + ".idx"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536);
+        using var selected = category == "all" || total==0 ? null : new FileStream(Path.Combine(job.Folder, category + ".idx"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536);
         using var source = new FileStream(job.SourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
         var buffer = new byte[65536]; var record = new byte[32]; var index = new byte[8]; long written = 0, rangeStart = -1, rangeLength = 0, rangeRows = 0, exportedRows = 0;
         void ExportCommitted()
@@ -313,10 +313,11 @@ public sealed partial class DataFileWorkspace : IDisposable
     public void Dispose() { stopping.Cancel(); }
     private sealed class Job
     {
+        public FileSimulationRequest? RunOptions;public Task? Runner;
         public string Owner = "", Folder = "", SourcePath = ""; public long ModifiedTicks;public TaskCompletionSource? PauseSignal;
         public DevicePool? Devices;public DevicePoolSnapshot? DeviceBaseline;public long DeviceUses;
         public ExpiringProxyPool? LivePool;public Func<CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? Refill;
         public List<ProxyPoolNode> ProxyNodes = []; public DataFileView View = new(); public CancellationTokenSource? Cancellation;
     }
-    private sealed record Persisted { public string Owner{get;init;}="";public List<ProxyPoolNode> ProxyNodes { get; init; } = []; public DataFileView View { get; init; } = new(); public string SourcePath { get; init; } = ""; public long ModifiedTicks { get; init; } }
+    private sealed record Persisted { public FileSimulationRequest? Options{get;init;} public string Owner{get;init;}="";public List<ProxyPoolNode> ProxyNodes { get; init; } = []; public DataFileView View { get; init; } = new(); public string SourcePath { get; init; } = ""; public long ModifiedTicks { get; init; } }
 }

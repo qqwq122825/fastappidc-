@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts\request-stages-win-x64'))
+param([string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts\account-skip-win-x64'))
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $env:DOTNET_CLI_HOME = Join-Path $root 'artifacts\cli-home'

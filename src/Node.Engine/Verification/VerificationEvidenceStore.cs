@@ -9,9 +9,10 @@ internal sealed class VerificationEvidenceStore : IDisposable
 {
     private readonly FileStream index,data;private readonly byte[] position=new byte[8];
     private readonly Dictionary<VerificationEvidence,long> templates=[];
-    public VerificationEvidenceStore(string folder)
+    public VerificationEvidenceStore(string folder,bool resume=false)
     {
-        index=new(Path.Combine(folder,"evidence.idx"),FileMode.CreateNew,FileAccess.Write,FileShare.Read,65536);data=new(Path.Combine(folder,"evidence.jsonl"),FileMode.CreateNew,FileAccess.Write,FileShare.Read,65536);
+        index=new(Path.Combine(folder,"evidence.idx"),resume?FileMode.OpenOrCreate:FileMode.CreateNew,FileAccess.ReadWrite,FileShare.Read,65536);data=new(Path.Combine(folder,"evidence.jsonl"),resume?FileMode.OpenOrCreate:FileMode.CreateNew,FileAccess.ReadWrite,FileShare.Read,65536);
+        if(resume){if(data.Length>0){data.Position=data.Length-1;if(data.ReadByte()!=10){var n=(int)Math.Min(16385,data.Length);var tail=new byte[n];data.Position=data.Length-n;data.ReadExactly(tail);var newline=Array.LastIndexOf(tail,(byte)10);data.SetLength(newline<0?0:data.Length-n+newline+1);}}index.Position=index.Length;data.Position=data.Length;}
     }
     public void Append(VerificationEvidence? evidence)
     {

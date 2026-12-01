@@ -105,7 +105,7 @@ public static class Backend
         {
             var fileScript = fileScriptReader.ReadToEnd(); app.MapGet("/file-io.js", () => Results.Content(fileScript, "text/javascript; charset=utf-8"));
         }
-        DataFileEndpoints.Map(app, fileWorkspace, async (context, fileId, request) =>
+        DataFileEndpoints.Map(app, fileWorkspace, async (context, fileId, request,resuming) =>
         {
             var settings = settingsStore.Load((string)context.Items["owner"]!); ProxyApiSettingsStore.Validate(settings, requireUrl: true);
             lock (networkSync) { if (preparing || ActiveNetworkBusy() || fileWorkspace.ProxyFlowBusy) throw new InvalidOperationException("共享代理任务忙；未提取。"); preparing = true; preparingClient = RequestClient(context); }
@@ -123,6 +123,7 @@ public static class Backend
                     if(batch.Outcome!="Imported"||batch.LatestNodes.Count==0)throw new InvalidOperationException(batch.Message+(batch.RequiredIp.Length>0?" 白名单IP："+batch.RequiredIp:""));return batch.LatestNodes.Take(1000).ToArray();
                 }
                 var first=await FetchBatch(app.Lifetime.ApplicationStopping);
+                if(resuming)return await fileWorkspace.ResumeSimulationAsync(owner,fileId,request with{InitialProxyAgeMs=firstClock.ElapsedMilliseconds},first,FetchBatch);
                 lock(networkSync)return fileWorkspace.StartSimulation(owner,fileId,request with{ProxyTimeoutSeconds=settings.TimeoutSeconds,ProxyRetryCount=settings.RetryCount,InitialProxyAgeMs=firstClock.ElapsedMilliseconds},first,FetchBatch);
             }
             finally { lock (networkSync) { preparing = false; preparingClient = ""; } }

@@ -37,7 +37,7 @@ internal sealed partial class LauncherForm
     private bool filePolling, registeringFile;
     private string fileRowsStamp = "";
     private string nativeSourcePath = "";
-    private static readonly string[] FileCategories = ["all", "PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked", "TwoFactor", "NotExists", "Timeout", "Other", "Parsed", "Empty", "InvalidUtf8", "TooLong"];
+    private static readonly string[] FileCategories = ["all", "PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked", "TwoFactor", "NotExists", "Timeout", "Other", "Parsed", "Empty", "InvalidUtf8", "TooLong", "Skipped"];
 
     private void AddFileInput(Action<Control, int> add)
     {
@@ -61,7 +61,7 @@ internal sealed partial class LauncherForm
             await SaveSettingsAsync(false);
             operationResult.Text = "正在提取首批IP；返回后立即共享给全部并发，不等待等量IP…";
             currentDataFile = await ApiAsync<DataFileView>("/files/" + currentDataFile.Id + "/simulate", HttpMethod.Post,
-                new FileSimulationRequest { Concurrency = (int)mockConcurrency.Value, UseProxyFlow = true, ValidateRowFormat=false,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 });
+                new FileSimulationRequest { Concurrency = (int)mockConcurrency.Value, UseProxyFlow = true, ValidateRowFormat=false,SkipAfterAccountSuccess=true,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 });
             if(currentDataFile is not null)operationResult.Text=FilePhaseText(currentDataFile);
             dataPage = 1; fileRowsStamp = ""; await PollDataFileAsync();
         }
@@ -109,7 +109,7 @@ internal sealed partial class LauncherForm
         finally { filePolling = false; }
     }
     private static object[] FileCells(DataFileRow row)=>[row.LineNumber,row.Account+(row.Truncated&&row.Password.Length==0?"…":""),row.Password+(row.Truncated&&row.Password.Length>0?"…":""),FileStatus(row.Status),row.DeviceId,row.DeviceMaxUses>0?$"{row.DeviceUsed}/{row.DeviceMaxUses}":"—",row.HttpStatus?.ToString()??"—",string.IsNullOrEmpty(row.BusinessCode)?"—":row.BusinessCode,DisplayText(row.WebReview),DisplayText(string.IsNullOrEmpty(row.Reason)?row.Detail:row.Reason),DisplayText(row.TimeoutDetail)];
-    private static string FileStatus(string state) => state switch { "PasswordCorrect" => "密码正确", "PasswordIncorrect" => "密码错误", "NotActivated" => "未激活", "Locked" => "锁定", "TwoFactor" => "双重验证", "NotExists" => "不存在", "Timeout" => "超时", "Other" => "其他", "Parsed" => "已解析（未业务校验）", "Empty" => "空行", "InvalidUtf8" => "编码错误", "TooLong" => "行过长", _ => state };
+    private static string FileStatus(string state) => state switch { "Skipped" => "已跳过", "PasswordCorrect" => "密码正确", "PasswordIncorrect" => "密码错误", "NotActivated" => "未激活", "Locked" => "锁定", "TwoFactor" => "双重验证", "NotExists" => "不存在", "Timeout" => "超时", "Other" => "其他", "Parsed" => "已解析（未业务校验）", "Empty" => "空行", "InvalidUtf8" => "编码错误", "TooLong" => "行过长", _ => state };
     private async Task ExportDataFileAsync()
     {
         if (currentDataFile is null) return;

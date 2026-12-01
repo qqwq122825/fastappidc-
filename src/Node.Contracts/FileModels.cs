@@ -21,6 +21,17 @@ public sealed record UploadFileView
 }
 public sealed record DataFileView
 {
+    public int ResumeVersion { get; init; }
+    public int ResumeCount { get; init; }
+    public long ResumeStartByte { get; init; }
+    public long ResumeStartRow { get; init; }
+    public long AccountSuccessRebuildFromRow { get; init; }
+    public string ChecksumScope { get; init; }="";
+    public bool SkipAfterAccountSuccess { get; init; }
+    public long AccountsSucceeded { get; init; }
+    public double AccountSuccessWriteMs { get; init; }
+    public long AccountSuccessWritten { get; init; }
+    public int AccountSuccessPendingPeak { get; init; }
     public bool UseDevicePool { get; init; }
     public int DeviceIndexVersion { get; init; }
     public int VerificationEvidenceVersion { get; init; }
@@ -153,6 +164,8 @@ public sealed record DataFilePage
 // Synthetic outcomes only. Optional proxy flow negotiates SOCKS5, never an account target.
 public sealed record FileSimulationRequest
 {
+    // Enabled by both UIs; false keeps low-level legacy throughput fixtures compatible.
+    public bool SkipAfterAccountSuccess { get; init; }
     // Main UIs always enable this. False preserves low-level legacy I/O fixtures.
     public bool UseDevicePool { get; init; }
     public int DeviceMaxUses { get; init; } = 15;

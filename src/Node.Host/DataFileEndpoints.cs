@@ -7,7 +7,7 @@ namespace Node.Host;
 
 internal static class DataFileEndpoints
 {
-    public static void Map(WebApplication app, DataFileWorkspace lab, Func<HttpContext, string, FileSimulationRequest, Task<DataFileView>> startProxyFlow)
+    public static void Map(WebApplication app, DataFileWorkspace lab, Func<HttpContext, string, FileSimulationRequest, bool, Task<DataFileView>> startProxyFlow)
     {
         var tickets = new Dictionary<string, (string Owner, string Id, string Category, DateTime Expires)>();
         var ticketSync = new object();
@@ -61,7 +61,7 @@ internal static class DataFileEndpoints
                 // Check file ownership and cheap parameters before any provider call.
                 if(lab.Get(Owner(c), id).ValidationStarted)return Results.Conflict(new{error="历史/已启动任务不支持重新校验，请重新选择TXT。"});
                 if (request.DeviceCooldownSeconds is <0 or >3600 || request.DeviceMaxUses<1 || request.ProxyTtlSeconds is <1 or >3600 || request.Concurrency is < 1 or > 8192 || request.MinDelayMs < 1 || request.MaxDelayMs < request.MinDelayMs || request.MaxDelayMs > 60000 || request.ProxyTimeoutSeconds is < 1 or > 60 || request.DelayMs is < 0 or > 60000 || request.SuccessPercent is < 0 or > 100 || request.ProxyRetryCount is < 0 or > 5) return Results.BadRequest();
-                var started = await startProxyFlow(c, id, request);
+                var started = await startProxyFlow(c, id, request,false);
                 return Results.Json(started);
             }
             catch (ArgumentException) { return Results.BadRequest(new { error = "请先保存有效代理API与参数；文件不自动提取。" }); }
@@ -75,7 +75,18 @@ internal static class DataFileEndpoints
         app.MapGet("/files/{id}", (string id, HttpContext c) => Safe(() => Results.Json(lab.Get(Owner(c), id))));
         app.MapPost("/files/{id}/cancel", (string id, HttpContext c) => Safe(() => Results.Json(lab.Cancel(Owner(c), id))));
         app.MapPost("/files/{id}/pause",(string id,HttpContext c)=>Safe(()=>Results.Json(lab.Pause(Owner(c),id,true))));
-        app.MapPost("/files/{id}/resume",(string id,HttpContext c)=>Safe(()=>Results.Json(lab.Pause(Owner(c),id,false))));
+        app.MapPost("/files/{id}/resume",async(string id,HttpContext c)=>
+        {
+            try
+            {
+                var owner=Owner(c);if(lab.Get(owner,id).State=="Running")return Safe(()=>Results.Json(lab.Pause(owner,id,false)));
+                if(lab.IsBusy)return Results.Conflict();var options=lab.ResumeOptions(owner,id);
+                if(!options.UseProxyFlow)return Results.Json(await lab.ResumeSimulationAsync(owner,id));
+                if(!await mockStartGate.WaitAsync(0))return Results.Conflict();
+                try{return Results.Json(await startProxyFlow(c,id,options,true));}finally{mockStartGate.Release();}
+            }
+            catch(Exception error)when(error is InvalidOperationException or IOException or ArgumentException){return Results.Conflict(new{error=error.Message});}
+        });
         app.MapPost("/files/history/{id}/delete",(string id,ClearDataRequest request,HttpContext c)=>request.Confirm?Safe(()=>Results.Json(lab.DeleteHistory(Owner(c),id))):Results.BadRequest(new{error="需要确认删除任务结果；原始TXT保留。"}));
         app.MapGet("/files/{id}/rows", (string id, HttpContext c) => Safe(() =>
         {
