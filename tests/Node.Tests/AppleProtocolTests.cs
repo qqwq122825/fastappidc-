@@ -93,6 +93,7 @@ internal static class AppleProtocolTests
             var result = await VerifyGsaAsync(stub);
             Check(result.Outcome == AccountOutcome.PasswordCorrect, "outcome " + result.Outcome);
             Check(result.Evidence is { HttpStatus: 200, BusinessCode: "EC:0", IsSimulated: false }, "evidence " + result.Evidence);
+            Check(result.SrpComputeMicroseconds > 0, "per-account SRP compute time is measured independently from HTTP");
             Check(stub.Calls == 2, "two GSA posts, calls=" + stub.Calls);
         });
 

@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Diagnostics;
 
 namespace Node.Engine.Apple;
 
@@ -37,6 +38,7 @@ public sealed class AppleSrpClient
     private readonly string password;
     private readonly BigInteger ephemeral;
     private readonly byte[] publicKeyBytes;
+    private long computeTicks;
 
     /// <param name="paddedPublicKey">true for the IDMSA web flow (256-byte A), false for GSA (minimal A).</param>
     /// <param name="ephemeral">Deterministic private ephemeral, for offline tests only.</param>
@@ -48,7 +50,7 @@ public sealed class AppleSrpClient
         this.password = password;
         this.ephemeral = ephemeral is null ? RandomSecret() : ParseUnsigned(ephemeral);
         if (this.ephemeral.Sign <= 0) throw new ArgumentException("Invalid SRP ephemeral.", nameof(ephemeral));
-        var publicKey = BigInteger.ModPow(G, this.ephemeral, N);
+        var started=Stopwatch.GetTimestamp();var publicKey = BigInteger.ModPow(G, this.ephemeral, N);computeTicks+=Stopwatch.GetTimestamp()-started;
         publicKeyBytes = paddedPublicKey ? Pad(publicKey) : ToMinimal(publicKey);
     }
 
@@ -59,6 +61,7 @@ public sealed class AppleSrpClient
 
     public byte[] M1 { get; private set; } = [];
     public byte[] ExpectedServerProof { get; private set; } = [];
+    public int ComputeMicroseconds => (int)Math.Clamp(Math.Round(computeTicks*1_000_000d/Stopwatch.Frequency),0,int.MaxValue);
 
     /// <summary>Consumes the server challenge and returns M1 (the proof sent back).</summary>
     public byte[] ComputeProof(ReadOnlySpan<byte> salt, ReadOnlySpan<byte> serverPublic, int iterations, string protocol)
@@ -67,21 +70,26 @@ public sealed class AppleSrpClient
         if (serverPublic.Length is < 1 or > PublicKeyBytes + 1) throw new InvalidDataException("Invalid GSA public key.");
         if (iterations is < 1 or > 1_000_000) throw new InvalidDataException("Invalid GSA iteration count.");
         if (protocol is not (ProtocolS2k or ProtocolS2kFo)) throw new InvalidDataException("Unsupported GSA password protocol.");
-        var serverBytes = serverPublic.ToArray();
-        var b = ParseUnsigned(serverBytes);
-        if (BigInteger.Remainder(b, N).IsZero) throw new InvalidDataException("Invalid server B (B % N == 0).");
-        var u = ParseUnsigned(Hash(Concat(publicKeyBytes, serverBytes)));
-        if (u.IsZero) throw new InvalidDataException("Invalid server u == 0.");
-        var passwordKey = DerivePassword(password, salt, iterations, protocol);
-        var inner = Hash(Concat(":"u8.ToArray(), passwordKey));
-        var x = ParseUnsigned(Hash(Concat(salt.ToArray(), inner)));
-        var baseValue = BigInteger.Remainder(b - K * BigInteger.ModPow(G, x, N), N);
-        if (baseValue.Sign < 0) baseValue += N;
-        var s = BigInteger.ModPow(baseValue, ephemeral + u * x, N);
-        var key = Hash(ToMinimal(s));
-        M1 = Hash(Concat(IdentityMix, Hash(AccountBytes), salt.ToArray(), publicKeyBytes, serverBytes, key));
-        ExpectedServerProof = Hash(Concat(publicKeyBytes, M1, key));
-        return M1;
+        var started=Stopwatch.GetTimestamp();
+        try
+        {
+            var serverBytes = serverPublic.ToArray();
+            var b = ParseUnsigned(serverBytes);
+            if (BigInteger.Remainder(b, N).IsZero) throw new InvalidDataException("Invalid server B (B % N == 0).");
+            var u = ParseUnsigned(Hash(Concat(publicKeyBytes, serverBytes)));
+            if (u.IsZero) throw new InvalidDataException("Invalid server u == 0.");
+            var passwordKey = DerivePassword(password, salt, iterations, protocol);
+            var inner = Hash(Concat(":"u8.ToArray(), passwordKey));
+            var x = ParseUnsigned(Hash(Concat(salt.ToArray(), inner)));
+            var baseValue = BigInteger.Remainder(b - K * BigInteger.ModPow(G, x, N), N);
+            if (baseValue.Sign < 0) baseValue += N;
+            var s = BigInteger.ModPow(baseValue, ephemeral + u * x, N);
+            var key = Hash(ToMinimal(s));
+            M1 = Hash(Concat(IdentityMix, Hash(AccountBytes), salt.ToArray(), publicKeyBytes, serverBytes, key));
+            ExpectedServerProof = Hash(Concat(publicKeyBytes, M1, key));
+            return M1;
+        }
+        finally{computeTicks+=Stopwatch.GetTimestamp()-started;}
     }
 
     public bool VerifyServerProof(ReadOnlySpan<byte> serverProof)

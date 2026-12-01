@@ -110,6 +110,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier
         var route = AppleProxyRoute.Parse(request.ProxyAddress);
         using var http = AppleHttp.Create(route, settings.ExtraCaPem, TimeSpan.FromSeconds(10), headers.UserAgent);
         var srp = new AppleSrpClient(credentials.Account, credentials.Password, paddedPublicKey: false);
+        AccountVerificationResult Timed(AccountVerificationResult result)=>result with{SrpComputeMicroseconds=srp.ComputeMicroseconds};
         var cpd = headers.Cpd();
         var initBody = Plist.WriteXml(new PlDict()
             .Add("Header", new PlDict().Add("Version", new PlString("1.0.1")))
@@ -129,8 +130,8 @@ public sealed class AppleGsaVerifier : IAccountVerifier
         }
         catch (RequestStageTimeoutException) { throw; }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (Exception error) { return Failure(error); }
-        if (status != 200) return HttpFailure(status);
+        catch (Exception error) { return Timed(Failure(error)); }
+        if (status != 200) return Timed(HttpFailure(status));
 
         var answer = response.Dict("Response") ?? new PlDict();
         var statusNode = answer.Dict("Status") ?? new PlDict();
@@ -140,8 +141,8 @@ public sealed class AppleGsaVerifier : IAccountVerifier
         {
             var verdict = AppleVerdict.Classify(ec, em);
             if (verdict.Outcome == AccountOutcome.PasswordIncorrect)
-                return Result(AccountOutcome.Other, "INIT_NO_PROOF", "init 未提交密码证明，无法判断密码。", status);
-            return Result(verdict.Outcome, verdict.Code, verdict.Detail, status, em);
+                return Timed(Result(AccountOutcome.Other, "INIT_NO_PROOF", "init 未提交密码证明，无法判断密码。", status));
+            return Timed(Result(verdict.Outcome, verdict.Code, verdict.Detail, status, em));
         }
 
         var salt = answer.Data("s");
@@ -150,10 +151,10 @@ public sealed class AppleGsaVerifier : IAccountVerifier
         var protocol = answer.Str("sp");
         var challenge = answer["c"];
         if (salt is null || serverPublic is null || iterations is null || protocol is null || challenge is null)
-            return Result(AccountOutcome.Other, "INIT_CHALLENGE", "init 缺少 SRP 挑战字段。", status);
+            return Timed(Result(AccountOutcome.Other, "INIT_CHALLENGE", "init 缺少 SRP 挑战字段。", status));
         try { srp.ComputeProof(salt, serverPublic, (int)iterations.Value, protocol); }
         catch (Exception error) when (error is InvalidDataException or ArgumentException)
-        { return Result(AccountOutcome.Other, "SRP_PROTOCOL", "SRP 挑战无法处理：" + AppleVerdict.Text(error.Message, 120), status); }
+        { return Timed(Result(AccountOutcome.Other, "SRP_PROTOCOL", "SRP 挑战无法处理：" + AppleVerdict.Text(error.Message, 120), status)); }
 
         var completeBody = Plist.WriteXml(new PlDict()
             .Add("Header", new PlDict().Add("Version", new PlString("1.0.1")))
@@ -173,29 +174,29 @@ public sealed class AppleGsaVerifier : IAccountVerifier
         }
         catch (RequestStageTimeoutException) { throw; }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (Exception error) { return Failure(error); }
-        if (status != 200) return HttpFailure(status);
+        catch (Exception error) { return Timed(Failure(error)); }
+        if (status != 200) return Timed(HttpFailure(status));
 
         var finalResponse = final.Dict("Response") ?? new PlDict();
         var finalStatusNode = finalResponse.Dict("Status") ?? new PlDict();
         var finalEc = finalStatusNode.Int("ec");
         var finalEm = finalStatusNode.Str("em") ?? "";
         if (finalEc is -22025 or -22420)
-            return Result(AccountOutcome.Timeout, "EC:" + finalEc, "认证未完成，无法确定密码错误。", status, finalEm);
+            return Timed(Result(AccountOutcome.Timeout, "EC:" + finalEc, "认证未完成，无法确定密码错误。", status, finalEm));
         var finalVerdict = AppleVerdict.Classify(finalEc, finalEm);
         if (finalVerdict.Outcome != AccountOutcome.PasswordCorrect)
-            return Result(finalVerdict.Outcome, finalVerdict.Code, finalVerdict.Detail, status, finalEm);
+            return Timed(Result(finalVerdict.Outcome, finalVerdict.Code, finalVerdict.Detail, status, finalEm));
 
         var proof = finalResponse.Data("M2");
         if (proof is null || !srp.VerifyServerProof(proof))
-            return Result(AccountOutcome.Other, "NO_M2", "缺少或无法验证 GSA 服务器证明，未确认密码。", status);
+            return Timed(Result(AccountOutcome.Other, "NO_M2", "缺少或无法验证 GSA 服务器证明，未确认密码。", status));
         var au = (finalStatusNode.Str("au") ?? finalResponse.Str("au") ?? "").Trim();
         if (au.Length > 0)
         {
             if (au.Length > 80) au = au[..80];
-            return new AccountVerificationResult(AccountOutcome.TwoFactor, Evidence: new VerificationEvidence(status, "AU:" + au, "未执行", "需要二次验证（au=" + au + "）"), Au: au);
+            return Timed(new AccountVerificationResult(AccountOutcome.TwoFactor, Evidence: new VerificationEvidence(status, "AU:" + au, "未执行", "需要二次验证（au=" + au + "）"), Au: au));
         }
-        return Result(AccountOutcome.PasswordCorrect, "EC:0", "", status);
+        return Timed(Result(AccountOutcome.PasswordCorrect, "EC:0", "", status));
     }
 
     private static async Task<(int Status, PlDict Response)> PostAsync(HttpClient http, Uri endpoint, byte[] body, ApplePublicHeaders headers, CancellationToken token)

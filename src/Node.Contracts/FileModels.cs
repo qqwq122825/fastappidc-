@@ -41,6 +41,7 @@ public sealed record DataFileView
     public int DeviceIndexVersion { get; init; }
     public int VerificationEvidenceVersion { get; init; }
     public int VerificationDurationVersion { get; init; }
+    public int SrpComputeDurationVersion { get; init; }
     public int DeviceMaxUses { get; init; }
     public int DeviceCooldownMs { get; init; }
     public int RequestStageTimeoutSeconds { get; init; }
@@ -149,6 +150,7 @@ public sealed record DataFileRow
     // Primary account verification only; excludes proxy acquisition, device registration,
     // public-header refresh, cooldown and Web review.
     public int VerificationElapsedMs { get; init; }
+    public int SrpComputeMicroseconds { get; init; }
     public int TimeoutCount { get; init; }
     public string DeviceId { get; init; } = "";
     public string DeviceModel { get; init; } = "";
