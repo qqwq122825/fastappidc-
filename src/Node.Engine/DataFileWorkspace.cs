@@ -153,7 +153,7 @@ public sealed partial class DataFileWorkspace : IDisposable
                 throw new InvalidDataException("Committed index prefix is incomplete; refusing corrupted recovery.");
             if (view.State == "Running") view = view with { State = "Interrupted", Paused=false, Error = "进程中断；历史结果只读，请重新选择TXT并填写开始行号。" };
             var job = new Job { RunOptions=saved.Options,Owner = owner, Folder = folder, SourcePath = saved.SourcePath, ModifiedTicks = saved.ModifiedTicks, ProxyNodes = saved.ProxyNodes, View = view };
-            jobs[owner + ":" + id] = job; return job;
+            jobs[owner + ":" + id] = job;StartPreload(job);return job;
         }
     }
     public DataFileView Get(string owner, string id) { var job = Find(owner, id); lock (sync) return job.View with { Counts = new(job.View.Counts) }; }

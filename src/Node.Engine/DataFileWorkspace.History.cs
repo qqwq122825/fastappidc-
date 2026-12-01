@@ -12,6 +12,7 @@ public sealed partial class DataFileWorkspace
         {
             lock(sync)
             {
+                if(jobs.Values.Any(job=>job.View.Mode=="PreflightOnly_NoBusinessValidation"&&job.Runner is { IsCompleted:false }))throw new InvalidOperationException("文件总数仍在后台分片读取，请稍后清理。");
                 var expected=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(history.Path)!,"file-cache"));
                 if(!string.Equals(Path.GetFullPath(root),expected,StringComparison.OrdinalIgnoreCase))throw new IOException("缓存目录不匹配。");
                 void CheckTree(string path)

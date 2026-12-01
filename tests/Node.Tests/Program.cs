@@ -244,6 +244,16 @@ var tests = new List<(string Name, Func<Task> Run)>
             var final=await WaitFile(lab,"self",started.Id);Equal("Completed",final.State,"stream completion");Equal(4096L,final.TotalRows,"exact count at EOF");Equal(4096L,final.Counts.Values.Sum(),"all rows categorized");
             using var output=new MemoryStream();await lab.ExportAsync("self",final.Id,"all",output,CancellationToken.None);True(output.ToArray().SequenceEqual(bytes),"streamed results preserve full source bytes");
         }
+        var largePath=Path.Combine(directory,"large.txt");const int largeRows=100_005;await File.WriteAllTextAsync(largePath,string.Concat(Enumerable.Repeat("sim----MockOnly\n",largeRows)));
+        using(var lab=new DataFileWorkspace(Path.Combine(directory,"large-store")))
+        {
+            var ready=lab.StartLocal("large",largePath,true);True((ready.RowsRead??0)>=100_000L,"first shard is available immediately");True(ready.TotalRows is 0 or largeRows,"100k is never misreported as EOF total");
+            var running=lab.StartSimulation("large",ready.Id,new(){Concurrency=2000,DelayMs=1,ValidateRowFormat=false});
+            var countDeadline=DateTime.UtcNow.AddSeconds(10);DataFileView counted;do{counted=lab.Get("large",ready.Id);if(counted.TotalRows>0)break;True(DateTime.UtcNow<countDeadline,"background total count deadline");await Task.Delay(5);}while(true);
+            Equal((long)largeRows,counted.TotalRows,"background preload continues through EOF while validation may run");
+            var completed=await WaitFile(lab,"large",running.Id);Equal("Completed",completed.State,"large validation completion");Equal((long)largeRows,completed.RowsCommitted,"validation continues beyond first100k shard");Equal((long)largeRows,completed.TotalRows,"validation publishes exact EOF total");
+            var tail=lab.Page("large",completed.Id,"all",1001,100).Rows;Equal(5,tail.Count,"rows beyond100k are indexed");Equal((long)largeRows,tail[^1].LineNumber,"last physical row retained");
+        }
         True((await File.ReadAllBytesAsync(path)).SequenceEqual(bytes),"original never changed");
     }),
     ("Upload completes to bounded Ready; bad sample rejected without a task", async () =>

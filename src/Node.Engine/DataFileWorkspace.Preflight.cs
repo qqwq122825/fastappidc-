@@ -25,6 +25,41 @@ public sealed partial class DataFileWorkspace
         if(tail)rows++;
         return(rows,bytes,bytes==length);
     }
+    private void StartPreload(Job job)
+    {
+        if(job.View.Mode!="PreflightOnly_NoBusinessValidation"||job.View.State!="Ready"||job.View.TotalRows>0||job.Runner is { IsCompleted:false })return;
+        job.Cancellation?.Dispose();job.Cancellation=CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+        job.Runner=Task.Run(()=>ContinuePreloadAsync(job,job.Cancellation.Token));
+    }
+    private async Task ContinuePreloadAsync(Job job,CancellationToken token)
+    {
+        try
+        {
+            await using var stream=new FileStream(job.SourcePath,FileMode.Open,FileAccess.Read,FileShare.Read,1024*1024,true);
+            var buffer=new byte[1024*1024];long rows=0,bytes=0,nextPublish=PreloadRows;var pendingCr=false;var tail=false;
+            while(true)
+            {
+                var read=await stream.ReadAsync(buffer,token);if(read==0)break;
+                for(var i=0;i<read;i++)
+                {
+                    var value=buffer[i];bytes++;
+                    if(value==13){rows++;pendingCr=true;tail=false;}
+                    else if(value==10){if(pendingCr)pendingCr=false;else rows++;tail=false;}
+                    else{pendingCr=false;tail=true;}
+                    if(rows<nextPublish)continue;
+                    lock(sync){if(job.View.State!="Ready")return;job.View=job.View with{RowsRead=Math.Max(job.View.RowsRead??0,rows),PreflightBytes=Math.Max(job.View.PreflightBytes,bytes)};Save(job);}nextPublish+=PreloadRows;
+                }
+            }
+            if(tail)rows++;
+            var info=new FileInfo(job.SourcePath);if(info.Length!=job.View.TotalBytes||info.LastWriteTimeUtc.Ticks!=job.ModifiedTicks)throw new InvalidDataException("Source changed during preload.");
+            lock(sync){if(job.View.State!="Ready")return;job.View=job.View with{RowsRead=rows,TotalRows=rows,PreflightBytes=bytes};Save(job);}
+        }
+        catch(OperationCanceledException)when(token.IsCancellationRequested){}
+        catch(Exception error)
+        {
+            lock(sync){if(job.View.State=="Ready"){job.View=job.View with{State="Failed",Error="后台分片读取未完成："+error.GetType().Name};Save(job);}}
+        }
+    }
     // Validate only the first readable account, but preload/count up to100k physical rows
     // so small files expose their exact total before validation begins.
     private DataFileView Prepare(string owner,string id,string source,string name,string kind)
@@ -67,7 +102,12 @@ public sealed partial class DataFileWorkspace
             using(File.Create(Path.Combine(folder,"rows.bin"))){}
             foreach(var category in Categories){using var empty=File.Create(Path.Combine(folder,category+".idx"));}
             var job=new Job{Owner=owner,Folder=folder,SourcePath=source,ModifiedTicks=modified,View=new(){Id=id,Name=name,Source=kind,State="Ready",Mode="PreflightOnly_NoBusinessValidation",TotalBytes=info.Length,TotalRows=preload.Complete?preload.Rows:0,RowsRead=preload.Rows,PreflightBytes=preload.Bytes,PreflightRows=checkedRows,HeaderEncoding=headerEncoding,DetectedRecordFormat="账号"+new string('-',delimiterLength)+"密码",Counts=Categories.ToDictionary(c=>c,_=>0L),ElapsedMs=clock.ElapsedMilliseconds,WorkingSetBytes=Environment.WorkingSet}};
-            lock(sync){jobs[owner+":"+id]=job;Save(job);Store(Path.Combine(OwnerRoot(owner),"current.json"),id);}
+            lock(sync)
+            {
+                foreach(var old in jobs.Values.Where(item=>item.Owner==owner&&item.View.Mode=="PreflightOnly_NoBusinessValidation"&&item.Runner is { IsCompleted:false }))old.Cancellation?.Cancel();
+                jobs[owner+":"+id]=job;Save(job);Store(Path.Combine(OwnerRoot(owner),"current.json"),id);
+            }
+            if(!preload.Complete)StartPreload(job);
             return job.View;
         }
         finally{scanGate.Release();}
