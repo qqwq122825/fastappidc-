@@ -1,3 +1,19 @@
+每请求/阶段独立超时（最新接口）
+UI“每阶段超时 / 秒”，沿用保存的TimeoutSeconds与请求ProxyTimeoutSeconds（兼容字段名，整数1..60，默认15）；DataFileView.RequestStageTimeoutSeconds记录实际值。代理模式从已保存设置读取，非代理低层测试直接用请求字段。
+含义：20秒是每个独立请求/步骤预算，不是整个注册流程、整个验证流程或任务总时限。注册若分3次请求，每次都有新的20秒；验证若分多次请求同理，总耗时允许超过20秒。排队、设备冷却、暂停不占下一请求的预算；已发出的请求仍按自己的时限完成或取消。
+模块：src/Node.Engine/Verification/RequestStageRunner.cs。
+IDeviceRegistrar.RegisterAsync收到DeviceRegistrationRequest.Stages；IAccountVerifier.VerifyAsync收到AccountVerificationRequest.Stages。宿主为同一任务注入相同配置、无共享截止时间的执行器。
+接手方式：每次独立请求调用 await request.Stages!.RunAsync("注册/步骤1", ct => RegisterStep1Async(ct), token); 下一请求再次调用RunAsync，自动新建超时预算。不要把3个请求合在同一个RunAsync，也不要在整个注册/验证外再加总CancelAfter(20秒)。步骤名为固定安全标签，不含账号/密码/TOKEN/完整URL。
+请求实现必须把ct传给HTTP/SDK，并在取消后真正退出；不要忽略ct，也不要用WhenAny留下仍在运行的网络任务后就归还设备。HttpClient/SDK自身超时也要与该策略一致，避免另一个更短的隐藏预算。
+RequestStageTimeoutException包含Stage和Timeout；单个验证请求超时落Timeout行，HTTP留空，业务码STAGE_TIMEOUT，超时详情写明步骤及预算。注册超时是任务失败，未领取账号/未消耗设备验证次数，不伪装成密码结果。主动终止保留OperationCanceledException，不算阶段超时。
+TCP连接与SOCKS5协商已拆成两个独立取消预算；重试也重新开始预算。注册器/验证器目前仍为本地实现，不发送真实设备/账号请求。
+测试：3请求各300ms预算，总约549ms仍成功；故意超时定位“验证/第二步”；主动取消不误判；引擎6个请求各420ms，预算1秒，合计超过2秒仍成功；注册超时无账号结果，验证超时保留阶段详情。
+
+界面文案（本次同步调整）
+移除登录后的连接说明；窗口/网页标题改“数据校验”，分类/状态/原因/超时说明不显示“模拟”。DisplayText只处理系统展示字段，不处理账号密码、ID、业务码或原始API证据；原HttpIsSimulated、Mode和原始理由保留，底层验证逻辑未变。旧历史无需重写即可按新文案显示。
+
+---
+
 设备冷却（本次新增）
 UI：设备次数下方“设备冷却 / 秒（0关闭）”，默认3秒，整数0..3600；任务开始后锁定，修改对下一任务生效。原生和HTML一致。
 API：FileSimulationRequest.DeviceCooldownSeconds；DataFileView.DeviceCooldownMs记录任务实际毫秒值，旧历史默认0。无热修改入口。

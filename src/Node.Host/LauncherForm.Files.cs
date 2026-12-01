@@ -108,8 +108,8 @@ internal sealed partial class LauncherForm
         catch { /* File cache failures do not disturb the independent proxy task/UI. */ }
         finally { filePolling = false; }
     }
-    private static object[] FileCells(DataFileRow row)=>[row.LineNumber,row.Account+(row.Truncated&&row.Password.Length==0?"…":""),row.Password+(row.Truncated&&row.Password.Length>0?"…":""),FileStatus(row.Status),row.DeviceId,row.DeviceMaxUses>0?$"{row.DeviceUsed}/{row.DeviceMaxUses}":"—",row.HttpStatus?.ToString()??"—",string.IsNullOrEmpty(row.BusinessCode)?"—":row.BusinessCode,row.WebReview,string.IsNullOrEmpty(row.Reason)?row.Detail:row.Reason,row.TimeoutDetail];
-    private static string FileStatus(string state) => state switch { "PasswordCorrect" => "密码正确（模拟）", "PasswordIncorrect" => "密码错误（模拟）", "NotActivated" => "未激活（模拟）", "Locked" => "锁定（模拟）", "TwoFactor" => "双重验证（模拟）", "NotExists" => "不存在（模拟）", "Timeout" => "超时", "Other" => "其他", "Parsed" => "已解析（未业务校验）", "Empty" => "空行", "InvalidUtf8" => "编码错误", "TooLong" => "行过长", _ => state };
+    private static object[] FileCells(DataFileRow row)=>[row.LineNumber,row.Account+(row.Truncated&&row.Password.Length==0?"…":""),row.Password+(row.Truncated&&row.Password.Length>0?"…":""),FileStatus(row.Status),row.DeviceId,row.DeviceMaxUses>0?$"{row.DeviceUsed}/{row.DeviceMaxUses}":"—",row.HttpStatus?.ToString()??"—",string.IsNullOrEmpty(row.BusinessCode)?"—":row.BusinessCode,DisplayText(row.WebReview),DisplayText(string.IsNullOrEmpty(row.Reason)?row.Detail:row.Reason),DisplayText(row.TimeoutDetail)];
+    private static string FileStatus(string state) => state switch { "PasswordCorrect" => "密码正确", "PasswordIncorrect" => "密码错误", "NotActivated" => "未激活", "Locked" => "锁定", "TwoFactor" => "双重验证", "NotExists" => "不存在", "Timeout" => "超时", "Other" => "其他", "Parsed" => "已解析（未业务校验）", "Empty" => "空行", "InvalidUtf8" => "编码错误", "TooLong" => "行过长", _ => state };
     private async Task ExportDataFileAsync()
     {
         if (currentDataFile is null) return;
@@ -128,7 +128,7 @@ internal sealed partial class LauncherForm
                 fileExportInfo.Text = $"导出生成 {export.Percent:N1}% · {export.RowsWritten:N0}/{export.TotalRows:N0} 行 · {export.BytesWritten / 1048576d:N1} MiB · {export.MiBPerSecond:N1} MiB/s";
                 await Task.Delay(500); export = await ApiAsync<FileExportView>("/file-exports/" + activeExportId) ?? throw new IOException();
             }
-            if (export.State != "Completed") { fileExportInfo.Text = "导出 " + export.State + "：" + export.Error; return; }
+            if (export.State != "Completed") { fileExportInfo.Text = "导出 " + export.State + "：" + DisplayText(export.Error); return; }
             activeExportId = ""; fileExportCancel.Enabled = false;
             var ticket = await ApiAsync<JsonElement>("/file-exports/" + export.Id + "/download-ticket", HttpMethod.Post);
             using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };

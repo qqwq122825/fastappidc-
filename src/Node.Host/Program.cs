@@ -18,6 +18,7 @@ internal static class Program
             }
             return;
         }
+        if(args.Contains("--request-stage-contract",StringComparer.Ordinal)){Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(RequestStagePreview.RunAsync().GetAwaiter().GetResult()));return;}
         ApplicationConfiguration.Initialize();
         if(args.Contains("--device-ui-contract",StringComparer.Ordinal))
         {

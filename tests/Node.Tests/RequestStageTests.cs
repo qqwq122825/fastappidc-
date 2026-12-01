@@ -1,0 +1,56 @@
+using Node.Contracts;
+using Node.Engine;
+using Node.Engine.Verification;
+
+internal static class RequestStageTests
+{
+    public static IEnumerable<(string Name,Func<Task> Run)> Cases()
+    {
+        yield return ("Each request gets fresh timeout; three requests may exceed one budget",async()=>
+        {
+            var runner=new RequestStageRunner(TimeSpan.FromMilliseconds(300));var clock=System.Diagnostics.Stopwatch.StartNew();for(var i=0;i<3;i++)await runner.RunAsync("fixture/step"+i,ct=>Task.Delay(180,ct),default);Check(clock.ElapsedMilliseconds>300,"not an aggregate workflow deadline");
+        });
+        yield return ("Stage timeout identifies exact step; user cancellation remains cancellation",async()=>
+        {
+            var runner=new RequestStageRunner(TimeSpan.FromMilliseconds(40));try{await runner.RunAsync("验证/第二步",ct=>Task.Delay(500,ct),default);throw new Exception("missing timeout");}catch(RequestStageTimeoutException error){Check(error.Stage=="验证/第二步"&&error.Message.Contains("0.04秒"),"safe stage and configured budget");}
+            using var stop=new CancellationTokenSource(10);try{await runner.RunAsync("注册/取消",ct=>Task.Delay(500,ct),stop.Token);throw new Exception("missing cancellation");}catch(OperationCanceledException){}
+        });
+        yield return ("Registration and verification use fresh request stages, not one task budget",async()=>
+        {
+            var (lab,ready)=Workspace(new Registrar(3,420),new Verifier(3,420));using(lab){var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=1,ProxyTimeoutSeconds=1}).Id);Check(done.State=="Completed"&&done.Counts["PasswordCorrect"]==1&&done.ElapsedMs>2000&&done.RequestStageTimeoutSeconds==1,"six sub-second requests complete even when total exceeds1s");}
+        });
+        yield return ("Verification stage timeout stores exact phase and never invents HTTP status",async()=>
+        {
+            var (lab,ready)=Workspace(new Registrar(1,1),new Verifier(2,1,2));using(lab){var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=1,ProxyTimeoutSeconds=1}).Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();Check(done.State=="Completed"&&row.Status=="Timeout"&&row.HttpStatus is null&&row.BusinessCode=="STAGE_TIMEOUT"&&row.TimeoutDetail.Contains("验证/第二步")&&row.TimeoutDetail.Contains("1秒")&&done.DeviceUsesStarted==1,"timeout evidence and use retained");}
+        });
+        yield return ("Registration stage timeout consumes no account and reports exact phase",async()=>
+        {
+            var (lab,ready)=Workspace(new Registrar(2,1,2),new Verifier(1,1));using(lab){var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,Concurrency=1,ProxyTimeoutSeconds=1}).Id);Check(done.State=="Failed"&&done.RowsCommitted==0&&done.DeviceUsesStarted==0&&done.DeviceRegistering==0&&done.DeviceLeased==0&&done.Error.Contains("注册/第二步"),"registration failure is not an account/password result");}
+        });
+    }
+    private static void Check(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
+    private static (DataFileWorkspace Lab,DataFileView Ready) Workspace(IDeviceRegistrar registrar,IAccountVerifier verifier)
+    {
+        var root=Path.Combine(Path.GetTempPath(),"request-stage-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var source=Path.Combine(root,"fixture.txt");File.WriteAllText(source,"fixture----MockOnly\n");var lab=new DataFileWorkspace(Path.Combine(root,"data"),registrar,verifier);return(lab,lab.StartLocal("self",source,true));
+    }
+    private static async Task<DataFileView> Wait(DataFileWorkspace lab,string id)
+    {
+        var end=DateTime.UtcNow.AddSeconds(10);while(true){var view=lab.Get("self",id);if(view.State!="Running")return view;Check(DateTime.UtcNow<end,"fixture deadline");await Task.Delay(10);}
+    }
+    private static string Name(string prefix,int step)=>prefix+(step==2?"第二步":"步骤"+step);
+    private sealed class Registrar(int count,int delay,int slow=0):IDeviceRegistrar
+    {
+        public async Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request,CancellationToken token)
+        {
+            var stages=request.Stages??throw new InvalidOperationException("missing request stages");for(var i=1;i<=count;i++)await stages.RunAsync(Name("注册/",i),ct=>Task.Delay(i==slow?2000:delay,ct),token);return new("fixture-device",DateTimeOffset.UtcNow);
+        }
+        public Task RetireAsync(RegisteredDevice device,CancellationToken token)=>Task.CompletedTask;
+    }
+    private sealed class Verifier(int count,int delay,int slow=0):IAccountVerifier
+    {
+        public async Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
+        {
+            var stages=request.Stages??throw new InvalidOperationException("missing request stages");for(var i=1;i<=count;i++)await stages.RunAsync(Name("验证/",i),ct=>Task.Delay(i==slow?2000:delay,ct),token);return new(AccountOutcome.PasswordCorrect);
+        }
+    }
+}

@@ -256,7 +256,7 @@ internal sealed partial class LauncherForm : Form
         }
         content.Controls.Add(enableHttp, 0, 0); content.SetColumnSpan(enableHttp, 2); content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Field(1, "外部 HTTP 端口", port); Field(2, "访问密码", password); Field(3, "代理节点协议", protocol);
-        var retries=new NumericUpDown{Minimum=0,Maximum=5,Value=retryCount.Value};var timeout=new NumericUpDown{Minimum=1,Maximum=60,Value=timeoutSeconds.Value};var debug=new CheckBox{Text="记录连接/重试明细",AutoSize=true,Checked=debugMode.Checked};Field(4,"连接重试",retries);Field(5,"连接超时/秒",timeout);Field(6,"调试模式",debug);
+        var retries=new NumericUpDown{Minimum=0,Maximum=5,Value=retryCount.Value};var timeout=new NumericUpDown{Minimum=1,Maximum=60,Value=timeoutSeconds.Value};var debug=new CheckBox{Text="记录连接/重试明细",AutoSize=true,Checked=debugMode.Checked};Field(4,"连接重试",retries);Field(5,"每阶段超时/秒",timeout);Field(6,"调试模式",debug);
         var note = new Label
         {
             AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray, Margin = new Padding(0, 18, 0, 0),
@@ -344,7 +344,7 @@ internal sealed partial class LauncherForm : Form
         catch (Exception error)
         {
             await StopCoreAsync(); status.Text = "服务启动失败";
-            MessageBox.Show(this, error.Message, "启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, DisplayText(error.Message), "启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally { busy = false; UpdateButtons(); }
     }

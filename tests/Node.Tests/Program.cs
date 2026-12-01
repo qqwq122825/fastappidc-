@@ -477,6 +477,7 @@ var tests = new List<(string Name, Func<Task> Run)>
 
 var failed = 0;
 tests.AddRange(DevicePoolTests.Cases());
+tests.AddRange(RequestStageTests.Cases());
 Console.WriteLine("Node offline tests; scheduler peaks below are fixture observations, NOT Google/network acceptance.");
 foreach (var (name, run) in tests)
 {

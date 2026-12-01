@@ -246,3 +246,14 @@ EXE：`D:\c#gsa\artifacts\device-pool-win-x64\NodeController.exe`，SHA256 `173c
 77/77单元、81/81API、网页回归及真实间隔测试通过。EXE：`D:\c#gsa\artifacts\device-cooldown-win-x64\NodeController.exe`，SHA256 `061b23bf2da735f4de8c78c17349378191e7d3523876b34f0e707f32a0cb87e9`。覆盖原运行目录并保留data，先关闭旧窗口。既有慢下载锁/历史导出缓存问题未修改。接口交接见VERIFICATION_MODULES.txt。
 
 ---
+
+
+# 最新：独立阶段超时及界面文案（2026-12-01）
+
+每个独立请求/步骤新建超时预算，注册与验证通过request.Stages.RunAsync逐次调用；20秒不是整个流程总时限，冷却/排队不计入。TCP连接与SOCKS5协商预算也已分开。验证超时记录具体阶段，注册超时不生成账号结果，主动终止不算超时。
+
+登录说明、界面模拟字样已清理，仅改展示，原始账号密码与内部标记不变。持续持有设备及可调冷却保持。82/82单元、81/81API与网页回归通过。交接入口VERIFICATION_MODULES.txt。
+
+EXE：`D:\c#gsa\artifacts\request-stages-win-x64\NodeController.exe`，SHA256 `a63537ae528cae78c49ba1c7969aaa6037a3476aeb186131ea9d2ef681a7f2f2`。升级关闭旧窗口，在原运行目录覆盖EXE并保留data。既有下载锁/历史导出缓存问题未修；新增阶段只做本地测试，无真实设备/账号请求。
+
+---

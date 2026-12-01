@@ -26,6 +26,7 @@ public sealed record DataFileView
     public int VerificationEvidenceVersion { get; init; }
     public int DeviceMaxUses { get; init; }
     public int DeviceCooldownMs { get; init; }
+    public int RequestStageTimeoutSeconds { get; init; }
     public int DeviceIdle { get; init; }
     public int DeviceLeased { get; init; }
     public int DeviceRegistering { get; init; }
@@ -163,6 +164,7 @@ public sealed record FileSimulationRequest
     // Legacy API/fixtures may opt into row format validation. The main UI uses false.
     public bool ValidateRowFormat { get; init; } = true;
     public bool UseProxyFlow { get; init; }
+    // Legacy field name: each TCP/handshake/request gets a fresh budget, never the whole task.
     public int ProxyTimeoutSeconds { get; init; } = 15;
     public int ProxyRetryCount { get; init; }
     public int Concurrency { get; init; } = 2000;

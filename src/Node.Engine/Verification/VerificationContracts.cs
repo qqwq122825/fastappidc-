@@ -2,7 +2,7 @@ using System.Text;
 
 namespace Node.Engine.Verification;
 
-public sealed record DeviceRegistrationRequest(string Owner, string TaskId, int WorkerSlot);
+public sealed record DeviceRegistrationRequest(string Owner, string TaskId, int WorkerSlot,RequestStageRunner? Stages=null);
 // State is owned by the implementation, never serialized into task/log records.
 public sealed record RegisteredDevice(string Id, DateTimeOffset CreatedUtc, object? State = null);
 public interface IDeviceRegistrar
@@ -25,7 +25,7 @@ public readonly record struct AccountRecord(string SourcePath, long LineNumber, 
         var utf8=new UTF8Encoding(false,true);return new(utf8.GetString(bytes,skip,separator),utf8.GetString(bytes,skip+separator+delimiter,bytes.Length-skip-separator-delimiter));
     }
 }
-public readonly record struct AccountVerificationRequest(AccountRecord Record, RegisteredDevice? Device, string ProxyAddress, int DelayMs, int Seed, int SuccessPercent);
+public readonly record struct AccountVerificationRequest(AccountRecord Record, RegisteredDevice? Device, string ProxyAddress, int DelayMs, int Seed, int SuccessPercent,RequestStageRunner? Stages=null);
 public sealed record VerificationEvidence(int? HttpStatus=null,string BusinessCode="",string WebReview="未执行",string Reason="",string TimeoutDetail="",bool IsSimulated=false);
 public readonly record struct AccountVerificationResult(AccountOutcome Outcome, bool RetireDevice = false, VerificationEvidence? Evidence=null);
 public interface IAccountVerifier

@@ -45,7 +45,7 @@ public sealed partial class DataFileWorkspace
                     MockDelayMs = options.DelayMs, MockMinDelayMs = options.DelayMs > 0 ? options.DelayMs : options.MinDelayMs, MockMaxDelayMs = options.DelayMs > 0 ? options.DelayMs : options.MaxDelayMs, MockSuccessPercent = options.SuccessPercent, MockSeed = options.Seed, RowFormatValidation=options.ValidateRowFormat, QueueCapacity = options.Concurrency * 2,
                     ProcessorCount = Environment.ProcessorCount } };
             job.DeviceBaseline=job.Devices?.Snapshot();
-            job.View=job.View with{DeviceCooldownMs=job.Devices?.CooldownMilliseconds??0};
+            job.View=job.View with{DeviceCooldownMs=job.Devices?.CooldownMilliseconds??0,RequestStageTimeoutSeconds=options.ProxyTimeoutSeconds};
             lock (sync) { jobs[owner + ":" + id] = job; Save(job); Store(Path.Combine(OwnerRoot(owner), "current.json"), id); }
             _ = Task.Run(() => SimulateAsync(job, options)); return job.View;
         }
@@ -78,8 +78,9 @@ public sealed partial class DataFileWorkspace
             token.ThrowIfCancellationRequested();var client=new TcpClient();
             try
             {
-                stage?.Invoke("TCPConnect");attempt();using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-                await client.ConnectAsync(endpoint.Host,endpoint.Port,timeout.Token);stage?.Invoke("SOCKS5Handshake");var stream=client.GetStream();await stream.WriteAsync(new byte[]{5,1,0},timeout.Token);var reply=new byte[2];await stream.ReadExactlyAsync(reply,timeout.Token);
+                stage?.Invoke("TCPConnect");attempt();
+                using(var connect=CancellationTokenSource.CreateLinkedTokenSource(token)){connect.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));await client.ConnectAsync(endpoint.Host,endpoint.Port,connect.Token);}
+                stage?.Invoke("SOCKS5Handshake");using var handshake=CancellationTokenSource.CreateLinkedTokenSource(token);handshake.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));var stream=client.GetStream();await stream.WriteAsync(new byte[]{5,1,0},handshake.Token);var reply=new byte[2];await stream.ReadExactlyAsync(reply,handshake.Token);
                 if(reply[0]!=5||reply[1]!=0)throw new InvalidDataException("SOCKS5 no-auth negotiation rejected.");
                 succeeded();return client; // NO CONNECT command or destination traffic.
             }
@@ -92,6 +93,7 @@ public sealed partial class DataFileWorkspace
     {
         using var failure = CancellationTokenSource.CreateLinkedTokenSource(job.Cancellation!.Token);
         var token = failure.Token; var capacity = options.Concurrency * 2;
+        var requestStages=new RequestStageRunner(TimeSpan.FromSeconds(options.ProxyTimeoutSeconds));RequestStageTimeoutException? registrationTimeout=null;
         var deviceCatalogue=options.UseDevicePool?new DeviceCatalogue(history,job.Owner,job.View.Id,capacity):null;
         var trace=options.DebugMode?Channel.CreateBounded<ProxyAttemptTrace>(new BoundedChannelOptions(capacity){SingleReader=true,FullMode=BoundedChannelFullMode.Wait}):null;
         long tracesWritten=0;
@@ -259,7 +261,7 @@ public sealed partial class DataFileWorkspace
                     await WaitForResumeAsync(job,token);
                     if(job.Devices is not null&&(held is null||!held.CanUse))
                     {
-                        await ReleaseDevice();held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot),options.DeviceMaxUses,token);
+                        await ReleaseDevice();held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages),options.DeviceMaxUses,token);
                         deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,token);
                     }
                     if(held is not null)await held.WaitUntilReadyAsync(token);
@@ -286,22 +288,22 @@ public sealed partial class DataFileWorkspace
                                     token.ThrowIfCancellationRequested();
                                     if(held is not null){item=item with{DeviceUsed=held.BeginUse()};Interlocked.Increment(ref job.DeviceUses);}
                                     AccountVerificationResult verification;
-                                    try{verification=await verifier.VerifyAsync(new(new(job.SourcePath,item.Row,item.Offset,item.Length),held?.Device,lease?.Value.Address??"",delay,options.Seed,options.SuccessPercent),token);}
+                                    try{verification=await verifier.VerifyAsync(new(new(job.SourcePath,item.Row,item.Offset,item.Length),held?.Device,lease?.Value.Address??"",delay,options.Seed,options.SuccessPercent,requestStages),token);}
                                     finally{held?.CompleteUse();}
                                     Interlocked.Add(ref waitTicks,Stopwatch.GetTimestamp()-begin);Interlocked.Increment(ref waits);
                                     if(verification.RetireDevice)held?.Invalidate();
                                     await WaitForResumeAsync(job,token);var outcome=Array.IndexOf(Categories,verification.Outcome.ToString());if(outcome<4)throw new InvalidOperationException("Verifier returned invalid outcome.");result=item with{Status=outcome,Reason=(byte)(outcome==11?8:0),Evidence=verification.Evidence};
                                     if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,"MockResult",lease?.Value.Address??"",Categories[outcome],false,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);break;
                                 }
-                                catch(Exception error)when(error is SocketException or IOException or InvalidDataException or OperationCanceledException)
+                                catch(Exception error)when(error is SocketException or IOException or InvalidDataException or OperationCanceledException or RequestStageTimeoutException)
                                 {
                                     if(lease is not null&&!token.IsCancellationRequested&&stage is "TCPConnect" or "SOCKS5Handshake")job.LivePool!.Evict(lease);
-                                    var timedOut=error is OperationCanceledException || error is SocketException { SocketErrorCode: SocketError.TimedOut };
+                                    var timedOut=error is RequestStageTimeoutException or OperationCanceledException || error is SocketException { SocketErrorCode: SocketError.TimedOut };
                                     var retry=!token.IsCancellationRequested&&stage!="AccountVerification"&&attempt<options.ProxyRetryCount;var code=error is SocketException socket?"Socket:"+socket.SocketErrorCode:error is OperationCanceledException?(token.IsCancellationRequested?"Cancelled":"Timeout"):"SOCKS5/IO";
                                     if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,stage,lease?.Value.Address??"",code,retry,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);
                                     token.ThrowIfCancellationRequested();if(retry)continue;
                                     // Refusal, protocol rejection and pool exhaustion are not elapsed timeouts.
-                                    result=item with{Status=timedOut?10:11,Reason=(byte)(timedOut?(stage=="TCPConnect"?14:stage=="SOCKS5Handshake"?15:stage=="AccountVerification"?16:2):stage=="AcquireProxy"?9:error is InvalidDataException?10:error is SocketException?11:12)};break;
+                                    result=item with{Evidence=error is RequestStageTimeoutException timeout?new VerificationEvidence(null,"STAGE_TIMEOUT","未执行","请求阶段超时",timeout.Message,verifier is MockAccountVerifier):null,Status=timedOut?10:11,Reason=(byte)(timedOut?(stage=="TCPConnect"?14:stage=="SOCKS5Handshake"?15:stage=="AccountVerification"?16:2):stage=="AcquireProxy"?9:error is InvalidDataException?10:error is SocketException?11:12)};break;
                                 }
                                 finally{proxy?.Dispose();lease?.Dispose();}
                             }
@@ -311,7 +313,7 @@ public sealed partial class DataFileWorkspace
                     await output.Writer.WriteAsync(result,token);
                 }
             }
-            catch{failure.Cancel();throw;}
+            catch(Exception error){if(error is RequestStageTimeoutException timeout)Interlocked.CompareExchange(ref registrationTimeout,timeout,null);failure.Cancel();throw;}
             finally{await ReleaseDevice();}
         }
         async Task WriteResults()
@@ -351,7 +353,7 @@ public sealed partial class DataFileWorkspace
         }
         catch (Exception error)
         {
-            try { await DrainSidecars();Commit(job.Cancellation.IsCancellationRequested ? "Cancelled" : "Failed", job.Cancellation.IsCancellationRequested ? "本地模拟已取消；仅连续已提交前缀可导出。" : "本地模拟未完成：" + error.GetType().Name); }
+            try { await DrainSidecars();Commit(job.Cancellation.IsCancellationRequested ? "Cancelled" : "Failed", job.Cancellation.IsCancellationRequested ? "本地模拟已取消；仅连续已提交前缀可导出。" : registrationTimeout?.Message??("本地模拟未完成：" + error.GetType().Name)); }
             catch { lock (sync) job.View = job.View with { State = "Failed", Error = "结果或检查点写入失败；请检查磁盘。" }; }
         }
         finally { refillStop.Cancel();trace?.Writer.TryComplete();try{await refiller;await traceWriter;}catch{}rateStop.Cancel();await speedPublisher;evidenceStore?.Dispose();deviceIndex?.Dispose();records?.Dispose(); foreach (var stream in categoryStreams) stream.Dispose(); if (!gateReleased) scanGate.Release(); }
