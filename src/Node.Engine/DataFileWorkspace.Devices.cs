@@ -20,6 +20,6 @@ public sealed partial class DataFileWorkspace
     {
         if(!enabled||rows.Count==0)return;var ids=new int[rows.Count];var bytes=new byte[12];using var file=new FileStream(Path.Combine(folder,"devices.idx"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
         for(var i=0;i<rows.Count;i++){file.Position=checked((rows[i].LineNumber-1)*12);file.ReadExactly(bytes);ids[i]=BinaryPrimitives.ReadInt32LittleEndian(bytes);rows[i]=rows[i] with{DeviceUsed=BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4)),DeviceMaxUses=BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(8))};}
-        var names=history.DeviceIds(owner,id,ids);for(var i=0;i<rows.Count;i++)rows[i]=rows[i] with{DeviceId=names.GetValueOrDefault(ids[i],"")};
+        var devices=history.DeviceDetails(owner,id,ids);for(var i=0;i<rows.Count;i++)if(devices.TryGetValue(ids[i],out var device))rows[i]=rows[i] with{DeviceId=device.Id,DeviceModel=device.Model,DeviceOsVersion=device.OsVersion};
     }
 }

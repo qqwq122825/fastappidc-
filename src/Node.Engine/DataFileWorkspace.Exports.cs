@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using Node.Contracts;
 
@@ -6,6 +7,19 @@ namespace Node.Engine;
 
 public sealed partial class DataFileWorkspace
 {
+    private static readonly string[] ExportBusinessCategories = ["PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked", "TwoFactor", "NotExists", "Timeout", "Other"];
+    private static string ExportCategoryName(string category)=>category switch
+    {
+        "all"=>"全部行","PasswordCorrect"=>"密码正确","PasswordIncorrect"=>"密码错误","NotActivated"=>"未激活",
+        "Locked"=>"锁定","TwoFactor"=>"双重验证","NotExists"=>"不存在","Timeout"=>"超时","Other"=>"其他",_=>category
+    };
+    private static string ExportTime()=>DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd_HH-mm-ss",System.Globalization.CultureInfo.InvariantCulture);
+    private static string AccountPasswordExportName(string category,string? time=null)
+    {
+        time??=ExportTime();
+        return $"{time}_{ExportCategoryName(category)}_账号密码.txt";
+    }
+    private static string[] BundleCategories(DataFileView file)=>ExportBusinessCategories.Where(category=>file.Counts.GetValueOrDefault(category)>0).ToArray();
     private readonly SemaphoreSlim exportGate = new(1, 1);
     private readonly Dictionary<string, (FileExportView View, CancellationTokenSource Cancel)> exports = new();
     private string ExportFolder(string owner, string id)
@@ -15,14 +29,24 @@ public sealed partial class DataFileWorkspace
     }
     public FileExportView StartExport(string owner, string fileId, string category,string format="original")
     {
-        if(format is not ("original" or "accountPassword"))throw new ArgumentException("Unknown export format.");
+        if(format is not ("original" or "accountPassword" or "accountPasswordBundle"))throw new ArgumentException("Unknown export format.");
         Category(category); var source = Find(owner, fileId); VerifySource(source); var file = Get(owner, fileId);
+        if(format=="accountPasswordBundle"&&category!="all")throw new ArgumentException("Bundle export only supports all categories.");
         if (file.State == "Running" || !exportGate.Wait(0)) throw new InvalidOperationException("Another export is running.");
         try
         {
             var id = Guid.NewGuid().ToString("N"); var folder = ExportFolder(owner, id); Directory.CreateDirectory(folder);
-            var view = new FileExportView { Id = id, FileId = fileId,Format=format, Name = format=="accountPassword"?category+"-账号密码-"+Path.GetFileNameWithoutExtension(file.Name)+".txt":category + "-" + file.Name, Category = category, State = "Running",
-                TotalRows = category == "all" ? file.RowsCommitted : file.Counts.GetValueOrDefault(category), ExpectedBytes = format=="original"&&file.State == "Completed" && category == "all" ? file.TotalBytes : 0 };
+            var bundleCategories=format=="accountPasswordBundle"?BundleCategories(file):[];var exportTime=ExportTime();
+            var name=format switch
+            {
+                "accountPassword"=>AccountPasswordExportName(category,exportTime),
+                "accountPasswordBundle" when bundleCategories.Length>1=>$"{exportTime}_全部结果_账号密码.zip",
+                "accountPasswordBundle" when bundleCategories.Length==1=>AccountPasswordExportName(bundleCategories[0],exportTime),
+                "accountPasswordBundle"=>$"{exportTime}_全部结果_账号密码.txt",
+                _=>category+"-"+file.Name
+            };
+            var view = new FileExportView { Id = id, FileId = fileId,Format=format, Name = name, Category = category, State = "Running",
+                TotalRows = format=="accountPasswordBundle"?bundleCategories.Sum(item=>file.Counts.GetValueOrDefault(item)):category == "all" ? file.RowsCommitted : file.Counts.GetValueOrDefault(category), ExpectedBytes = format=="original"&&file.State == "Completed" && category == "all" ? file.TotalBytes : 0 };
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
             lock (sync) { exports[owner + ":" + id] = (view, cancel); Store(Path.Combine(folder, "export.json"), view); }
             _ = Task.Run(() => BuildExport(owner, view, cancel.Token)); return view;
@@ -46,7 +70,7 @@ public sealed partial class DataFileWorkspace
     public string ExportDownloadPath(string owner, string id)
     {
         var view = GetExport(owner, id); if (view.State != "Completed") throw new InvalidOperationException();
-        return Path.Combine(ExportFolder(owner, id), "result.txt");
+        return Path.Combine(ExportFolder(owner, id), view.Name.EndsWith(".zip",StringComparison.OrdinalIgnoreCase)?"result.zip":"result.txt");
     }
     private async Task BuildExport(string owner, FileExportView initial, CancellationToken token)
     {
@@ -72,12 +96,33 @@ public sealed partial class DataFileWorkspace
                     Publish(written, rows);
                     if (new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace < 1024L * 1024 * 1024) throw new IOException("Export disk low-water stop.");
                 };
-                bytes = initial.Format=="accountPassword"
+                if(initial.Format=="accountPasswordBundle")
+                {
+                    var fileView=Get(owner,initial.FileId);var categories=BundleCategories(fileView);var rowsDone=0L;
+                    if(categories.Length>1)
+                    {
+                        using(var archive=new ZipArchive(target,ZipArchiveMode.Create,true))
+                        {
+                            var exportTime=initial.Name[..19];
+                            foreach(var category in categories)
+                            {
+                                token.ThrowIfCancellationRequested();var categoryRows=fileView.Counts.GetValueOrDefault(category);
+                                var entry=archive.CreateEntry(AccountPasswordExportName(category,exportTime),CompressionLevel.Optimal);
+                                await using(var entryStream=entry.Open())await ExportAccountPasswordAsync(owner,initial.FileId,category,entryStream,token,(_,rows)=>progress(file.Position,rowsDone+rows));
+                                rowsDone+=categoryRows;progress(file.Position,rowsDone);
+                            }
+                        }
+                        bytes=file.Length;
+                    }
+                    else if(categories.Length==1)bytes=await ExportAccountPasswordAsync(owner,initial.FileId,categories[0],target,token,progress);
+                    else bytes=0;
+                }
+                else bytes = initial.Format=="accountPassword"
                     ?await ExportAccountPasswordAsync(owner,initial.FileId,initial.Category,target,token,progress)
                     :await ExportAsync(owner,initial.FileId,initial.Category,target,token,progress);
                 await file.FlushAsync(token); file.Flush(true);
             }
-            token.ThrowIfCancellationRequested(); File.Move(part, Path.Combine(folder, "result.txt"));
+            token.ThrowIfCancellationRequested(); File.Move(part, Path.Combine(folder, initial.Name.EndsWith(".zip",StringComparison.OrdinalIgnoreCase)?"result.zip":"result.txt"));
             Publish(bytes, initial.TotalRows, "Completed", sha: Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant());
         }
         catch (Exception error)

@@ -2,9 +2,16 @@ using System.Text;
 
 namespace Node.Engine.Verification;
 
-public sealed record DeviceRegistrationRequest(string Owner, string TaskId, int WorkerSlot,RequestStageRunner? Stages=null);
+public sealed record DeviceRegistrationRequest(string Owner, string TaskId, int WorkerSlot,RequestStageRunner? Stages=null,
+    string ProxyAddress="", bool PublicHeadersThroughProxy=false, int PublicHeaderReuse=15);
+public interface IProxyBoundDevice
+{
+    string ProxyAddress { get; }
+    bool PublicHeadersThroughProxy { get; }
+    int ReuseLimit { get; }
+}
 // State is owned by the implementation, never serialized into task/log records.
-public sealed record RegisteredDevice(string Id, DateTimeOffset CreatedUtc, object? State = null);
+public sealed record RegisteredDevice(string Id, DateTimeOffset CreatedUtc, object? State = null, string Model = "", string OsVersion = "");
 public interface IDeviceRegistrar
 {
     Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request, CancellationToken token);
@@ -28,7 +35,7 @@ public readonly record struct AccountRecord(string SourcePath, long LineNumber, 
 public readonly record struct AccountVerificationRequest(AccountRecord Record, RegisteredDevice? Device, string ProxyAddress, int DelayMs, int Seed, int SuccessPercent,RequestStageRunner? Stages=null);
 public sealed record VerificationEvidence(int? HttpStatus=null,string BusinessCode="",string WebReview="未执行",string Reason="",string TimeoutDetail="",bool IsSimulated=false);
 // Au is a structured primary-response signal, not a substring parsed from Reason.
-public readonly record struct AccountVerificationResult(AccountOutcome Outcome, bool RetireDevice = false, VerificationEvidence? Evidence=null, string? Au=null);
+public readonly record struct AccountVerificationResult(AccountOutcome Outcome, bool RetireDevice = false, VerificationEvidence? Evidence=null, string? Au=null, bool Retryable=false);
 public interface IAccountVerifier
 {
     Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request, CancellationToken token);

@@ -38,7 +38,10 @@ public sealed class DevicePool
                     if(idle.TryDequeue(out var candidate))
                     {
                         candidate.Limit=useLimit;
-                        if(!candidate.Invalid&&candidate.Used<useLimit){leased++;reused++;transferring=true;return new(this,candidate);}
+                        var compatible=!request.PublicHeadersThroughProxy||candidate.Device.State is IProxyBoundDevice bound&&
+                            bound.PublicHeadersThroughProxy&&bound.ReuseLimit==request.PublicHeaderReuse&&
+                            string.Equals(bound.ProxyAddress,request.ProxyAddress,StringComparison.OrdinalIgnoreCase);
+                        if(!candidate.Invalid&&candidate.Used<useLimit&&compatible){leased++;reused++;transferring=true;return new(this,candidate);}
                         ids.Remove(candidate.Device.Id);retired++;old=candidate;
                     }
                 }

@@ -9,8 +9,10 @@ internal sealed class VerificationEvidenceStore : IDisposable
 {
     private readonly FileStream index,data;private readonly byte[] position=new byte[8];
     private readonly Dictionary<VerificationEvidence,long> templates=[];
-    public VerificationEvidenceStore(string folder,bool resume=false)
+    private readonly bool detailed;
+    public VerificationEvidenceStore(string folder,bool resume=false,bool detailed=false)
     {
+        this.detailed=detailed;
         index=new(Path.Combine(folder,"evidence.idx"),resume?FileMode.OpenOrCreate:FileMode.CreateNew,FileAccess.ReadWrite,FileShare.Read,65536);data=new(Path.Combine(folder,"evidence.jsonl"),resume?FileMode.OpenOrCreate:FileMode.CreateNew,FileAccess.ReadWrite,FileShare.Read,65536);
         if(resume){if(data.Length>0){data.Position=data.Length-1;if(data.ReadByte()!=10){var n=(int)Math.Min(16385,data.Length);var tail=new byte[n];data.Position=data.Length-n;data.ReadExactly(tail);var newline=Array.LastIndexOf(tail,(byte)10);data.SetLength(newline<0?0:data.Length-n+newline+1);}}index.Position=index.Length;data.Position=data.Length;}
     }
@@ -19,6 +21,7 @@ internal sealed class VerificationEvidenceStore : IDisposable
         long offset=-1;
         if(evidence is not null)
         {
+            if(!detailed)evidence=evidence with{BusinessCode=Compact(evidence.BusinessCode,96),WebReview=Compact(evidence.WebReview,64),Reason=Compact(evidence.Reason,160),TimeoutDetail=Compact(evidence.TimeoutDetail,160)};
             if(evidence.HttpStatus is <100 or >599||evidence.BusinessCode.Length>256||evidence.WebReview.Length>256||evidence.Reason.Length>1024||evidence.TimeoutDetail.Length>1024)throw new InvalidDataException("Verifier evidence exceeds bounded result contract.");
             if(!templates.TryGetValue(evidence,out offset))
             {
@@ -27,6 +30,10 @@ internal sealed class VerificationEvidenceStore : IDisposable
             }
         }
         BinaryPrimitives.WriteInt64LittleEndian(position,offset);index.Write(position);
+    }
+    private static string Compact(string value,int limit)
+    {
+        if(string.IsNullOrWhiteSpace(value))return "";var text=string.Join(' ',value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));return text.Length<=limit?text:text[..limit];
     }
     public void Flush(bool durable=false){data.Flush(durable);index.Flush(durable);}
     public void Dispose(){data.Dispose();index.Dispose();}

@@ -324,3 +324,33 @@ ZIP_SHA256：406ce28a36c38aef3deaa5b2ea89b606b9f7566f389a74c991e5b4688c1f53d8
 ## 2026-12-02 工作区整理与本地Git
 
 删除5284个生成文件（6.85GiB），合并散落证据到verification-evidence.zip。保留当前web-protocol成品、同四角色及一个必要回滚点、源码/测试代码、SDK/依赖缓存、原始输入和原路径历史。197个保留文件指纹一致；当前EXE/业务源码未变。旧skip-option程序仍在运行，未强制关闭；其目录待用户关闭后再清理。README和CURRENT_PROJECT改为简短当前入口，历史保留于本日志。仅本地Git，无远程操作。
+
+## 2026-12-02 接入真实 Apple 协议（GSA SRP + IDMSA 二次复核）
+
+依据：D:\fastappid3\单账号校验流程与二次复核交接说明.md、V8_15_RESULT_CLASSIFICATION_HANDOFF.txt、astcheck/protocols/{srp_auth,anisette_v3,gsa_status,idmsa}.py。用户要求“按这个协议帮我接入”。
+
+改动文件（全部为新增或接口替换，未改任务/结果存储格式）：
+- 新增 src/Node.Engine/Apple/Plist.cs、AppleSrp.cs、AppleSettings.cs、AppleHttp.cs、AppleAnisette.cs、AppleVerdict.cs、AppleGsaVerifier.cs、AppleIdmsaVerifier.cs、AppleDeviceRegistrar.cs。
+- src/Node.Engine/Verification/IWebReviewVerifier.cs：WebReviewResult 增加可选 Verdict。
+- src/Node.Engine/Verification/WebReviewCoordinator.cs：触发条件由
+eper 改为
+epair/secondaryAuth；只有显式 Verdict 才改判最终分类，其余仍是 TwoFactor。
+- src/Node.Host/Backend.cs：新增 CreateAppleWorkspace，NODE_APPLE_MODE 默认
+eal，simulate 回退 Mock。
+- 	ests/Node.Tests/AppleProtocolTests.cs 新增 12 项；	ests/Node.Tests/Program.cs 注册；WebReviewTests.cs 触发值改为 repair。
+- 文档：新增 APPLE_PROTOCOL_INTEGRATION.md；更新 README.md、CURRENT_PROJECT.md、WEB_REVIEW_INTERFACE.txt、VERIFICATION_MODULES.txt。
+
+协议要点：GSA init/complete 用 XML plist，最短大端 A；IDMSA 用 256 字节 A、JSON、回放 scnt 会话头；Anisette v3 WebSocket 完成 provisioning 后 /v3/get_headers；ec=0 且服务端 M2 32 字节恒定时间校验通过才算密码正确；u=repair/secondaryAuth 才进 Web 复核；IDMSA 只有 sa/non-sa 才改判密码正确。
+
+实际命令与结果：
+- \.dotnet\dotnet.exe build tests\Node.Tests\Node.Tests.csproj -c Release → 0 错误。
+- scripts\Package-Server.ps1（内部 build + run tests + publish）→ RESULT total=114 passed=114 failed=0；STANDALONE_SMOKE=PASS；PACKAGE=PASS。
+- EXE：D:\c#gsa\artifacts\web-protocol-win-x64\NodeController.exe，SHA256 722c91e88ed812bd90abbb35ff8fa39c7d73daf1988356d2fb9637b0ec804c1d。
+- ZIP：D:\c#gsa\artifacts\NodeController-server-win-x64.zip，SHA256 bbb7fc34365bafd8f7577a9e4556a9f0d1e8a4a9c45cf1c15dfe0d9888e673b6。
+
+过程中的真实失败与修复（保留记录）：首轮 8 项回环用例失败——模拟端未记住 init 里的 A 公钥、bplist 测试夹具用了小端写入、au 实际在 Status 里而非 Response、IDMSA 文案不是完整 Apple 句子；逐项修复后 114/114 通过。
+
+未验证 / 阻塞：真实 Anisette 注入服务器连通性、gsa.apple.com/idmsa.apple.com TLS 链路、真实账号端到端与并发、真实 provisioning 限流；均需在可联网机器实测，不能写成已通过。参考实现的自动换 IP 重试（http=0/5xx/-22421）未照搬，落为 Timeout/NET_*。两处旧 I/O 问题未修。
+复核自查（同一轮）：SRP 乘数 k 修正为 k=H(N_min||G_padded)（原实现误写成 H(N_min)||H(G_padded) 再取哈希，双端自测因共用同一常量而未暴露，已加独立断言 SRP k multiplier is H(N||G)）。修正后 114/114 仍通过，并按此重新打包；上方 EXE/ZIP SHA256 已是修正后的成品。
+补充修正（同轮自查）：GSA complete 的挑战字段 c 改为原样回传（Apple 可能返回字符串或 data，原实现强制按字符串处理会丢类型），GSA init 的 s/B/i/sp 仍按 data/int/string 解析。改后 114/114 通过并重新打包，EXE 722c91e8…、ZIP bbb7fc34…（上方成品哈希已同步为本次结果）。
+

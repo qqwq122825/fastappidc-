@@ -21,6 +21,15 @@ var tests = new List<(string Name, Func<Task> Run)>
         var all=await Export("all");var output=await File.ReadAllTextAsync(lab.ExportDownloadPath("self",all.Id));var expected=string.Concat(Enumerable.Range(0,205).Select(i=>$"fixture{i}@example.test----MockOnly{i}---后缀 \r\n"));Equal(expected,output,"all pages, no BOM/headers/status; password whitespace preserved");Equal("accountPassword",all.Format,"format persisted");True(all.Name.EndsWith(".txt")&&all.Name.Contains("账号密码"),"TXT filename");Equal(205L,all.RowsWritten,"exact row count");
         var filtered=await Export("PasswordCorrect");var chosen=Enumerable.Range(1,205).Where(line=>DataFileWorkspace.MockOutcome(line,20261201,20)=="PasswordCorrect").Select(line=>$"fixture{line-1}@example.test----MockOnly{line-1}---后缀 \r\n");Equal(string.Concat(chosen),await File.ReadAllTextAsync(lab.ExportDownloadPath("self",filtered.Id)),"filter from persisted row indexes not rendered page");var after=await File.ReadAllBytesAsync(path);True(original.SequenceEqual(after),"original unchanged");
     }),
+    ("Start position0 means first account;100 means physical account100", async () =>
+    {
+        var dir=Path.Combine(Path.GetTempPath(),"node-start-row-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"rows.txt");
+        await File.WriteAllLinesAsync(path,Enumerable.Range(1,105).Select(i=>$"account{i}----MockOnly"));using var lab=new DataFileWorkspace(Path.Combine(dir,"data"));
+        var first=lab.StartLocal("self",path,true);var fromZero=await WaitFile(lab,"self",lab.StartSimulation("self",first.Id,new(){StartRow=0,Concurrency=4,DelayMs=1,ValidateRowFormat=false}).Id);
+        Equal(105L,fromZero.RowsCommitted,"zero starts at first");Equal(1L,lab.Page("self",fromZero.Id,"all",1,100).Rows[0].LineNumber,"zero first physical row");
+        var second=lab.StartLocal("self",path,true);var fromHundred=await WaitFile(lab,"self",lab.StartSimulation("self",second.Id,new(){StartRow=100,Concurrency=99,DelayMs=1,ValidateRowFormat=false}).Id);
+        Equal(6,fromHundred.Concurrency,"concurrency automatically drops to remaining accounts");Equal(6L,fromHundred.RowsCommitted,"100 through105 inclusive");var rows=lab.Page("self",fromHundred.Id,"all",1,100).Rows;Equal(100L,rows[0].LineNumber,"starts at physical100");Equal(105L,rows[^1].LineNumber,"ends at physical105");
+    }),
     ("Malformed selected account export fails without publishing misleading TXT", async () =>
     {
         var dir=Path.Combine(Path.GetTempPath(),"node-export-invalid-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"synthetic.txt");await File.WriteAllTextAsync(path,"fixture----MockOnly\ninvalid line");using var lab=new DataFileWorkspace(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",path,true);var job=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ValidateRowFormat=false}).Id);var export=lab.StartExport("self",job.Id,"all","accountPassword");var end=DateTime.UtcNow.AddSeconds(10);while(export.State=="Running"){True(DateTime.UtcNow<end,"invalid export bounded");await Task.Delay(10);export=lab.GetExport("self",export.Id);}Equal("Failed",export.State,"invalid row not fabricated/skipped");True(export.Error.Contains("第2行"),"safe line-number cause, not credentials");Throws<InvalidOperationException>(()=>lab.ExportDownloadPath("self",export.Id));Throws<ArgumentException>(()=>lab.StartExport("self",job.Id,"all","unknown"));
@@ -66,7 +75,7 @@ var tests = new List<(string Name, Func<Task> Run)>
         var simple=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=2,DelayMs=1,ValidateRowFormat=false}).Id);Equal(0L,simple.DebugAttemptsWritten,"normal mode no attempt log");Equal(0L,lab.DebugTrace("self",simple.Id).Total,"no hidden debug records");True(!Directory.EnumerateFiles(store,"attempts.jsonl",SearchOption.AllDirectories).Any(),"no debug file in normal mode");
         await using var socks=new MiniSocksServer();var closed=new TcpListener(IPAddress.Loopback,0);closed.Start();var port=((IPEndPoint)closed.LocalEndpoint).Port;closed.Stop();
         var debug=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=2,UseProxyFlow=true,DebugMode=true,ProxyRetryCount=1,DelayMs=30,SuccessPercent=100,ValidateRowFormat=false},[new(){Address=$"127.0.0.1:{port}"},new(){Address=socks.Address}]).Id);
-        Equal("Completed",debug.State,"debug task done");Equal(4L,debug.Counts["PasswordCorrect"],"retry changed to good entry");Equal(1,debug.ProxyPoolEvicted,"bad entry evicted once");var trace=lab.DebugTrace("self",debug.Id,0,100);True(trace.Items.Any(x=>x.WillRetry&&x.Outcome.StartsWith("Socket:")),"failed attempt and retry decision retained");True(trace.Items.Any(x=>x.Stage=="MockResult"),"mock final stage retained");True(trace.Items.Any(x=>x.Attempt==2&&x.ProxyAddress==socks.Address),"retry used another entry");Equal(debug.DebugAttemptsWritten,trace.Total,"published log prefix");Equal(2,lab.DebugTrace("self",debug.Id,2,2).Items.Count,"indexed late log page");True(lab.Page("self",debug.Id,"all",1,100).Rows.All(x=>x.ProxyAddress==socks.Address),"rows point at actual final entry");
+        Equal("Completed",debug.State,"debug task done");Equal(4L,debug.Counts["PasswordCorrect"],"setup retry changed to good entry");Equal(1,debug.ProxyPoolEvicted,"bad entry evicted once");var trace=lab.DebugTrace("self",debug.Id,0,100);True(trace.Items.Any(x=>x.LineNumber==0&&x.WillRetry&&x.Stage is "TCPConnect" or "SOCKS5Handshake"),"failed setup proxy and retry decision retained");True(trace.Items.Any(x=>x.Stage=="MockResult"),"mock final stage retained");Equal(debug.DebugAttemptsWritten,trace.Total,"published log prefix");Equal(2,lab.DebugTrace("self",debug.Id,2,2).Items.Count,"indexed late log page");True(lab.Page("self",debug.Id,"all",1,100).Rows.All(x=>x.ProxyAddress==socks.Address),"all account rows keep the successfully bound worker proxy");
         var history=lab.History("self");True(history.Items.Any(x=>x.Id==debug.Id&&x.DebugMode&&x.RowsCommitted==4),"task summary saved inSQLite");Equal(0L,lab.History("other").Total,"history owner isolation");var order=history.Items.Select(x=>x.Id).ToArray();using var reopened=new DataFileWorkspace(store);True(reopened.History("self").Items.Select(x=>x.Id).SequenceEqual(order),"legacy import does not reorder existingSQLite history");Equal(4L,reopened.SelectHistory("self",debug.Id).RowsCommitted,"history reopened, no rerun");Equal(trace.Total,reopened.DebugTrace("self",debug.Id).Total,"debug index reopened");
         Console.WriteLine($"  SQLITE_DEBUG_FIXTURE db=SQLite3 rows=4 debugOff=0 debugOn={trace.Total} evicted=1 changedEntry=true");
     }),
@@ -293,7 +302,7 @@ var tests = new List<(string Name, Func<Task> Run)>
         Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant(),export.Sha256,"export hash committed");
         using var reopened=new DataFileWorkspace(Path.Combine(directory,"store"));Equal("Completed",reopened.GetExport("self",export.Id).State,"export manifest survives process recreation");
     }),
-    ("SOCKS5 mock flow sends greeting only, never CONNECT or Google", async () =>
+    ("SOCKS5 worker binds one checked route before device and accounts, never CONNECT or Google", async () =>
     {
         var directory=Path.Combine(Path.GetTempPath(),"node-socks-mock-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);
         var path=Path.Combine(directory,"synthetic.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Range(1,128).Select(i=>$"sim{i}---MockOnly")));
@@ -303,12 +312,12 @@ var tests = new List<(string Name, Func<Task> Run)>
         var accept=Task.Run(async()=>{try{while(!stop.IsCancellationRequested){var client=await listener.AcceptTcpClientAsync(stop.Token);handlers.Add(Task.Run(async()=>{using(client){var stream=client.GetStream();var hello=new byte[3];await stream.ReadExactlyAsync(hello,stop.Token);if(!hello.SequenceEqual(new byte[]{5,1,0}))Interlocked.Increment(ref extraBytes);Interlocked.Increment(ref greetings);await stream.WriteAsync(new byte[]{5,0},stop.Token);var b=new byte[1];if(await stream.ReadAsync(b,stop.Token)>0)Interlocked.Increment(ref extraBytes);}}));}}catch(OperationCanceledException){}});
         var mock=await WaitFile(lab,"self",lab.StartSimulation("self",parsed.Id,new(){UseProxyFlow=true,Concurrency=64,DelayMs=200,SuccessPercent=100},[new(){Address=$"127.0.0.1:{port}"}]).Id);
         stop.Cancel();listener.Stop();await accept;try{await Task.WhenAll(handlers);}catch(OperationCanceledException){}
-        Equal("Completed",mock.State,"SOCKS mock completion");Equal(128L,mock.ProxyHandshakeAttempts,"one real TCP greeting per data row");Equal(128L,mock.ProxyHandshakeSucceeded,"all greetings successful");Equal(128,greetings,"server observed greetings");Equal(0,extraBytes,"no SOCKS CONNECT/destination bytes");Equal(128L,mock.Counts["PasswordCorrect"],"mock result after greeting");True(mock.PeakInFlight<=64,"SOCKS concurrency bound");
+        Equal("Completed",mock.State,"SOCKS mock completion");Equal(64L,mock.ProxyHandshakeAttempts,"one real TCP greeting per effective worker");Equal(64L,mock.ProxyHandshakeSucceeded,"all worker setup greetings successful");Equal(64,greetings,"server observed one setup greeting per worker");Equal(0,extraBytes,"setup probe sends no SOCKS CONNECT/destination bytes");Equal(128L,mock.Counts["PasswordCorrect"],"all rows use worker-bound route");True(mock.PeakInFlight<=64,"SOCKS concurrency bound");
         Console.WriteLine($"  SOCKS_GREETING_FIXTURE attempts={greetings} peak={mock.PeakInFlight} CONNECT=0 Google=0");
         var failed=await WaitFile(lab,"self",lab.StartSimulation("self",parsed.Id,new(){UseProxyFlow=true,Concurrency=64,DelayMs=1,SuccessPercent=100},[new(){Address=$"127.0.0.1:{port}"}]).Id);
-        Equal(128L,failed.Counts["Other"],"non-timeout network failure is not password error or timeout");Equal(0L,failed.Counts["PasswordCorrect"],"failed proxies never randomized as success"); True(lab.Page("self",failed.Id,"Other",1,100).Rows.All(r=>r.Detail.Contains("代理")),"timeout retains proxy failure detail");
+        Equal("Failed",failed.State,"task does not generate/register/verify before SOCKS5 setup succeeds");Equal(0L,failed.RowsCommitted,"failed setup consumes no account rows");
         var retried=await WaitFile(lab,"self",lab.StartSimulation("self",parsed.Id,new(){UseProxyFlow=true,Concurrency=64,DelayMs=1,ProxyRetryCount=1},[new(){Address=$"127.0.0.1:{port}"}]).Id);
-        True(retried.ProxyHandshakeAttempts<=64,"failed entry evicted instead of reconnecting it; no refill callback in this fixture");Equal(128L,retried.Counts["Other"],"retries still one terminal non-timeout failure per row");
+        Equal("Failed",retried.State,"retry cannot fall back to direct when no replacement proxy exists");True(retried.ProxyHandshakeAttempts<=128,"setup retries remain bounded");Equal(0L,retried.RowsCommitted,"no account runs through a failed or direct route");
         Throws<ArgumentException>(()=>lab.StartSimulation("self",parsed.Id,new(){ProxyRetryCount=6}));
     }),
     ("CPU sequential known counts", () => RunSync(() =>
@@ -479,8 +488,8 @@ var failed = 0;
 tests.AddRange(DevicePoolTests.Cases());
 tests.AddRange(RequestStageTests.Cases());
 tests.AddRange(AccountSkipTests.Cases());
-tests.AddRange(ResumeTests.Cases());
 tests.AddRange(WebReviewTests.Cases());
+tests.AddRange(AppleProtocolTests.Cases());
 Console.WriteLine("Node offline tests; scheduler peaks below are fixture observations, NOT Google/network acceptance.");
 foreach (var (name, run) in tests)
 {

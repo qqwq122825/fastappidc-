@@ -21,6 +21,10 @@ public sealed record UploadFileView
 }
 public sealed record DataFileView
 {
+    // One-based physical source line selected when this run was started.
+    public long StartRow { get; init; }
+    public bool PublicHeadersThroughProxy { get; init; }
+    public int PublicHeaderReuse { get; init; } = 15;
     public int WebReviewContractVersion { get; init; }
     public int ResumeVersion { get; init; }
     public int ResumeCount { get; init; }
@@ -142,6 +146,8 @@ public sealed record DataFileRow
     public string Reason { get; init; } = "";
     public string TimeoutDetail { get; init; } = "";
     public string DeviceId { get; init; } = "";
+    public string DeviceModel { get; init; } = "";
+    public string DeviceOsVersion { get; init; } = "";
     public int DeviceUsed { get; init; }
     public int DeviceMaxUses { get; init; }
     public long LineNumber { get; init; }
@@ -165,6 +171,10 @@ public sealed record DataFilePage
 // Synthetic outcomes only. Optional proxy flow negotiates SOCKS5, never an account target.
 public sealed record FileSimulationRequest
 {
+    // 0 means the first physical line; a positive value is one-based and inclusive.
+    public long StartRow { get; init; }
+    public bool PublicHeadersThroughProxy { get; init; }
+    public int PublicHeaderReuse { get; init; } = 15;
     // Enabled by both UIs; false keeps low-level legacy throughput fixtures compatible.
     public bool SkipAfterAccountSuccess { get; init; }
     // Main UIs always enable this. False preserves low-level legacy I/O fixtures.

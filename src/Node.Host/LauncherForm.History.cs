@@ -3,7 +3,8 @@ using Node.Contracts;
 namespace Node.Host;
 internal sealed partial class LauncherForm
 {
-    private readonly CheckBox debugMode=new(){Text="调试模式（记录连接/重试明细）",AutoSize=true,Checked=false};
+    private readonly CheckBox debugMode=new(){Text="调试模式（任务结束生成耗时日志）",AutoSize=true,Checked=false};
+    private readonly Button openDiagnostics=new(){Text="打开耗时日志",AutoSize=true,Enabled=false};
     private readonly Button historyButton=new(){Text="历史任务",AutoSize=true};
     private readonly Button clearDataButton=new(){Text="清理数据",AutoSize=true,ForeColor=System.Drawing.Color.Firebrick};
     private readonly Label historyContext=new(){Text="当前任务 · 选择文件开始",AutoSize=true,MaximumSize=new System.Drawing.Size(285,0),ForeColor=System.Drawing.Color.SlateGray};
@@ -12,6 +13,21 @@ internal sealed partial class LauncherForm
     private List<TaskHistoryItem> historyItems=[];private bool loadingHistory;private int historyOffset;
     private readonly Button historyOlder=new(){Text="更早任务",AutoSize=true};private readonly Button historyNewer=new(){Text="较新任务",AutoSize=true};
     private static string HistoryTime(string utc)=>DateTimeOffset.TryParse(utc,out var value)?value.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm:ss"):"旧任务";
+    private string? TaskDiagnosticsPath()
+    {
+        if(currentDataFile is not {DebugMode:true,State:not "Running"} view||string.IsNullOrWhiteSpace(view.ResultDirectory))return null;
+        var configured=Environment.GetEnvironmentVariable("NODE_DATA_DIR");
+        var root=Path.GetFullPath(string.IsNullOrWhiteSpace(configured)?Path.Combine(AppContext.BaseDirectory,"data"):configured);
+        var path=Path.GetFullPath(Path.Combine(root,view.ResultDirectory,"task-diagnostics.json"));
+        return path.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&File.Exists(path)?path:null;
+    }
+    private void OpenTaskDiagnostics()
+    {
+        var path=TaskDiagnosticsPath();
+        if(path is null){operationResult.Text="耗时日志尚未生成；请勾选调试模式后运行并等待任务结束。";return;}
+        try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){UseShellExecute=true});operationResult.Text="已打开耗时日志："+path;}
+        catch{operationResult.Text="无法打开耗时日志，请到任务目录查看 task-diagnostics.json。";}
+    }
     private async Task LoadHistoryAsync()
     {
         if(string.IsNullOrEmpty(baseUrl)||loadingHistory)return;loadingHistory=true;

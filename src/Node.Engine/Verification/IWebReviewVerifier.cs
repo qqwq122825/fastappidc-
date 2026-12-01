@@ -13,8 +13,10 @@ public readonly record struct WebReviewRequest(AccountRecord Record, string Prox
     public override string ToString()=>"WebReviewRequest [redacted]";
 }
 
-// Review is an annotation, NOT evidence of password/MFA success.
-public sealed record WebReviewResult(WebReviewOutcome Outcome, string Reason="", bool IsSimulated=false);
+// Review is an annotation, NOT evidence of password/MFA success. Verdict carries an
+// explicit Apple conclusion (e.g. IDMSA proved the password) and is the only way a
+// review may replace the primary classification.
+public sealed record WebReviewResult(WebReviewOutcome Outcome, string Reason="", bool IsSimulated=false, AccountOutcome? Verdict=null);
 
 public interface IWebReviewVerifier
 {

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Node.Contracts;
 using Node.Engine;
+using Node.Engine.Apple;
 using Node.Probes;
 
 namespace Node.Host;
@@ -42,7 +43,13 @@ public static class Backend
         var pools = new Dictionary<string, ProxyPoolService>(StringComparer.Ordinal);
         var settingsStore = new ProxyApiSettingsStore();
         var fileDataRoot = Environment.GetEnvironmentVariable("NODE_DATA_DIR");
-        using var fileWorkspace = new DataFileWorkspace(string.IsNullOrWhiteSpace(fileDataRoot) ? Path.Combine(AppContext.BaseDirectory, "data") : fileDataRoot);
+        var dataRoot = string.IsNullOrWhiteSpace(fileDataRoot) ? Path.Combine(AppContext.BaseDirectory, "data") : fileDataRoot;
+        // NODE_APPLE_MODE=real (default) drives the live GSA/IDMSA protocols; simulate keeps the
+        // seeded local lab. Real mode never fabricates an Apple verdict.
+        var appleMode = (Environment.GetEnvironmentVariable("NODE_APPLE_MODE") ?? "real").Trim().ToLowerInvariant();
+        using var fileWorkspace = appleMode is "simulate" or "sim" or "mock"
+            ? new DataFileWorkspace(dataRoot)
+            : CreateAppleWorkspace(dataRoot);
         using var fileStopRegistration = app.Lifetime.ApplicationStopping.Register(fileWorkspace.Dispose);
         var networkSync = new object();
         RunCoordinator? activeNetwork = null;
@@ -105,7 +112,7 @@ public static class Backend
         {
             var fileScript = fileScriptReader.ReadToEnd(); app.MapGet("/file-io.js", () => Results.Content(fileScript, "text/javascript; charset=utf-8"));
         }
-        DataFileEndpoints.Map(app, fileWorkspace, async (context, fileId, request,resuming) =>
+        DataFileEndpoints.Map(app, fileWorkspace, async (context, fileId, request) =>
         {
             var settings = settingsStore.Load((string)context.Items["owner"]!); ProxyApiSettingsStore.Validate(settings, requireUrl: true);
             lock (networkSync) { if (preparing || ActiveNetworkBusy() || fileWorkspace.ProxyFlowBusy) throw new InvalidOperationException("共享代理任务忙；未提取。"); preparing = true; preparingClient = RequestClient(context); }
@@ -123,7 +130,6 @@ public static class Backend
                     if(batch.Outcome!="Imported"||batch.LatestNodes.Count==0)throw new InvalidOperationException(batch.Message+(batch.RequiredIp.Length>0?" 白名单IP："+batch.RequiredIp:""));return batch.LatestNodes.Take(1000).ToArray();
                 }
                 var first=await FetchBatch(app.Lifetime.ApplicationStopping);
-                if(resuming)return await fileWorkspace.ResumeSimulationAsync(owner,fileId,request with{InitialProxyAgeMs=firstClock.ElapsedMilliseconds},first,FetchBatch);
                 lock(networkSync)return fileWorkspace.StartSimulation(owner,fileId,request with{ProxyTimeoutSeconds=settings.TimeoutSeconds,ProxyRetryCount=settings.RetryCount,InitialProxyAgeMs=firstClock.ElapsedMilliseconds},first,FetchBatch);
             }
             finally { lock (networkSync) { preparing = false; preparingClient = ""; } }
@@ -384,6 +390,18 @@ public static class Backend
             result.Add(new(item.Key, TokenDigest(item.Value)));
         }
         return result;
+    }
+
+    /// <summary>Real Apple protocol composition: Anisette device slots, GSA SRP primary check,
+    /// IDMSA secondary review. No credentials are stored, logged or echoed here.</summary>
+    private static DataFileWorkspace CreateAppleWorkspace(string dataRoot)
+    {
+        var settings = AppleVerificationSettings.FromEnvironment(dataRoot);
+        var anisette = new AppleAnisetteClient(settings);
+        return new DataFileWorkspace(dataRoot,
+            new AppleDeviceRegistrar(anisette),
+            new AppleGsaVerifier(settings, anisette),
+            new AppleIdmsaVerifier(settings));
     }
 
     private static int ReadPort(string[] args, string name, int fallback, bool allowZero)

@@ -10,12 +10,12 @@ internal sealed partial class LauncherForm
     {
         grid.CurrentCell = null; grid.Rows.Clear(); grid.Columns.Clear(); nodeRows.Clear();
         var columns = file
-            ? new (string,string,int)[] { ("number","#",60),("account","账号",160),("password","密码",160),("state","状态",110),("deviceId","设备ID",200),("deviceUsage","使用",70),("http","HTTP",65),("businessCode","业务码",160),("webReview","Web复核",90),("reason","原因",180),("timeoutDetail","超时详情",200) }
+            ? new (string,string,int)[] { ("number","#",60),("account","账号",160),("password","密码",160),("state","状态",110),("deviceId","设备ID（缩略）",135),("deviceModel","设备型号",135),("deviceOs","OS版本",140),("deviceUsage","使用",70),("http","HTTP",65),("businessCode","业务码",150),("webReview","Web复核",90),("reason","原因",180),("timeoutDetail","超时详情",200) }
             : new (string,string,int)[] { ("number","#",45),("kind","协议",70),("address","代理入口",155),("google","Google",90),("http","HTTP",60),("exit","出口 IP",145),("elapsed","耗时",85),("note","说明",170) };
         foreach (var (name,title,width) in columns) grid.Columns.Add(new DataGridViewTextBoxColumn { Name=name,HeaderText=title,Width=width,SortMode=DataGridViewColumnSortMode.NotSortable });
         if(file)
         {
-            var weights=new float[]{4,14,14,10,16,5,5,10,7,12,14};var minimums=new[]{35,110,110,105,125,45,45,85,65,100,100};
+            var weights=new float[]{4,13,13,9,10,10,11,5,5,9,7,12,13};var minimums=new[]{35,100,100,95,105,100,110,45,45,80,65,95,95};
             for(var i=0;i<grid.Columns.Count;i++){grid.Columns[i].AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill;grid.Columns[i].FillWeight=weights[i];grid.Columns[i].MinimumWidth=minimums[i];}grid.RowTemplate.Height=30;return;
         }
         var fill = grid.Columns[file ? "account" : "note"]!; fill.AutoSizeMode=DataGridViewAutoSizeColumnMode.Fill;fill.MinimumWidth=file?240:150;grid.RowTemplate.Height=30;
@@ -26,7 +26,7 @@ internal sealed partial class LauncherForm
     }
     private static string FilePhaseText(DataFileView view) => view.Paused?"已暂停（在途连接可结束，不再派发；可继续或终止）":!view.ValidationStarted
         ? view.State switch { "Ready"=>"快速可读性检查通过（账号----密码），点击开始验证", "Running"=>"扫描中，尚未开始验证", "Completed"=>"文件已就绪，点击开始验证", "Cancelled"=>"扫描已停止，可直接流式验证", _=>"文件未就绪："+DisplayText(view.Error) }
-        : view.State switch { "Running"=>"验证中", "Completed"=>"验证完成，可分类导出", "Cancelled" or "Interrupted"=>view.ResumeVersion==1?$"已保存位置，继续从第{view.RowsCommitted+1}行开始":"验证已停止，可导出已完成结果", _=>"验证未完成："+DisplayText(view.Error) };
+        : view.State switch { "Running"=>"验证中", "Completed"=>"验证完成，可分类导出", "Cancelled" or "Interrupted"=>$"已完成 {view.RowsCommitted:N0} 行；历史只读，重新选择TXT时建议从第 {Math.Max(1,view.StartRow)+view.RowsCommitted:N0} 行开始", _=>"验证未完成："+DisplayText(view.Error) };
     private void ApplyFileSummary(DataFileView view)
     {
         if(!dataResultsView)return;tableTitle.Text=viewingHistory?"历史结果 · "+view.Name:"当前任务结果";

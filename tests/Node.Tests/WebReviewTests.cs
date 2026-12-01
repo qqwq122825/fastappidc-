@@ -6,21 +6,21 @@ internal static class WebReviewTests
 {
     public static IEnumerable<(string Name,Func<Task> Run)> Cases()
     {
-        yield return ("Web review triggers only exact structured au=reper, never reason text",async()=>
+        yield return ("Web review triggers only exact structured au=repair, never reason text",async()=>
         {
             var reviewer=new Reviewer();var flow=new WebReviewCoordinator(reviewer);
-            foreach(var au in new string?[]{null,"","reperx","REPER"," au=reper "})
+            foreach(var au in new string?[]{null,"","repairx","REPAIR"," repair "})
             {
-                var primary=new AccountVerificationResult(AccountOutcome.TwoFactor,Evidence:new(202,"au=reper","未执行","au=reper"),Au:au);
+                var primary=new AccountVerificationResult(AccountOutcome.TwoFactor,Evidence:new(202,"au=repair","未执行","au=repair"),Au:au);
                 Check(await flow.ReviewAsync(Request() with{Primary=primary},default)==primary,"non-trigger unchanged");
             }
             Check(reviewer.Calls==0,"no speculative web call");
         });
-        yield return ("au=reper default Web seam reads no credentials and never fabricates success",async()=>
+        yield return ("au=repair default Web seam reads no credentials and never fabricates success",async()=>
         {
             var primary=Primary();var value=await new WebReviewCoordinator(new NotConfiguredWebReviewVerifier()).ReviewAsync(Request() with{Primary=primary},default);
-            Check(value.Outcome==AccountOutcome.TwoFactor&&value.Au=="reper"&&value.Evidence is {WebReview:"接口未接入",HttpStatus:202,BusinessCode:"PRIMARY"},"primary classification/HTTP retained");
-            Check(value.Evidence!.Reason.Contains("au=reper"),"safe trigger evidence");
+            Check(value.Outcome==AccountOutcome.TwoFactor&&value.Au=="repair"&&value.Evidence is {WebReview:"接口未接入",HttpStatus:202,BusinessCode:"PRIMARY"},"primary classification/HTTP retained");
+            Check(value.Evidence!.Reason.Contains("au=repair"),"safe trigger evidence");
         });
         yield return ("Web HTTP seam exposes only record/proxy/stages/primary, no device context",async()=>
         {
@@ -73,7 +73,7 @@ internal static class WebReviewTests
             using var reopened=new DataFileWorkspace(Path.Combine(dir,"data"));Check(reopened.Page("self",id,"all",1,100).Rows.SequenceEqual(rows),"read-only history preserves review evidence after restart");
         });
     }
-    private static AccountVerificationResult Primary()=>new(AccountOutcome.PasswordCorrect,Evidence:new(202,"PRIMARY","未执行","需要二次验证",IsSimulated:true),Au:"reper");
+    private static AccountVerificationResult Primary()=>new(AccountOutcome.PasswordCorrect,Evidence:new(202,"PRIMARY","未执行","需要二次验证",IsSimulated:true),Au:"repair");
     private static WebReviewRequest Request()=>new(new("DOES_NOT_EXIST",1,0,1),"fixture-proxy",new(TimeSpan.FromMilliseconds(150)),Primary());
     private static void Check(bool ok,string text){if(!ok)throw new InvalidOperationException(text);}
     private static (DataFileWorkspace,DataFileView,string) Workspace(IWebReviewVerifier reviewer)

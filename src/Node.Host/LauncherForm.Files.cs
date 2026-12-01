@@ -16,6 +16,9 @@ internal sealed partial class LauncherForm
     private readonly CheckBox mockProxyFlow = new() { Text = "连接代理（SOCKS5）", AutoSize = true, Checked = true };
     private readonly Label proxyPoolInfo = new() { Text = "IP池：每批请求1000个入口，首批即用；并发平均分配到入口，同一IP可同时多路使用。", AutoSize = true, MaximumSize = new Size(285,0), ForeColor=Color.SlateGray };
     private readonly NumericUpDown mockConcurrency = new() { Minimum = 1, Maximum = 8192, Value = 2000, Width = 120, AccessibleName = "并发数" };
+    private readonly NumericUpDown startRow=new(){Minimum=0,Maximum=int.MaxValue,Value=0,Width=120,AccessibleName="从第几个开始（0=第1个）"};
+    private readonly CheckBox publicHeadersThroughProxy=new(){Text="公共头走代理",AutoSize=true,Checked=true};
+    private readonly NumericUpDown publicHeaderReuse=new(){Minimum=1,Maximum=1000000,Value=15,Width=120,AccessibleName="公共头使用次数"};
     private readonly NumericUpDown deviceMaxUses=new(){Minimum=1,Maximum=int.MaxValue,Value=15,Width=120,AccessibleName="设备次数"};
     private readonly NumericUpDown deviceCooldownSeconds=new(){Minimum=0,Maximum=3600,Value=3,Width=120,AccessibleName="设备冷却 / 秒（0关闭）"};
     private readonly CheckBox skipAfterAccountSuccess = new() { Text = "成功账号自动跳过", AutoSize = true, Checked = false };
@@ -38,14 +41,16 @@ internal sealed partial class LauncherForm
     private bool filePolling, registeringFile;
     private string fileRowsStamp = "";
     private string nativeSourcePath = "";
-    private static readonly string[] FileCategories = ["all", "PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked", "TwoFactor", "NotExists", "Timeout", "Other", "Parsed", "Empty", "InvalidUtf8", "TooLong", "Skipped"];
+    private static readonly string[] FileCategories = ["all", "PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked", "TwoFactor", "NotExists", "Timeout", "Other"];
 
     private void AddFileInput(Action<Control, int> add)
     {
         add(new Label { Text = "数据文件", AutoSize = true, ForeColor = Color.SlateGray }, 20);
         add(openDataFile, 7); add(dataDropZone, 6); add(dataFileInfo, 5);
+        add(new Label { Text = "从第几个开始（0=第1个）", AutoSize = true }, 10);add(startRow,5);add(new Label{Text="填100即从第100个账号开始。",AutoSize=true,MaximumSize=new Size(285,0),ForeColor=Color.SlateGray},3);
         add(new Label { Text = "并发数", AutoSize = true }, 14); add(mockConcurrency, 5);
-        add(new Label{Text="设备次数",AutoSize=true},10);add(deviceMaxUses,5);add(new Label{Text="设备冷却 / 秒（0关闭）",AutoSize=true},10);add(deviceCooldownSeconds,5);add(skipAfterAccountSuccess,10);
+        add(publicHeadersThroughProxy,10);add(new Label{Text="公共头使用次数",AutoSize=true},5);add(publicHeaderReuse,5);add(new Label{Text="设备次数",AutoSize=true},10);add(deviceMaxUses,5);add(new Label{Text="设备冷却 / 秒（0关闭）",AutoSize=true},10);add(deviceCooldownSeconds,5);add(skipAfterAccountSuccess,10);add(debugMode,10);add(openDiagnostics,8);
+        openDiagnostics.Click+=(_,_)=>OpenTaskDiagnostics();
         openDataFile.Click += async (_, _) =>
         {
             using var picker = new OpenFileDialog { Filter = "TXT 数据文件|*.txt", Multiselect = false, Title = "选择本地数据文件（原位只读）" };
@@ -54,16 +59,23 @@ internal sealed partial class LauncherForm
     }
     private async Task StartDataSimulationAsync()
     {
-        if (viewingHistory || currentDataFile?.ValidationStarted==true || clearingData || fileInputFailed || fileStarting || registeringFile || fileExporting || currentDataFile is null || currentDataFile.State == "Running" || string.IsNullOrEmpty(baseUrl)) return;
+        if (viewingHistory || clearingData || fileInputFailed || fileStarting || registeringFile || fileExporting || currentDataFile is null || currentDataFile.State == "Running" || string.IsNullOrEmpty(baseUrl)) return;
         fileStarting = true; UpdateButtons();
         try
         {
+            if(currentDataFile.ValidationStarted)
+            {
+                currentDataFile=await ApiAsync<DataFileView>("/files/"+currentDataFile.Id+"/repeat",HttpMethod.Post);
+                if(currentDataFile is null)return;
+                fileCategory.SelectedIndex=0;dataPage=1;fileRowsStamp="";fileGrid.Rows.Clear();
+            }
             if (string.IsNullOrWhiteSpace(sourceUrl.Text)) { operationResult.Text = "请填写代理API；SOCKS5默认启用。"; return; }
             await SaveSettingsAsync(false);
             operationResult.Text = "正在提取首批IP；返回后立即共享给全部并发，不等待等量IP…";
+            var requestedConcurrency=(int)mockConcurrency.Value;
             currentDataFile = await ApiAsync<DataFileView>("/files/" + currentDataFile.Id + "/simulate", HttpMethod.Post,
-                new FileSimulationRequest { Concurrency = (int)mockConcurrency.Value, UseProxyFlow = true, ValidateRowFormat=false,SkipAfterAccountSuccess=skipAfterAccountSuccess.Checked,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 });
-            if(currentDataFile is not null)operationResult.Text=FilePhaseText(currentDataFile);
+                new FileSimulationRequest { StartRow=(long)startRow.Value,PublicHeadersThroughProxy=publicHeadersThroughProxy.Checked,PublicHeaderReuse=(int)publicHeaderReuse.Value,Concurrency = requestedConcurrency, UseProxyFlow = true, ValidateRowFormat=false,SkipAfterAccountSuccess=skipAfterAccountSuccess.Checked,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 });
+            if(currentDataFile is not null)operationResult.Text=FilePhaseText(currentDataFile)+(currentDataFile.Concurrency<requestedConcurrency?$" · 已按账号数将并发 {requestedConcurrency} 降为 {currentDataFile.Concurrency}":"");
             dataPage = 1; fileRowsStamp = ""; await PollDataFileAsync();
         }
         catch { operationResult.Text = "未开始：请检查代理API、白名单、文件状态和当前任务。"; }
@@ -73,7 +85,7 @@ internal sealed partial class LauncherForm
     {
         if(!FileInputAvailable){FileInputError("服务未就绪或任务正在运行，请稍后选择文件。");return;}
         registeringFile = true;fileSelectionEpoch++;fileInputFailed=false;viewingHistory=false;historyContext.Text="当前任务 · "+Path.GetFileName(path); UpdateButtons(); openDataFile.Enabled = false;dataFileInfo.ForeColor=Color.SlateGray; dataFileInfo.Text = $"正在打开：{Path.GetFileName(path)}";
-        try { currentDataFile = await ApiAsync<DataFileView>("/files/local", HttpMethod.Post, new LocalDataFileRequest { Path = path, PrepareOnly = true }); nativeSourcePath = Path.GetFullPath(path);if(currentDataFile is not null)dataFileInfo.Text=DescribeInput(currentDataFile); SetResultsView(true); dataPage = 1; fileRowsStamp = ""; await PollDataFileAsync(); }
+        try { currentDataFile = await ApiAsync<DataFileView>("/files/local", HttpMethod.Post, new LocalDataFileRequest { Path = path, PrepareOnly = true });startRow.Value=0; nativeSourcePath = Path.GetFullPath(path);if(currentDataFile is not null)dataFileInfo.Text=DescribeInput(currentDataFile); SetResultsView(true); dataPage = 1; fileRowsStamp = ""; await PollDataFileAsync(); }
         catch(HttpRequestException error){FileInputError(error.Message);}
         catch { FileInputError("未就绪：请检查文件可读、UTF-8账号----密码格式，以及当前是否有任务运行。"); }
         finally { registeringFile = false; openDataFile.Enabled = true; UpdateButtons(); }
@@ -93,7 +105,7 @@ internal sealed partial class LauncherForm
             if(!registeringFile&&!fileInputFailed){dataFileInfo.ForeColor=Color.SlateGray;dataFileInfo.Text=DescribeInput(view);}
             ApplyFileSummary(view);
             if(!fileStarting&&!fileExporting)operationResult.Text=FilePhaseText(view);
-            fileSimulate.Enabled = !view.ValidationStarted && !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && view.State != "Running";
+            fileSimulate.Enabled = !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && view.State != "Running";
             cancelBatch.Enabled = activeExportId.Length > 0 || (!fileExporting && view.State == "Running"); fileExport.Enabled = !fileInputFailed && !fileExporting && view.State != "Running" && view.RowsCommitted > 0;
             var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)]; var stamp = $"{view.Id}/{view.RowsCommitted}/{dataPage}/{category}";
             if (stamp != fileRowsStamp)
@@ -107,21 +119,28 @@ internal sealed partial class LauncherForm
             }
         }
         catch { /* File cache failures do not disturb the independent proxy task/UI. */ }
-        finally { filePolling = false; }
+        finally { filePolling = false; UpdateButtons(); }
     }
-    private static object[] FileCells(DataFileRow row)=>[row.LineNumber,row.Account+(row.Truncated&&row.Password.Length==0?"…":""),row.Password+(row.Truncated&&row.Password.Length>0?"…":""),FileStatus(row.Status),row.DeviceId,row.DeviceMaxUses>0?$"{row.DeviceUsed}/{row.DeviceMaxUses}":"—",row.HttpStatus?.ToString()??"—",string.IsNullOrEmpty(row.BusinessCode)?"—":row.BusinessCode,DisplayText(row.WebReview),DisplayText(string.IsNullOrEmpty(row.Reason)?row.Detail:row.Reason),DisplayText(row.TimeoutDetail)];
+    private static string ShortDeviceId(string value)=>string.IsNullOrEmpty(value)?"—":value.Length<=18?value:value[..8]+"…"+value[^6..];
+    private static object[] FileCells(DataFileRow row)=>[row.LineNumber,row.Account+(row.Truncated&&row.Password.Length==0?"…":""),row.Password+(row.Truncated&&row.Password.Length>0?"…":""),FileStatus(row.Status),ShortDeviceId(row.DeviceId),string.IsNullOrEmpty(row.DeviceModel)?"—":row.DeviceModel,string.IsNullOrEmpty(row.DeviceOsVersion)?"—":row.DeviceOsVersion,row.DeviceMaxUses>0?$"{row.DeviceUsed}/{row.DeviceMaxUses}":"—",row.HttpStatus?.ToString()??"—",string.IsNullOrEmpty(row.BusinessCode)?"—":row.BusinessCode,DisplayText(row.WebReview),DisplayText(string.IsNullOrEmpty(row.Reason)?row.Detail:row.Reason),DisplayText(row.TimeoutDetail)];
     private static string FileStatus(string state) => state switch { "Skipped" => "已跳过", "PasswordCorrect" => "密码正确", "PasswordIncorrect" => "密码错误", "NotActivated" => "未激活", "Locked" => "锁定", "TwoFactor" => "双重验证", "NotExists" => "不存在", "Timeout" => "超时", "Other" => "其他", "Parsed" => "已解析（未业务校验）", "Empty" => "空行", "InvalidUtf8" => "编码错误", "TooLong" => "行过长", _ => state };
     private async Task ExportDataFileAsync()
     {
         if (currentDataFile is null) return;
-        using var picker = new SaveFileDialog { FileName = "账号密码-" + Path.GetFileNameWithoutExtension(currentDataFile.Name)+".txt",DefaultExt="txt",AddExtension=true, Filter = "TXT 文件|*.txt", Title = "按当前分类流式导出（非仅当前页）" };
+        var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)];
+        var activeCategories=FileCategories.Skip(1).Where(item=>currentDataFile.Counts.GetValueOrDefault(item)>0).ToArray();
+        var bundle=category=="all"&&activeCategories.Length>1;
+        var categoryName=category=="all"&&activeCategories.Length==1?FileStatus(activeCategories[0]):category=="all"?"全部结果":FileStatus(category);
+        var exportTime=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd_HH-mm-ss",System.Globalization.CultureInfo.InvariantCulture);
+        var extension=bundle?"zip":"txt";
+        using var picker = new SaveFileDialog { FileName = $"{exportTime}_{categoryName}_账号密码.{extension}",DefaultExt=extension,AddExtension=true, Filter = bundle?"ZIP 压缩包|*.zip":"TXT 文件|*.txt", Title = category=="all"?"导出全部结果（单分类TXT，多分类ZIP）":"按当前分类流式导出（非仅当前页）" };
         if (picker.ShowDialog(this) != DialogResult.OK) return;
         if (string.Equals(Path.GetFullPath(picker.FileName), nativeSourcePath, StringComparison.OrdinalIgnoreCase)) { dataFileInfo.Text = "不能导出覆盖源文件，请选择其他目标。"; return; }
         fileExporting = true; resultsView.Enabled = false; fileExport.Enabled = false; var clock = Stopwatch.StartNew();
         try
         {
-            var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)];
-            var export = await ApiAsync<FileExportView>($"/files/{currentDataFile.Id}/exports?category={category}&format=accountPassword", HttpMethod.Post);
+            var format=category=="all"?"accountPasswordBundle":"accountPassword";
+            var export = await ApiAsync<FileExportView>($"/files/{currentDataFile.Id}/exports?category={category}&format={format}", HttpMethod.Post);
             if (export is null) return; activeExportId = export.Id; fileExportCancel.Enabled = true;
             while (export.State == "Running")
             {
@@ -143,3 +162,4 @@ internal sealed partial class LauncherForm
         finally { fileExporting = false; resultsView.Enabled = true; fileExport.Enabled = true; fileExportCancel.Enabled = false; activeExportId = ""; }
     }
 }
+

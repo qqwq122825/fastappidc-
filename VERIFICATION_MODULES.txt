@@ -1,3 +1,12 @@
+2026-12-02 接入真实 Apple 协议（GSA SRP + IDMSA 二次复核）
+新增 src/Node.Engine/Apple/：Plist.cs（XML 写 + XML/bplist00 读）、AppleSrp.cs（Apple 版 SRP-6a，s2k/s2k_fo，GSA 最短 A / 网页 256B A）、AppleAnisette.cs（v3 provisioning WebSocket + get_headers + 槽位身份持久化）、AppleSettings.cs（设备画像/状态存储/环境变量）、AppleGsaVerifier.cs（IAccountVerifier）、AppleIdmsaVerifier.cs（IWebReviewVerifier）、AppleDeviceRegistrar.cs（IDeviceRegistrar）、AppleVerdict.cs（分类与传输错误映射）。
+组合根：src/Node.Host/Backend.cs 的 CreateAppleWorkspace；NODE_APPLE_MODE 默认 real，设为 simulate 才回到 MockAccountVerifier/NotConfiguredWebReviewVerifier。真实模式不发任何伪造结论。
+触发条件改为结构化 Au 严格等于 "repair" 或 "secondaryAuth"（与交接文档一致，原 "reper" 是拼写错误，已改）。WebReviewResult 新增可选 Verdict；只有 IDMSA 明确 sa/non-sa 才把最终分类改为 PasswordCorrect（对应 refine_repair_web_status），其余复核结果只做注释、仍为 TwoFactor、不写入成功跳过索引。
+GSA：ec=0 且 M2 32 字节恒定时间校验通过才算密码正确；ec=-22025/-22420、缺 M2、HTTP 5xx/429/407、TLS/代理/超时一律不判成密码错。IDMSA：init/complete 各用独立 Stages.RunAsync，回放 scnt/X-Apple-ID-Session-Id/X-Apple-Auth-Attributes，不提交验证码、不留可复用会话。
+离线验证：tests/Node.Tests/AppleProtocolTests.cs 12 项（SRP 双端一致性、plist、分类表、GSA 回环 ec=0/au=repair/密码错/无 M2/503、IDMSA 回环 sa/hsa2/-20101、合并规则）。全量 114/114 通过，未访问 Apple。已在 artifacts/web-protocol-win-x64 重新打包，STANDALONE_SMOKE=PASS。
+未验证：真实 Anisette 服务器连通、gsa.apple.com/idmsa.apple.com TLS 链路、真实账号端到端与并发，必须在可联网机器实测后另行记录，不能声称已通过。
+差异：参考实现按 http=0/5xx/-22421 自动换 IP 重试；本工程把这类结果落为 Timeout/NET_*，重试交给任务级“连接重试”设置，不自动改写业务结论。详情见 APPLE_PROTOCOL_INTEGRATION.md。
+
 2026-12-02 修正：Web是独立网页HTTP协议，不是设备协议（以下旧说明按此条修正）
 WebReviewRequest现在只含Record、ProxyAddress、Stages、Primary；不再接收AccountVerificationRequest，不能取得Device、baseid、Device.State或设备连接。WebReviewCoordinator.ReviewAsync(WebReviewRequest, CancellationToken)同样不接收设备上下文。
 Web实现独立管理本次CookieContainer/HTTP会话，不能复用设备注册状态。默认实现仍不发HTTP、不读密码、不伪造认证成功。
@@ -17,24 +26,11 @@ WebReviewResult只表示复核完成/仍需用户操作/未接入/失败，不�
 
 2026-12-02 默认关闭选项：原生与HTML任务设置增加“成功账号自动跳过”。FileSimulationRequest.SkipAfterAccountSuccess 取勾选值，不再硬编码true；新打开默认false，Running时锁定，Resume沿用job.json已保存Options。底层默认false不变。1GiB完整8次合成基准见 PERFORMANCE_RESULT.md 和 artifacts/SKIP_OPTION_1G_PERFORMANCE.json；2000是异步槽不是系统线程，未接真实登录接口。
 
-成功账号跳过 / 原位断点续跑（最新模块交接）
-一、规则与性能
-FileSimulationRequest.SkipAfterAccountSuccess由原生与HTML主入口设true；低层API默认false保留旧I/O测试兼容。仅AccountOutcome.PasswordCorrect触发，HTTP200/锁定/二次验证不单独触发。
-不做同账号互斥、不串行网络请求。先检查成功缓存，确需验证才取设备；冷却后和实际调用验证器前再检查。最终检查前已获准的在途请求允许完成，后续新记录标记Skipped，不伪造HTTP、不消耗设备使用次数。Skipped不代表该行密码正确，分类导出仍保留原始账号密码。
-AccountKeyReader：流式行缓冲提取账号，复用SHA256上下文及256B小缓存，不重新打开源文件、不解码密码。账号精确按UTF8字节匹配，不擅自折叠大小写或空格。AccountSuccessIndex：固定8MiB Bloom否定过滤器；Bloom肯定结果必须经精确缓存/待写表/SQLite确认，不直接据此跳过。4096条LRU及4096待写背压上限；LRU节点复用、跳过理由为共享模板，避免每条分配/写一条JSON。
-成功立即发布内存标记，SQLite独立写者低负载最多等待25ms合并，积压达到256条立即写，最多1024条一事务。私有任务DB独占连接、NORMAL同步、64MiB WAL检查点、16MiB页缓存且不在事务中溢写；不影响主history.sqlite设置。这里没有全量账号HashSet。表只存账号SHA256和已成功记录的最小行号，不存密码。
-兼容性：Skipped追加为状态码12，原0..11未改；原32B记录+8B分类等格式不变。新增分类索引可查看/筛选/导出、重启历史保持；旧历史无Skipped且计数0时不强行读取不存在的索引。
-二、断点
-原TXT不移动、不删行、不改内容。现有job.json原子替换保存绝对SourcePath、ModifiedTicks、View.TotalBytes/RowsCommitted/BytesRead和完整Options。暂停保存最近已刷盘前缀；终止收尾刷盘后保存最新连续前缀。1000条前100条连续落盘即从101继续；乱序第37条缺失则不能取最大完成行号，必须从最早未提交位置继续。
-DataFileWorkspace.Resume.cs / ResumeOptions / ResumeSimulationAsync。/files/{id}/resume对运行暂停任务解除暂停，对新版本Cancelled/Interrupted任务原ID、原目录续跑。主页面“继续任务”；已完成历史不允许重新校验，旧版本缺少续跑参数的任务不自动猜测迁移。
-续跑先等旧运行完全关闭，检查源文件路径/大小/修改时间和最后32B记录的结束偏移；拒绝变更/坏断点，绝不悄悄从0启动。结果与分类/device/evidence索引截到已提交前缀再追加；输入FileStream.Position使用64位BytesRead，从RowsCommitted+1读到EOF。源文件前缀不重新扫描/验证，Sha256不为此重算；ChecksumScope明确标注NotRecomputedAfterResume。成功DB删除成功行位于未提交尾部的记录后重建有界过滤器；并发乱序成功保留最小成功行号。检查点记录异步成功索引的未刷盘尾部，必要时从PasswordCorrect.idx二分定位小段已确认成功记录补建键，不发送验证请求；这不是从头扫描或重验TXT前缀。
-停止/异常退出时未落盘的在途与乱序窗口可能补跑；不漏数据，但不承诺网络恰好一次。已真正连续提交的前缀字节和结果保持不变。并发100故意让第37条无结果，测试保存前缀36、恢复第37条，最终1000条齐全。大偏移构造测试实际Seek到2147483649，约23ms读取尾部，不把该构造测试冒充完整2GiB验证。
-代理模式续跑重新提取当前可用代理，不复用旧过期租约；原任务配置随Options保存。源文件缺失或变更时先处理原文件，不能当成新文件自动套用旧偏移。保留原运行目录data，覆盖EXE前关闭旧程序。
-三、验收与限制
-93/93单元、81/81API通过；100条虚拟数据、10并发：本次EXE实际验证23条，跳过77条，密码正确结果10条（另有控制用例实际峰值10）。2000在途控制用例实际峰值2000，保留2000条已发出请求，后续2100条跳过。
-物理10GiB、并发2000、1ms本地延时、冷却0、OFF/ON/ON/OFF各5秒热身后窗口：关闭均值81491.1行/s，开启40741.5行/s，相对-50.01%。这是短窗实测，不是全量10GiB验收，不保证所有数据分布/真实接口有相同开销。原始各轮/早期慢版测量全部保留，见artifacts/ACCOUNT_SKIP_RESUME_RESULT.json。
-100条源文件：D:\c#gsa\test-inputs\虚拟账号密码-100条-重复账号.txt。新EXE：D:\c#gsa\artifacts\account-skip-win-x64\NodeController.exe，SHA256 dd7824863d31156b7b117d5c57548b8c50f9277660dbc55c269a27d61608f469。
-此前慢下载全局文件锁、删除历史残留导出缓存/票据两项问题未在本次修复；真实设备/账号请求未接入。分阶段超时与设备持续持有/可调冷却逻辑保留。
+成功账号跳过 / 手动开始位置（当前模块交接）
+成功账号自动跳过仍为可选项，只有 PasswordCorrect 写入成功索引。
+复杂历史任务断点续跑模块已删除：DataFileWorkspace.Resume.cs、ResumeOptions、ResumeSimulationAsync及对应测试不存在；/files/{id}/resume仅解除当前Running任务的暂停。
+历史任务只读，可查看、分类、分页、导出和删除。停止或进程中断后，重新选择原TXT，在“从第几个开始”输入位置：0表示第1个，100表示第100个；系统按剩余账号数自动降低并发。
+公共头代理默认开启：每个有效工作线程先取得并验证SOCKS5，再本地生成/读取设备、注册/provisioning、获取公共头、GSA验证和IDMSA复核，全程固定同一入口，不直连回退。默认公共头使用15次，第16次通过该设备绑定入口刷新。
 
 ---
 

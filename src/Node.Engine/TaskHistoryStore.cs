@@ -26,10 +26,15 @@ internal sealed partial class TaskHistoryStore
           UNIQUE(owner,task_id,address));
         CREATE TABLE IF NOT EXISTS device_entries(
           id INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT NOT NULL,task_id TEXT NOT NULL,device_id TEXT NOT NULL,
-          created_utc TEXT NOT NULL,used INTEGER NOT NULL,max_uses INTEGER NOT NULL,
+          created_utc TEXT NOT NULL,used INTEGER NOT NULL,max_uses INTEGER NOT NULL,model TEXT NOT NULL DEFAULT '',os_version TEXT NOT NULL DEFAULT '',
           UNIQUE(owner,task_id,device_id));
-        PRAGMA user_version=1;
+        PRAGMA user_version=2;
         """;cmd.ExecuteNonQuery();
+        foreach(var (name,sql) in new[]{("model","ALTER TABLE device_entries ADD COLUMN model TEXT NOT NULL DEFAULT ''"),("os_version","ALTER TABLE device_entries ADD COLUMN os_version TEXT NOT NULL DEFAULT ''")})
+        {
+            cmd.Parameters.Clear();cmd.CommandText="SELECT count(*) FROM pragma_table_info('device_entries') WHERE name=$name";cmd.Parameters.AddWithValue("$name",name);
+            if(Convert.ToInt32(cmd.ExecuteScalar())==0){cmd.Parameters.Clear();cmd.CommandText=sql;cmd.ExecuteNonQuery();}
+        }
     }
     private SqliteConnection Open(){var db=new SqliteConnection(connectionString);db.Open();return db;}
     public string ResultDirectory(string owner,string id)

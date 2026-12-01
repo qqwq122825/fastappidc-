@@ -113,6 +113,17 @@ public sealed partial class DataFileWorkspace : IDisposable
         if (!info.Exists || info.Length > MaximumFileBytes) throw new ArgumentException("File missing or exceeds 16 GiB.");
         return prepareOnly ? Prepare(owner, Guid.NewGuid().ToString("N"), path, info.Name, "LocalOriginal") : Start(owner, Guid.NewGuid().ToString("N"), path, info.Name, "LocalOriginal");
     }
+    public DataFileView PrepareAgain(string owner,string id)
+    {
+        var previous=Find(owner,id);string source,name,kind;
+        lock(sync)
+        {
+            if(previous.View.State=="Running")throw new InvalidOperationException("当前任务仍在运行。");
+            source=previous.SourcePath;name=previous.View.Name;kind=previous.View.Source;
+        }
+        VerifySource(previous);
+        return Prepare(owner,Guid.NewGuid().ToString("N"),source,name,kind);
+    }
     private DataFileView Start(string owner, string id, string source, string name, string kind)
     {
         if (!scanGate.Wait(0)) throw new InvalidOperationException("A file scan is already running.");
@@ -139,7 +150,7 @@ public sealed partial class DataFileWorkspace : IDisposable
                 new FileInfo(Path.Combine(folder, "rows.bin")).Length < checked(view.RowsCommitted * 32) ||
                 Categories.Any(c => view.Counts.GetValueOrDefault(c) > 0 && new FileInfo(Path.Combine(folder, c + ".idx")).Length < checked(view.Counts.GetValueOrDefault(c) * 8)))
                 throw new InvalidDataException("Committed index prefix is incomplete; refusing corrupted recovery.");
-            if (view.State == "Running") view = view with { State = "Interrupted", Paused=false, Error = view.ResumeVersion==1?"进程中断，可从已保存位置继续。":"旧任务仅可分页和导出。" };
+            if (view.State == "Running") view = view with { State = "Interrupted", Paused=false, Error = "进程中断；历史结果只读，请重新选择TXT并填写开始行号。" };
             var job = new Job { RunOptions=saved.Options,Owner = owner, Folder = folder, SourcePath = saved.SourcePath, ModifiedTicks = saved.ModifiedTicks, ProxyNodes = saved.ProxyNodes, View = view };
             jobs[owner + ":" + id] = job; return job;
         }
@@ -264,13 +275,14 @@ public sealed partial class DataFileWorkspace : IDisposable
             source.Position = start; var take = (int)Math.Min(length, preview.Length); source.ReadExactly(preview.AsSpan(0, take));
             proxyIds.Add(record[26]==2?BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(28)):0);
             var proxyIndex=record[26]==2?-1:record[26]==1?BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(28)):(job.ProxyNodes.Count>0?(int)(row%job.ProxyNodes.Count):-1);
-            var bomSkip=row==0&&take>=3&&preview[0]==239&&preview[1]==187&&preview[2]==191?3:0;var account="";var password="";
+            var physicalLine=Math.Max(1,view.StartRow)+row;var bomSkip=physicalLine==1&&take>=3&&preview[0]==239&&preview[1]==187&&preview[2]==191?3:0;var account="";var password="";
             if(AccountPasswordFormat.TrySplit(preview.AsSpan(bomSkip,take-bomSkip),out var separator,out var delimiter)){account=Encoding.UTF8.GetString(preview,bomSkip,separator);password=Encoding.UTF8.GetString(preview,bomSkip+separator+delimiter,take-bomSkip-separator-delimiter);}else account=Encoding.UTF8.GetString(preview,bomSkip,take-bomSkip);
             result.Add(new() { Account=account,Password=password,Reason=MockDetail(record[25]),TimeoutDetail=record[24]==10?MockDetail(record[25]):"",LineNumber = row + 1, Detail = MockDetail(record[25]), ProxyAddress = proxyIndex>=0&&proxyIndex<job.ProxyNodes.Count?job.ProxyNodes[proxyIndex].Address:"", Status = Categories[record[24]], ByteOffset = start, ByteLength = length, Preview = Encoding.UTF8.GetString(preview, 0, take).TrimStart('\uFEFF'), Truncated = length > take });
         }
         var addresses=history.ProxyAddresses(owner,id,proxyIds);for(var i=0;i<result.Count;i++)if(proxyIds[i]>0)result[i]=result[i] with{ProxyAddress=addresses.GetValueOrDefault(proxyIds[i],"")};
         AttachDeviceIds(owner,id,job.Folder,view.UseDevicePool,result);
         if(view.VerificationEvidenceVersion>0)VerificationEvidenceStore.Attach(job.Folder,result);
+        var firstPhysicalLine=Math.Max(1,view.StartRow);for(var i=0;i<result.Count;i++)result[i]=result[i] with{LineNumber=firstPhysicalLine+result[i].LineNumber-1};
         return new() { Total = total, Page = page, PageSize = size, Rows = result, QueryMs = clock.Elapsed.TotalMilliseconds };
     }
     public async Task<long> ExportAsync(string owner, string id, string category, Stream output, CancellationToken token, Action<long, long>? progress = null)

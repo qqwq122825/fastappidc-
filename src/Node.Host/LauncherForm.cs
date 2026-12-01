@@ -68,15 +68,16 @@ internal sealed partial class LauncherForm : Form
         settingsButton.Enabled = !busy && !saving && !testPending;
         openConsole.Enabled = running && !busy;
         saveButton.Enabled = running && !busy && !saving && !fileStarting;
-        testButton.Enabled = running && !busy && !saving && !viewingHistory && currentDataFile?.ValidationStarted!=true && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && currentDataFile is { State: not "Running" };
+        testButton.Enabled = running && !busy && !saving && !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && currentDataFile is { State: not "Running" };
         sourceUrl.Enabled = concurrency.Enabled = !busy && !saving && !networkBusy;
         retryCount.Enabled = timeoutSeconds.Enabled = !busy && !saving && !networkBusy;
         debugMode.Enabled=historyList.Enabled=!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&currentDataFile?.State!="Running";
-        historyButton.Enabled=running&&!clearingData;pauseTask.Enabled=running&&!fileStarting&&!viewingHistory&&(currentDataFile is {State:"Running"}||currentDataFile is {ResumeVersion:1,State:"Cancelled" or "Interrupted"});pauseTask.Text=currentDataFile is {ResumeVersion:1,State:"Cancelled" or "Interrupted"}?"继续任务":currentDataFile?.Paused==true?"继续":"暂停";
+        openDiagnostics.Enabled=TaskDiagnosticsPath() is not null;
+        historyButton.Enabled=running&&!clearingData;pauseTask.Enabled=running&&!fileStarting&&!viewingHistory&&currentDataFile is {State:"Running"};pauseTask.Text=currentDataFile?.Paused==true?"继续":"暂停";
         clearDataButton.Enabled=running&&!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&!busy&&currentDataFile?.State!="Running";
         if(clearingData)openDataFile.Enabled=false;else openDataFile.Enabled=running&&!registeringFile&&currentDataFile?.State!="Running";
         cancelBatch.Enabled = running && !busy && (dataResultsView ? activeExportId.Length > 0 || (!fileExporting && currentDataFile?.State == "Running") : !testPending && localNetworkBusy);
-        skipAfterAccountSuccess.Enabled=deviceCooldownSeconds.Enabled=deviceMaxUses.Enabled=!clearingData&&!fileStarting&&currentDataFile?.State!="Running";
+        startRow.Enabled=publicHeadersThroughProxy.Enabled=publicHeaderReuse.Enabled=skipAfterAccountSuccess.Enabled=deviceCooldownSeconds.Enabled=deviceMaxUses.Enabled=!clearingData&&!fileStarting&&currentDataFile?.State!="Running";
         refreshBatch.Enabled = running && !busy;
     }
 
@@ -256,7 +257,7 @@ internal sealed partial class LauncherForm : Form
         }
         content.Controls.Add(enableHttp, 0, 0); content.SetColumnSpan(enableHttp, 2); content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Field(1, "外部 HTTP 端口", port); Field(2, "访问密码", password); Field(3, "代理节点协议", protocol);
-        var retries=new NumericUpDown{Minimum=0,Maximum=5,Value=retryCount.Value};var timeout=new NumericUpDown{Minimum=1,Maximum=60,Value=timeoutSeconds.Value};var debug=new CheckBox{Text="记录连接/重试明细",AutoSize=true,Checked=debugMode.Checked};Field(4,"连接重试",retries);Field(5,"每阶段超时/秒",timeout);Field(6,"调试模式",debug);
+        var retries=new NumericUpDown{Minimum=0,Maximum=5,Value=retryCount.Value};var timeout=new NumericUpDown{Minimum=1,Maximum=60,Value=timeoutSeconds.Value};var debug=new CheckBox{Text="记录连接/重试明细",AutoSize=true,Checked=debugMode.Checked};Field(4,"错误重试（额外次数）",retries);Field(5,"每阶段超时/秒",timeout);Field(6,"调试模式",debug);
         var note = new Label
         {
             AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray, Margin = new Padding(0, 18, 0, 0),
@@ -406,3 +407,4 @@ internal sealed partial class LauncherForm : Form
         else allowClose = true;
     }
 }
+
