@@ -23,9 +23,13 @@ internal static class RequestStageTests
         {
             var (lab,ready)=Workspace(new Registrar(1,1),new Verifier(2,1,2));using(lab){var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=1,ProxyTimeoutSeconds=1}).Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();Check(done.State=="Completed"&&row.Status=="Timeout"&&row.HttpStatus is null&&row.BusinessCode=="STAGE_TIMEOUT"&&row.TimeoutDetail.Contains("验证/第二步")&&row.TimeoutDetail.Contains("1秒")&&done.DeviceUsesStarted==1,"timeout evidence and use retained");}
         });
-        yield return ("Registration stage timeout isolates one row, discards its device and keeps the task alive",async()=>
+        yield return ("Registration timeout fails before claiming an account and records the exact stage",async()=>
         {
-            var registrar=new Registrar(2,1,2);var (lab,ready)=Workspace(registrar,new Verifier(1,1));using(lab){var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,Concurrency=1,ProxyTimeoutSeconds=1,ProxyRetryCount=0}).Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();Check(done.State=="Completed"&&done.RowsCommitted==1&&done.Counts["Timeout"]==1&&done.DeviceUsesStarted==0&&done.DeviceRegistering==0&&done.DeviceLeased==0,"one registration timeout must not fail the whole task");Check(row.BusinessCode=="STAGE_TIMEOUT"&&row.TimeoutCount==1&&row.TimeoutDetail.Contains("注册/第二步")&&registrar.Discarded==1,"timed-out slot is deleted, counted and retains the exact phase");}
+            var registrar=new Registrar(2,1,2);var (lab,ready)=Workspace(registrar,new Verifier(1,1));using(lab){var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,Concurrency=1,ProxyTimeoutSeconds=1,ProxyRetryCount=0}).Id);Check(done.State=="Failed"&&done.RowsCommitted==0&&done.RowsFinished==0&&done.DeviceUsesStarted==0&&done.DeviceRegistering==0&&done.DeviceLeased==0,"device/public-header preparation must finish before an account is claimed");Check(done.Error.Contains("注册/第二步")&&registrar.Discarded==1,"terminal status retains the exact failed preparation stage");}
+        });
+        yield return ("One unprepared worker retires while prepared workers continue without blank-device rows",async()=>
+        {
+            var root=Path.Combine(Path.GetTempPath(),"request-stage-partial-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var source=Path.Combine(root,"fixture.txt");await File.WriteAllTextAsync(source,"one----MockOnly\ntwo----MockOnly\nthree----MockOnly");using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new PartialRegistrar(),new Verifier(1,1));var ready=lab.StartLocal("self",source,true);var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=2,ProxyTimeoutSeconds=1,ProxyRetryCount=0}).Id);var rows=lab.Page("self",done.Id,"all",1,100).Rows;Check(done.State=="Completed"&&done.RowsCommitted==3&&done.DevicePreparationFailures==1&&rows.All(row=>row.DeviceId.Length>0),$"state={done.State} committed={done.RowsCommitted} prepFailures={done.DevicePreparationFailures} rows={rows.Count} blank={rows.Count(row=>row.DeviceId.Length==0)} error={done.Error}");
         });
     }
     private static void Check(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
@@ -54,5 +58,16 @@ internal static class RequestStageTests
         {
             var stages=request.Stages??throw new InvalidOperationException("missing request stages");for(var i=1;i<=count;i++)await stages.RunAsync(Name("验证/",i),ct=>Task.Delay(i==slow?2000:delay,ct),token);return new(AccountOutcome.PasswordCorrect);
         }
+    }
+    private sealed class PartialRegistrar:IDeviceRegistrar
+    {
+        private readonly TaskCompletionSource slotZeroEntered=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request,CancellationToken token)
+        {
+            if(request.WorkerSlot==0){slotZeroEntered.TrySetResult();await request.Stages!.RunAsync("注册/部分工作槽",ct=>Task.Delay(2000,ct),token);}
+            else await slotZeroEntered.Task.WaitAsync(token);
+            return new("fixture-device-"+request.WorkerSlot,DateTimeOffset.UtcNow);
+        }
+        public Task RetireAsync(RegisteredDevice device,CancellationToken token)=>Task.CompletedTask;
     }
 }

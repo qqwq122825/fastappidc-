@@ -18,6 +18,7 @@ internal sealed partial class LauncherForm : Form
     private readonly TextBox sourceUrl = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = false, PlaceholderText = "粘贴代理提取 API（明文）" };
     private readonly NumericUpDown concurrency = new() { Minimum = 1, Maximum = int.MaxValue, Value = 20, Width = 120 };
     private readonly Button saveButton = new() { Text = "保存", AutoSize = true, Enabled = false };
+    private readonly Label settingsResult = new() { AutoSize = true, MaximumSize = new Size(278, 0), ForeColor = Color.DimGray, Text = "" };
     private readonly Button testButton = new() { Text = "测试", AutoSize = true, Enabled = false };
     private readonly Label operationResult = new() { AutoSize = true, MaximumSize = new Size(278, 0), Text = "请选择TXT，点击开始验证。" };
     private readonly Label tableTitle = new() { AutoSize = true, Text = "Google 节点检查", Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold) };
@@ -118,9 +119,9 @@ internal sealed partial class LauncherForm : Form
         try
         {
             await ApiAsync<JsonElement>("/proxy-api/settings", HttpMethod.Post, CurrentSettings());
-            if (baseUrl == expectedUrl && !IsDisposed && showResult) operationResult.Text = "配置已保存；未提取代理、未启动验证。";
+            if (baseUrl == expectedUrl && !IsDisposed && showResult) settingsResult.Text = "接口已保存；未提取代理、未启动验证。";
         }
-        catch { if (baseUrl == expectedUrl && !IsDisposed) operationResult.Text = "保存失败，请检查 API 格式或服务状态；未发起提取。"; throw; }
+        catch { if (baseUrl == expectedUrl && !IsDisposed) settingsResult.Text = "保存失败，请检查 API 格式或服务状态；未发起提取。"; throw; }
         finally { saving = false; UpdateButtons(); }
     }
 

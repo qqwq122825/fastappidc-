@@ -49,6 +49,7 @@ public sealed record DataFileView
     public int DeviceIdle { get; init; }
     public int DeviceLeased { get; init; }
     public int DeviceRegistering { get; init; }
+    public long DevicePreparationFailures { get; init; }
     public long DevicesRegistered { get; init; }
     public long DevicesReused { get; init; }
     public long DevicesRetired { get; init; }
@@ -68,6 +69,11 @@ public sealed record DataFileView
     public long BytesRead { get; init; }
     public long TotalRows { get; init; }
     public long RowsCommitted { get; init; }
+    // Returned attempts can lead the durable source-ordered prefix while a task runs.
+    public long RowsFinished { get; init; }
+    public long ResultsAwaitingCommit { get; init; }
+    public long LatestIssueRow { get; init; }
+    public string LatestIssue { get; init; } = "";
     // Complete lines admitted to the bounded task window, not header samples or results.
     // Null allows old persisted manifests/fixtures to fall back to their known total.
     public long? RowsRead { get; init; }
