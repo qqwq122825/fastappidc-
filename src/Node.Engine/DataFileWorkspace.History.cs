@@ -1,0 +1,84 @@
+using Node.Contracts;
+namespace Node.Engine;
+public sealed partial class DataFileWorkspace
+{
+    // Administrator-only endpoint owns the request gate; scan/export gates also
+    // exclude background writers. Never delete arbitrary source paths/settings.
+    public object ClearData()
+    {
+        if(!scanGate.Wait(0))throw new InvalidOperationException("请先停止文件任务。");
+        if(!exportGate.Wait(0)){scanGate.Release();throw new InvalidOperationException("请先停止导出。");}
+        try
+        {
+            lock(sync)
+            {
+                var expected=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(history.Path)!,"file-cache"));
+                if(!string.Equals(Path.GetFullPath(root),expected,StringComparison.OrdinalIgnoreCase))throw new IOException("缓存目录不匹配。");
+                void CheckTree(string path)
+                {
+                    if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("缓存包含链接，未清理。");
+                    foreach(var entry in Directory.EnumerateFileSystemEntries(path))
+                    {if((File.GetAttributes(entry)&FileAttributes.ReparsePoint)!=0)throw new IOException("缓存包含链接，未清理。");if(Directory.Exists(entry))CheckTree(entry);}
+                }
+                if(!string.Equals(tasksRoot,Path.Combine(Path.GetDirectoryName(history.Path)!,"tasks"),StringComparison.OrdinalIgnoreCase))throw new IOException("任务目录不匹配。");
+                CheckTree(root);CheckTree(tasksRoot);
+                var suffix=".clear-"+Guid.NewGuid().ToString("N");var retired=root+suffix;var retiredTasks=tasksRoot+suffix;
+                Directory.Move(root,retired);try{Directory.Move(tasksRoot,retiredTasks);}catch{Directory.Move(retired,root);throw;}
+                Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);
+                try{history.Clear();}
+                catch{Directory.Delete(root);Directory.Delete(tasksRoot);Directory.Move(retired,root);Directory.Move(retiredTasks,tasksRoot);throw;}
+                foreach(var job in jobs.Values)job.Cancellation?.Dispose();jobs.Clear();
+                foreach(var export in exports.Values)export.Cancel.Dispose();exports.Clear();historyImported.Clear();uploadLocks.Clear();
+                Directory.Delete(retired,true);Directory.Delete(retiredTasks,true);
+                return new{cleared=true,cacheEntries=0,historyTasks=0,proxyEntries=0,preserved="外部原始TXT与代理设置"};
+            }
+        }
+        finally{exportGate.Release();scanGate.Release();}
+    }
+    public DebugTracePage DebugTrace(string owner,string id,int offset=0,int limit=100)
+    {
+        if(offset<0||limit is <1 or >500)throw new ArgumentException();var job=Find(owner,id);var view=Get(owner,id);var items=new List<ProxyAttemptTrace>();
+        if(!view.DebugMode||offset>=view.DebugAttemptsWritten)return new(view.DebugAttemptsWritten,offset,limit,items);
+        using var index=new FileStream(Path.Combine(job.Folder,"attempts.idx"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite);using var data=new FileStream(Path.Combine(job.Folder,"attempts.jsonl"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+        index.Position=offset*8L;var bytes=new byte[8];
+        for(long i=offset;i<view.DebugAttemptsWritten&&items.Count<limit;i++)
+        {
+            index.ReadExactly(bytes);data.Position=System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes);var line=new byte[4096];var count=0;var ended=false;
+            while(count<line.Length){var value=data.ReadByte();if(value<0)break;if(value==10){ended=true;break;}line[count++]=(byte)value;}
+            if(!ended||count==0)throw new InvalidDataException("Invalid trace boundary.");items.Add(System.Text.Json.JsonSerializer.Deserialize<ProxyAttemptTrace>(line.AsSpan(0,count),new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!);
+        }
+        return new(view.DebugAttemptsWritten,offset,limit,items);
+    }
+    public TaskHistoryPage History(string owner,int offset=0,int limit=50,bool resultsOnly=false)
+    {
+        lock(sync)
+        {
+            if(historyImported.Add(owner))
+                foreach(var file in (Directory.Exists(OwnerRoot(owner))?Directory.EnumerateFiles(OwnerRoot(owner),"job.json",SearchOption.AllDirectories):Enumerable.Empty<string>()).Concat(Directory.EnumerateFiles(tasksRoot,"job.json",SearchOption.AllDirectories)))
+                {
+                    try{var saved=Load<Persisted>(file);if(file.StartsWith(tasksRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&saved.Owner!=owner)continue;history.Upsert(owner,saved.View,saved.SourcePath,File.GetCreationTimeUtc(file),true);}catch(Exception e)when(e is IOException or System.Text.Json.JsonException or ArgumentException){ }
+                }
+            var page=history.List(owner,offset,limit,resultsOnly);
+            return page with{Items=page.Items.Select(item=>item.State=="Running"&&!jobs.ContainsKey(owner+":"+item.Id)?item with{State="Interrupted",View=item.View with{State="Interrupted"}}:item).ToList()};
+        }
+    }
+    public DataFileView SelectHistory(string owner,string id)
+    {
+        lock(sync){if(IsBusy)throw new InvalidOperationException("任务运行中不能切换历史。");var job=Find(owner,id);Store(Path.Combine(OwnerRoot(owner),"current.json"),id);Save(job);return job.View;}
+    }
+    public object DeleteHistory(string owner,string id)
+    {
+        lock(sync)
+        {
+            var job=Find(owner,id);
+            if(!job.View.ValidationStarted||job.View.State=="Running"||exports.Values.Any(x=>x.View.FileId==id&&x.View.State=="Running"))throw new InvalidOperationException("运行/暂停/导出中的任务不能删除；请先终止。");
+            var folder=Path.GetFullPath(job.Folder);
+            if(!folder.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&!folder.StartsWith(tasksRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("目录不匹配。");
+            if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)throw new IOException("任务目录为链接，未删除。");
+            var retired=folder+".delete-"+Guid.NewGuid().ToString("N");Directory.Move(folder,retired);
+            try{history.Delete(owner,id);}catch{Directory.Move(retired,folder);throw;}
+            jobs.Remove(owner+":"+id);var pointer=Path.Combine(OwnerRoot(owner),"current.json");if(File.Exists(pointer)&&Load<string>(pointer)==id)File.Delete(pointer);Directory.Delete(retired,true);
+            return new{deleted=true,id,originalSourcePreserved=true};
+        }
+    }
+}

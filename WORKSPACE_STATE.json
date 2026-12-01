@@ -1,0 +1,357 @@
+{
+  "active_object": "D:\\c#gsa",
+  "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
+  "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
+  "current_task": "P1-A.TIMESTAMP_HISTORY_READONLY_CLEAR",
+  "last_confirmed_result": "Time folders UTC+8 + readonly history205 rows/page2+restart page3 + batch1000 + confirmed idle-only clear/SQLite vacuum PASS.64/64 unit,81/81 API. Real timeout1s/retry different entry PASS; healthy400 baseline11 fake timeouts/new0/rollback11. Both EXE+archive rollback hashes verified; external source/settings unchanged. No account login or actual supplier capacity test.",
+  "next_executable_action": "User tests final task-history EXE with their own supplier; no automatic real-account checks.",
+  "input_paths": [
+    "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.Simulation.cs",
+    "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.History.cs",
+    "D:\\c#gsa\\src\\Node.Host\\LauncherForm.History.cs"
+  ],
+  "acceptance_event": "Dated task directories created on start; history readonly results reopen after restart; clear scoped data only; same four roles rebuilt and reopened",
+  "runtime_activation": "Own preview33892 stopped; all probe subprocesses exited normally; user native windows untouched",
+  "modified_exe_sha256": "cd21ea9b6e2fd05373a56a1fd6052f8f18e916267fea47f2ad643aedee798b28",
+  "roles": [
+    "D:\\c#gsa\\artifacts\\transaction\\MODIFIED_FILE.zip",
+    "D:\\c#gsa\\artifacts\\transaction\\DIFF_FILE.patch",
+    "D:\\c#gsa\\artifacts\\transaction\\VERIFICATION.txt",
+    "D:\\c#gsa\\artifacts\\transaction\\ROLLBACK.sh"
+  ],
+  "http_prompt_contract": {
+    "baseline": {
+      "native": true,
+      "web": true,
+      "exit": 2
+    },
+    "modified": {
+      "native": false,
+      "web": false,
+      "exit": 0
+    },
+    "rollback": {
+      "native": true,
+      "web": true,
+      "exit": 2
+    },
+    "scope": "source control-flow and actual EXE-served HTML; no native dialog click/live supplier request"
+  },
+  "concurrency_contract": {
+    "field": "Concurrency",
+    "default": 20,
+    "validation": "positive Int32; no fixed business maximum",
+    "effective_nodes": "min(configured concurrency, fresh distinct nodes)",
+    "engine_fixture_peak": 2000,
+    "loopback_batch_count": 64,
+    "loopback_batch_peak": 64,
+    "baseline_save_http": 400,
+    "modified_save_http": 200,
+    "rollback_save_http": 400,
+    "offline_tests": 31,
+    "api_tests": 69,
+    "real_google_high_concurrency": "NOT_RUN"
+  },
+  "server_package": "D:\\c#gsa\\artifacts\\NodeController-server-win-x64.zip",
+  "packaging_script": "D:\\c#gsa\\scripts\\Package-Server.ps1",
+  "server_package_sha256": "bacebab2c1d67f80fbc6c49c96fb7dcb79d05078ae5a9ea95faadf7f066552a2",
+  "user_screenshot_evidence": "User images show partial Google HTTP200+independent exits, Google200+exit failure, and several ~5000ms failures with concurrency200; not a complete batch/PID/hash acceptance record. This turn made no real provider or Google requests.",
+  "server_ready_contract": {
+    "api_display": "plaintext by default",
+    "settings": "EXE-side data/settings/*.json, unencrypted portable JSON",
+    "legacy": "read/migrate only; pristine .bin unchanged",
+    "connect_timeout": "follows request budget, default15s; fixed5s removed",
+    "offline_tests": 33,
+    "api_tests": 75,
+    "package_cmd_exit": 0,
+    "server_remote_test": "NOT_RUN",
+    "baseline_server_exe_sha256": "344aee20feb7ac28d9a16c6900bdb81a8e54d71082afb76e424fad67b07220b8"
+  },
+  "ui_task": "P1-A.TIMESTAMP_HISTORY_READONLY_CLEAR",
+  "large_file_state": "IMPLEMENTED_AND_LOCAL_MOCK_VERIFIED; full slow ten-million-row simulation NOT_COMPLETED; no real account/SQL/cluster implementation",
+  "ui2_contract": {
+    "framework": "WinForms + embedded HTML, shared C# core",
+    "layout": "left settings/top-right real statistics+progress/bottom-right results",
+    "concurrency": "positive Int32; default20; no fixed20 cap",
+    "retryCount": "0..5 extra eligible-stage attempts; default0; no provider re-fetch/node switch",
+    "timeoutSeconds": "1..60 per attempt; default15; Google and exit independently",
+    "page_size": 100,
+    "export": "all filtered returned proxy results across pages",
+    "tests": {
+      "offline": 38,
+      "api": 81
+    },
+    "large_file": "generic stream/index/page/export and synthetic mock implemented, separate from future real account SQL/cluster"
+  },
+  "next_file_task": {
+    "id": "P1-A.FILE_IO_MOCK",
+    "status": "IMPLEMENTED_LOCAL_ACCEPTANCE_PENDING_USER",
+    "spec": "D:\\c#gsa\\artifacts\\NEXT_FILE_INPUT_TASK.json"
+  },
+  "file_task": "P1-A.FILE_IO_MOCK",
+  "file_contract": {
+    "categories": [
+      "PasswordCorrect",
+      "PasswordIncorrect",
+      "NotActivated",
+      "Locked",
+      "TwoFactor",
+      "NotExists",
+      "Timeout",
+      "Other"
+    ],
+    "proxy_failures": "Timeout, raw stage reason retained",
+    "summary": [
+      "TotalRows unknown until counted",
+      "RowsCommitted validation only",
+      "remaining hidden beforeStart / unknown until exact",
+      "UI CurrentRowsPerSecond only afterStart;0when ended"
+    ],
+    "full_dataset_bytes": 10737418240,
+    "full_dataset_rows": 10485760,
+    "dataset_sha256": "9a4eb5e404e075c8cae4d77b4d6dff28c693326c8b854c9b5c141aa2d58f5e39",
+    "report": "D:\\c#gsa\\artifacts\\RANDOM_WINDOW_RESULT.json",
+    "pure_mock_window_seconds": 90,
+    "proxy_mode": "implemented opt-in one API extraction + TCP/SOCKS5 greeting; no CONNECT/Google/account target; external supplier NOT_RUN",
+    "tests": {
+      "offline": 51,
+      "previous_api_suite_expected": 81,
+      "api": 81
+    },
+    "limits": "TXT16GiB/line1MiB/mock1..8192; index40B/row; no scan/mock/generation resume; download Range only"
+  },
+  "single_table_contract": {
+    "native_symbol": "BuildDashboardLayout / SetResultsView / ConfigureResultColumns",
+    "html_symbol": "resultTable + fileResultsView",
+    "table_count": 1,
+    "export_buttons": 1,
+    "pager_sets": 1,
+    "page_size": 100,
+    "export_scope": "all filtered pages; one click builds then downloads",
+    "historical_10GiB_report": "preserved predecessor2aed SHA; not rerun for UI-only change",
+    "report": "D:\\c#gsa\\artifacts\\SINGLE_TABLE_RESULT.json",
+    "verification": {
+      "baseline_tables": 2,
+      "modified_tables": 1,
+      "rollback_tables": 2,
+      "offline": 45,
+      "api": 81
+    }
+  },
+  "data_task_contract": {
+    "data_only": true,
+    "source_selector": false,
+    "delay_controls": false,
+    "default_concurrency": 2000,
+    "default_socks5": true,
+    "internal_delay_ms": [
+      3000,
+      5000
+    ],
+    "validation_started_field": "DataFileView.ValidationStarted",
+    "before_start": "dash;no average;scan Running is not validation",
+    "start_endpoint": "/files/{id}/simulate",
+    "api": 81,
+    "network_scope": "TCP+SOCKS5 no-auth method negotiation; no CONNECT/Google/account target",
+    "same_node_connection_retries": "0..5",
+    "user_real_provider_acceptance": "PENDING",
+    "report": "D:\\c#gsa\\artifacts\\DATA_TASK_RESULT.json",
+    "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+    "offline": 46,
+    "baseline_delay_inputs": true,
+    "modified_delay_inputs": false,
+    "rollback_delay_inputs": true,
+    "start_read_mode": "PrepareOnly Ready then streaming"
+  },
+  "stream_start_contract": {
+    "preflight_bytes_max": 1048576,
+    "sample_nonempty_rows_max": 100,
+    "full_scan_before_start": false,
+    "full_hash_before_start": false,
+    "total_rows_before_start": "unknown",
+    "delay_ms": [
+      3000,
+      5000
+    ],
+    "buttons": [
+      "开始验证",
+      "停止任务",
+      "刷新状态"
+    ],
+    "remaining_before_start": "hidden",
+    "simulation_only": true,
+    "report": "D:\\c#gsa\\artifacts\\STREAM_START_RESULT.json",
+    "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+    "offline": 48,
+    "api": 81
+  },
+  "quick_read_contract": {
+    "max_header_bytes": 65536,
+    "checked_nonempty_examples": 1,
+    "ui_validate_row_format": false,
+    "full_file_readability_guarantee": false,
+    "file": "quick-read-win-x64/NodeController.exe",
+    "status": "IMPLEMENTED_FUNCTIONAL_VERIFIED_PERFORMANCE_MEASURED",
+    "report": "D:\\c#gsa\\artifacts\\QUICK_READ_RESULT.json",
+    "offline": 50,
+    "api": 81,
+    "network_capacity_acceptance": "NOT_ACCEPTED"
+  },
+  "progress_contract": {
+    "titles": [
+      "总数",
+      "完成",
+      "剩余",
+      "速度"
+    ],
+    "total": "RowsRead admitted current task input, grows while reading",
+    "complete": "RowsCommitted classified prefix",
+    "remaining": "max(0,RowsRead-RowsCommitted)",
+    "before_start": "complete0;remaining0 visible;speed dash",
+    "input_memory_bound": "2N work window, buffered stream not whole file",
+    "report": "D:\\c#gsa\\artifacts\\PROGRESS_RESULT.json",
+    "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+    "offline": 51,
+    "api": 81,
+    "example": {
+      "total": 197,
+      "complete": 157,
+      "remaining": 40
+    }
+  },
+  "no_blank_contract": {
+    "remaining_always_visible": true,
+    "before_start_remaining": 0,
+    "before_start_speed": "—",
+    "same_dynamic_backlog": true,
+    "layout": "4x3",
+    "baseline_sha256": "02101cf44c8acedc909216525594b49e8848c33a33ddcda4b56ab450eb81d357",
+    "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+    "report": "D:\\c#gsa\\artifacts\\NO_BLANK_RESULT.json",
+    "offline": 51,
+    "api": 81
+  },
+  "speed_file_contract": {
+    "seconds": 1,
+    "speed": "classified committed result delta per full>=1000ms;hold until next sample",
+    "terminal": 0,
+    "input": "single TXT;64KiB/one-example UTF8/BOM+delimiter recognition",
+    "drop_targets": 95,
+    "main_row_validation": false,
+    "offline": 54,
+    "report": "D:\\c#gsa\\artifacts\\SPEED_FILE_RESULT.json",
+    "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+    "api": 81,
+    "baseline_exit": 2,
+    "modified_exit": 0,
+    "rollback_exit": 2
+  },
+  "average_speed_contract": {
+    "field": "RowsPerSecond",
+    "formula": "RowsCommitted *1000 / validation elapsed milliseconds",
+    "before_start": "—",
+    "terminal": "retains frozen mean",
+    "current_rate_telemetry": "unchanged 1second",
+    "baseline_sha256": "07b254f19dd6cd0807a2d52d8181a82445b4b03d02d8774d55ab7969cae8ab3a"
+  },
+  "ip_pool_contract": {
+    "strategy": "FirstBatchSharedWorkerSlots",
+    "extraction": "exactly one unchanged original API URL, num preserved",
+    "example": {
+      "entries": 1000,
+      "concurrency": 2000,
+      "slots_per_entry": 2
+    },
+    "default_proxy": true,
+    "switch_visible": false,
+    "record_bytes": 32,
+    "index_bytes_per_row": 8,
+    "auto_refill": true,
+    "offline": 57,
+    "status": "IMPLEMENTED_TESTING",
+    "baseline_sha256": "06bb83831dd8d2ff6ed28f0f4698f4aa4b57e684945c92eb03fc80c213e0d028",
+    "refill_tick_seconds": 1,
+    "failed_node_eviction": true,
+    "ttl_seconds": 60,
+    "current_row_proxy_mapping": "SQLite proxyID,32B recordtag2"
+  },
+  "ttl_debug_history_contract": {
+    "debug_default": false,
+    "ttl_seconds": 60,
+    "refresh_ahead_seconds": null,
+    "storage": "SQLite task+proxy catalogue;32B+8B per-row, optional JSONL+8B trace offsets",
+    "baseline_sha256": "888c772495aeb38c868f2917d448b141a3da2a51c32ec89b446349f9cbfd5a34",
+    "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+    "refill_tick_seconds": 1,
+    "refill_policy": "one request in flight; only deficit; target max(concurrency,firstBatchCount), bounded; first batch immediate",
+    "failed_nodes": "evict immediately; quarantine until60s; retry selects another valid entry",
+    "history_db": "data/history.sqlite next toEXE, first open auto-created; metadata+proxy-entry catalogue only",
+    "debug_storage": "append-only bounded per-task attempts JSONL, no API credentials",
+    "offline": 61,
+    "provider_version": "10.0.15",
+    "exe_sha256": "11403a27e4c5edb9755f2f17afe8e47a0fa307e0f32b4cd7dad72d97d9b03075",
+    "report": "D:\\c#gsa\\artifacts\\TTL_DEBUG_HISTORY_RESULT.json",
+    "api": 81,
+    "database": "EXE directory/data/history.sqlite",
+    "history_page_size": 50,
+    "debug_trace_page_size": 100,
+    "default_debug": false,
+    "default_ttl_seconds": 60,
+    "default_path_verified": true
+  },
+  "task_history_contract": {
+    "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+    "exe": "D:\\c#gsa\\artifacts\\history-controls-win-x64\\NodeController.exe",
+    "startupFolders": [
+      "data/tasks",
+      "data/file-cache"
+    ],
+    "taskFolder": "data/tasks/YYYY-MM-DD/HH-mm-ss-fff_ID (UTC+8)",
+    "history": "header-only entry; independent native/HTML history page with view/delete confirmation/filter/page100/export; does not change current task; historical revalidation409 before provider call",
+    "originalTxt": "not copied; unchanged source required for preview/export; missing source statistics retained",
+    "batchSize": 1000,
+    "num": "execution override only; saved URL and all other query parameters retained",
+    "cleanup": "admin+explicit confirm, rejects active file/export/extraction; empties tasks/cache and vacuums task/proxy database; external TXT/settings retained",
+    "unit": 64,
+    "api": 81,
+    "report": "D:\\c#gsa\\artifacts\\TASK_HISTORY_RESULT.json",
+    "network": "non-forwarding loopback SOCKS5 greeting; no CONNECT/login"
+  },
+  "run_control_contract": {
+    "pause": "cooperative: no new dispatch/commit, in-flight connection may finish",
+    "resume": "current in-memory running task only",
+    "terminate": "cancel also unblocks a paused task",
+    "historyDelete": "confirmed owner-scoped delete; running/paused/exporting rejects409; external original TXT preserved",
+    "observed": {
+      "confirmedDeleteRemovesResult": true,
+      "contract": true,
+      "deleteHttp": 200,
+      "externalRequests": 0,
+      "pauseHttp": 200,
+      "resumeHttp": 200,
+      "resumedPrefixAdvanced": true,
+      "sourceSha256": "57dc6010aafb189c5568de491518b99b5c92e357b67e83ebdcd139b5fed7556a",
+      "stablePausedPrefix": true,
+      "terminatePausedState": "Cancelled"
+    }
+  },
+  "local_git": {
+    "scope": "Local source repository only; no remote or push",
+    "branch": "main",
+    "identity": "Local Developer <local@localhost> (repository-local, user approved)",
+    "removedGeneratedFiles": 8400,
+    "removedGeneratedBytes": 96898621769,
+    "preservedExe": "D:\\c#gsa\\artifacts\\history-controls-win-x64\\NodeController.exe",
+    "preservedExeSha256": "cd21ea9b6e2fd05373a56a1fd6052f8f18e916267fea47f2ad643aedee798b28",
+    "runtimeData": "Current running release data untouched; older release data preserved under artifacts/archive/preserved-runtime-data",
+    "evidence": "Historical small reports/logs consolidated in artifacts/archive/historical-evidence.zip; transaction roles+baseline dependencies retained",
+    "tests": "64/64 passed; matched baseline/modified/rollback control probe repeated after cleanup",
+    "excluded": [
+      "artifacts",
+      "SDK/NuGet/build caches",
+      "runtime settings/databases",
+      "private certificate/key files",
+      "real account input data"
+    ]
+  }
+}

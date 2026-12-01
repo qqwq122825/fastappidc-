@@ -1,0 +1,19 @@
+{
+  "scope": "Local source repository only; no remote or push",
+  "branch": "main",
+  "identity": "Local Developer <local@localhost> (repository-local, user approved)",
+  "removedGeneratedFiles": 8400,
+  "removedGeneratedBytes": 96898621769,
+  "preservedExe": "D:\\c#gsa\\artifacts\\history-controls-win-x64\\NodeController.exe",
+  "preservedExeSha256": "cd21ea9b6e2fd05373a56a1fd6052f8f18e916267fea47f2ad643aedee798b28",
+  "runtimeData": "Current running release data untouched; older release data preserved under artifacts/archive/preserved-runtime-data",
+  "evidence": "Historical small reports/logs consolidated in artifacts/archive/historical-evidence.zip; transaction roles+baseline dependencies retained",
+  "tests": "64/64 passed; matched baseline/modified/rollback control probe repeated after cleanup",
+  "excluded": [
+    "artifacts",
+    "SDK/NuGet/build caches",
+    "runtime settings/databases",
+    "private certificate/key files",
+    "real account input data"
+  ]
+}

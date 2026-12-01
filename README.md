@@ -1,0 +1,56 @@
+# NodeController：本地开发与版本管理
+
+Windows / C# / .NET 10。当前功能：数据流式模拟、SOCKS5握手、1000入口批次补池、真实网络超时、暂停/继续/终止、独立只读历史页与确认删除。Windows和HTML共用后端；不执行真实账号登录。
+
+## 当前版本入口
+
+- 程序：`D:/c#gsa/artifacts/history-controls-win-x64/NodeController.exe`
+- 分发包：`D:/c#gsa/artifacts/NodeController-server-win-x64.zip`
+- 最新项目状态：`D:/c#gsa/CURRENT_PROJECT.md`
+- 历史存储说明：`D:/c#gsa/artifacts/HISTORY_STORAGE_DESIGN.txt`
+- 清理明细：`D:/c#gsa/artifacts/WORKSPACE_CLEANUP.json`
+
+默认运行数据在EXE旁的data中，不能和测试产物混删。历史明细预览/导出仍需原TXT原位且未修改；历史任务不支持重新校验。
+
+## 目录约定
+
+| 目录 | 用途 | 纳入Git |
+|---|---|---|
+| src / tests / scripts / fixtures | 源码、测试、构建与合成夹具 | 是 |
+| 根目录文档、solution及构建配置 | 方案、状态与开发入口 | 是 |
+| artifacts/history-controls-win-x64 | 当前唯一推荐运行版本及其数据 | 否 |
+| artifacts/archive | 合并的旧日志及保留的旧版运行数据 | 否 |
+| artifacts/transaction | 已验证交付包、补丁、证据及回滚基线依赖 | 否 |
+| .dotnet / .nuget / bin / obj | SDK、依赖、可重建编译缓存 | 否 |
+
+旧EXE、补丁验证副本及巨型合成性能测试数据已清理；保留报告和生成脚本，不再按功能保留大量运行版本。历史交接文档中的旧产物路径可能已失效，以本页和清理明细为准。
+
+## 构建与测试
+
+在PowerShell中：
+
+```powershell
+Set-Location -LiteralPath 'D:/c#gsa'
+$env:DOTNET_CLI_HOME = Join-Path $PWD 'artifacts/cli-home'
+$env:NUGET_PACKAGES = Join-Path $PWD '.nuget/packages'
+& './.dotnet/dotnet.exe' build NodeController.slnx -c Release
+& './.dotnet/dotnet.exe' run --project tests/Node.Tests/Node.Tests.csproj -c Release --no-build
+```
+
+打包：双击`D:/c#gsa/一键打包.cmd`，或运行`D:/c#gsa/scripts/Package-Server.ps1`。旧程序运行期间可能锁定EXE，打包前先关闭旧版本。性能夹具须按需重新生成，常规构建不生成10GiB数据集。
+
+## 本地Git
+
+仓库：`D:/c#gsa/.git`，主分支main。仅本地，没有配置远程、没有上传。
+
+```powershell
+git -C 'D:/c#gsa' status
+git -C 'D:/c#gsa' log --oneline -5
+git -C 'D:/c#gsa' diff
+git -C 'D:/c#gsa' add -- src tests scripts fixtures README.md
+git -C 'D:/c#gsa' commit -m '说明本次修改'
+```
+
+经用户同意，本仓库使用Local Developer <local@localhost>作为占位提交署名；未修改全局Git配置。日后可用git config --local user.name / user.email修改本仓库署名。
+
+不要强制添加artifacts、运行数据库、接口密钥、证书或真实账号输入文件；Git保存源码版本，不保存运行数据和EXE副本。发布包与回滚证据保留在本地，不进入Git历史。

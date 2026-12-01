@@ -1,0 +1,187 @@
+{
+  "schemaVersion": 1,
+  "activeTask": "P1-A.DATA_TASK_START",
+  "executionPolicy": "latest_user_explicitly_extended_generic_file_and_mock_scope",
+  "activeObject": "D:\\c#gsa",
+  "design": "D:\\c#gsa\\TASKS_ACCEPTANCE.md",
+  "tasks": [
+    {
+      "id": "P1-A",
+      "status": "IMPLEMENTED_ACCEPTANCE_PENDING",
+      "title": "简版API保存/测试/自定并发与逐节点Google出口表",
+      "dependsOn": [],
+      "acceptance": "EXE与HTML左侧仅API、保存、测试、并发；服务等收进设置；保存不提取；测试只提取一次原URL，取本次前N=min(并发,有效节点数)个节点同时Google+各自ipify，不足不补；白名单错误不入池；共享任务与结果；真实代理未通则待验，用户确认后才进入下一项；节点协议固定SOCKS5，旧HTTP配置读取迁移且API地址不变；EXE和HTML测试无HTTP明文二次确认；取消固定20并发上限与20行/200节点截断，默认仍20，正Int32配置，机器资源和本次节点数决定实际并发；API默认明文及便携JSON保存；一键打包脚本生成自包含win-x64 EXE和ZIP，独立目录启动检查，连接超时跟随预算且错误分类；远端服务器仍待验；UI2仪表盘及真实并发/重试/超时三项配置，统计/分页/筛选/CSV仅针对代理；大文件仍后续"
+    },
+    {
+      "id": "P1-B",
+      "status": "NOT_STARTED",
+      "title": "同Host有限1/10/20 Google并发验收",
+      "dependsOn": [
+        "P1-A"
+      ],
+      "acceptance": "31次有限会话、同PID、实测峰值、终态与取消"
+    },
+    {
+      "id": "P2-A",
+      "status": "NOT_STARTED",
+      "title": "10GB本地文件登记与有界流式读取",
+      "dependsOn": [
+        "P1-B"
+      ],
+      "acceptance": "原位只读、边界正确、内存有界、源变化拒绝"
+    },
+    {
+      "id": "P2-B",
+      "status": "NOT_STARTED",
+      "title": "SQLite账本/持久化去重/恢复",
+      "dependsOn": [
+        "P2-A"
+      ],
+      "acceptance": "同事务终态与连续水位；允许已在途重复，成功提交后新准入跳过，迟到失败不降级成功；故障后状态保持，执行设计4.1全部时序夹具"
+    },
+    {
+      "id": "P2-C",
+      "status": "NOT_STARTED",
+      "title": "千万条流式分页与导出",
+      "dependsOn": [
+        "P2-B"
+      ],
+      "acceptance": "数量哈希正确、内存WAL有界、取消恢复与磁盘保护"
+    },
+    {
+      "id": "P2-D",
+      "status": "NOT_STARTED",
+      "title": "10GB分块上传与节点下发",
+      "dependsOn": [
+        "P2-C"
+      ],
+      "acceptance": "断点续传/重复块/损坏块/端到端SHA256"
+    },
+    {
+      "id": "P2-E",
+      "status": "NOT_STARTED",
+      "title": "多节点租约/复制/归并",
+      "dependsOn": [
+        "P2-D"
+      ],
+      "acceptance": "掉线重分配不丢失、过期epoch拒写、稳定结果ID"
+    },
+    {
+      "id": "P2-F",
+      "status": "NOT_STARTED",
+      "title": "千万与亿级自建夹具容量回归",
+      "dependsOn": [
+        "P2-E"
+      ],
+      "acceptance": "分档资源报告、完整结果、全局预算；仅自建上游"
+    },
+    {
+      "id": "P1-A.UI2",
+      "status": "IMPLEMENTED_ACCEPTANCE_PENDING",
+      "title": "仪表盘及真实并发/重试/超时输入框",
+      "dependsOn": [],
+      "acceptance": "当前simulation-proxy EXE与HTML保留三项代理设置；用户关闭旧预览再验收新版"
+    },
+    {
+      "id": "P1-A.FILE_INPUT",
+      "status": "SUPERSEDED",
+      "title": "旧代理文件导入方案已被通用数据文件任务替代",
+      "dependsOn": [
+        "P1-A.UI2"
+      ],
+      "acceptance": "文件行不是代理；不把1.txt内容导入代理池",
+      "spec": "D:\\c#gsa\\artifacts\\NEXT_FILE_INPUT_TASK.json"
+    },
+    {
+      "id": "P1-A.FILE_IO_MOCK",
+      "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+      "title": "通用10GiB文件、2000随机延迟模拟、分页与后台分类导出",
+      "dependsOn": [],
+      "acceptance": "实体10GiB全读；有限2000槽随机2–5s窗口；CPU/内存/吞吐与进度；分类导出SHA/Range；本机SOCKS5协商无CONNECT；真实供应商模式待用户手动验收；不做真实账号校验",
+      "spec": "D:\\c#gsa\\artifacts\\NEXT_FILE_INPUT_TASK.json",
+      "acceptance_result": "D:\\c#gsa\\artifacts\\RANDOM_WINDOW_RESULT.json"
+    },
+    {
+      "id": "P1-A.SINGLE_TABLE",
+      "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+      "title": "移除重复文件面板；单表/分页/单导出",
+      "dependsOn": [],
+      "acceptance": "EXE/HTML一张表、一套分页、一个导出；数据/代理可切换；100行分页；导出分类所有页；回滚恢复原双表"
+    },
+    {
+      "id": "P1-A.DATA_TASK_START",
+      "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+      "title": "仅数据任务、统一开始、内部延迟及速度阶段门",
+      "dependsOn": [],
+      "acceptance": "无代理检测/来源/延迟UI；扫描不显示验证速度；点击开始2000 SOCKS5+3..6s模拟；新旧回滚观测",
+      "acceptance_result": "D:\\c#gsa\\artifacts\\DATA_TASK_RESULT.json"
+    },
+    {
+      "id": "P1-A.STREAM_START",
+      "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+      "title": "小范围抽检就绪；开始后流式读取/代理模拟/分类导出",
+      "dependsOn": [],
+      "acceptance": "不等全量扫描；最多1MiB/100样本行；开始后SOCKS5+3..5s；剩余阶段门和明确按钮；新旧回滚",
+      "acceptance_result": "D:\\c#gsa\\artifacts\\STREAM_START_RESULT.json"
+    },
+    {
+      "id": "P1-A.QUICK_READ_PERFORMANCE",
+      "status": "IMPLEMENTED_FUNCTIONAL_VERIFIED_CAPACITY_FINDING",
+      "title": "快速可读性入口及当前2000并发写盘/分页/导出性能验收",
+      "dependsOn": [],
+      "acceptance": "64KiB/首例；主UI关闭逐行格式检查；当前EXE90s纯模拟+90s本机SOCKS5，独立核对每个已提交结果记录和分类导出SHA",
+      "acceptance_result": "D:\\c#gsa\\artifacts\\QUICK_READ_RESULT.json",
+      "network_finding": "3161/47097 connection failures; no all-success reliability acceptance"
+    },
+    {
+      "id": "P1-A.PROGRESS_COUNTERS",
+      "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+      "title": "固定总数/完成/剩余/速度及动态读取待完成计数",
+      "dependsOn": [],
+      "acceptance": "6000行分批读入，总数增长，完成只计分类已落盘，差值剩余；2N背压；开始前完成0/剩余隐藏/速度—；4列首排不遗漏",
+      "acceptance_result": "D:\\c#gsa\\artifacts\\PROGRESS_RESULT.json"
+    },
+    {
+      "id": "P1-A.NO_BLANK",
+      "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+      "title": "修复剩余格隐藏造成空白；常驻0占位",
+      "dependsOn": [],
+      "acceptance": "原始构造/就绪/运行/结束/换文件第三格都可见；未开始0，运行50等差值正确；新旧及回滚",
+      "acceptance_result": "D:\\c#gsa\\artifacts\\NO_BLANK_RESULT.json"
+    },
+    {
+      "id": "P1-A.SPEED_FILE",
+      "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+      "title": "1秒平均速率及拖放文件识别反馈",
+      "dependsOn": [],
+      "acceptance": "完整1秒窗口/不在提交批次跳变/终态0；识别名大小头编码分隔符，整窗FileDrop及拒绝恢复；新旧回滚",
+      "tests": "54/54offline,81/81API; speed-file baseline2/new0/rollback2"
+    },
+    {
+      "id": "P1-A.AVERAGE_SPEED",
+      "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+      "title": "主速度改为累计平均值",
+      "acceptance": "RowsPerSecond; fixed native+servedHTML snapshots; live cumulative math; final average held;baseline/new/rollback and standaloneEXE",
+      "tests": "61/61offline81/81API;baseline2/modified0/rollback2;exact restored hash",
+      "acceptance_result": "D:\\c#gsa\\artifacts\\TTL_DEBUG_HISTORY_RESULT.json"
+    },
+    {
+      "id": "P1-A.IP_POOL_SHARED",
+      "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+      "title": "首批IP共享并发，SOCKS5默认隐藏",
+      "acceptance": "1000入口/2000槽=2路，单次API无补足等待；真实4入口16握手及正确入口落盘重开；累计均速一起交付",
+      "offline": 57,
+      "tests": "61/61offline81/81API;baseline2/modified0/rollback2;exact restored hash",
+      "acceptance_result": "D:\\c#gsa\\artifacts\\TTL_DEBUG_HISTORY_RESULT.json"
+    },
+    {
+      "id": "P1-A.TTL_DEBUG_HISTORY",
+      "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
+      "title": "SQLite历史/调试模式/TTL60秒与1秒补池及失败淘汰",
+      "acceptance": "fake60s与实际短TTL，初池共享/失败换IP/单在途取消/调试off无明细on全量/SQLite自动建库历史分页重开；新旧回滚与单exe",
+      "offline": 61,
+      "tests": "61/61offline81/81API;baseline2/modified0/rollback2;exact restored hash",
+      "acceptance_result": "D:\\c#gsa\\artifacts\\TTL_DEBUG_HISTORY_RESULT.json"
+    }
+  ]
+}

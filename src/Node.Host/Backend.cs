@@ -1,0 +1,414 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Node.Contracts;
+using Node.Engine;
+using Node.Probes;
+
+namespace Node.Host;
+
+/// <summary>Loopback admin control and opt-in HTTP sharing on trusted private networks.</summary>
+public static class Backend
+{
+    public static async Task RunAsync(string[] args)
+    {
+        var port = ReadPort(args, "--port", 0, allowZero: true);
+        var external = args.Contains("--external", StringComparer.Ordinal);
+        var externalPort = ReadPort(args, "--http-port", 8080, allowZero: false);
+        if (external && port != 0 && port == externalPort) throw new ArgumentException("Control and external ports must differ.");
+        var adminToken = Environment.GetEnvironmentVariable("NODE_HOST_TOKEN");
+        if (string.IsNullOrWhiteSpace(adminToken)) adminToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        if (adminToken.Length < 16 || adminToken.Length > 1024) throw new ArgumentException("Invalid local control token configuration.");
+        var adminDigest = TokenDigest(adminToken);
+        var remoteUsers = external ? ReadRemoteUsers() : [];
+        if (remoteUsers.Any(user => CryptographicOperations.FixedTimeEquals(user.Digest, adminDigest)))
+            throw new ArgumentException("Local and remote access codes must differ.");
+
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
+        builder.Logging.ClearProviders(); // Never put headers, tokens, credentials or request bodies in HTTP logs.
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            options.AddServerHeader = false;
+            options.Limits.MaxRequestBodySize = 300 * 1024;
+            options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(10);
+            options.Listen(IPAddress.Loopback, port);
+            if (external) options.ListenAnyIP(externalPort);
+        });
+        var app = builder.Build();
+        var coordinators = new Dictionary<string, RunCoordinator>(StringComparer.Ordinal);
+        var pools = new Dictionary<string, ProxyPoolService>(StringComparer.Ordinal);
+        var settingsStore = new ProxyApiSettingsStore();
+        var fileDataRoot = Environment.GetEnvironmentVariable("NODE_DATA_DIR");
+        using var fileWorkspace = new DataFileWorkspace(string.IsNullOrWhiteSpace(fileDataRoot) ? Path.Combine(AppContext.BaseDirectory, "data") : fileDataRoot);
+        using var fileStopRegistration = app.Lifetime.ApplicationStopping.Register(fileWorkspace.Dispose);
+        var networkSync = new object();
+        RunCoordinator? activeNetwork = null;
+        var activeNetworkClient = "";
+        var preparing = false;
+        var preparingClient = "";
+        long activeStartedTicks = 0;
+        var cpuGate = new SemaphoreSlim(1, 1);
+        var cpuBusy = false;
+        var cpuClient = "";
+        var controlPort = 0;
+        var html = LoadPage();
+
+        app.Use(async (context, next) =>
+        {
+            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            context.Response.Headers["X-Frame-Options"] = "DENY";
+            context.Response.Headers["Referrer-Policy"] = "no-referrer";
+            context.Response.Headers["Cache-Control"] = "no-store";
+            context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+            var onControl = context.Connection.LocalPort == controlPort &&
+                context.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote);
+            if (onControl &&
+                (context.Request.Host.Port != controlPort ||
+                 context.Request.Host.Host is not ("127.0.0.1" or "localhost")))
+            { context.Response.StatusCode = 400; return; }
+            var origin = context.Request.Headers.Origin.ToString();
+            var expectedOrigin = context.Request.Scheme + "://" + context.Request.Host;
+            if (origin.Length != 0 && !string.Equals(origin, expectedOrigin, StringComparison.OrdinalIgnoreCase))
+            { context.Response.StatusCode = 403; return; }
+            if (context.Request.Path is { } publicPath && (publicPath == "/" || publicPath == "/file-io.js")) { await next(context); return; }
+            if ((context.Request.Path.StartsWithSegments("/file-download") || context.Request.Path.StartsWithSegments("/file-export-download"))) { await next(context); return; } // One-use, short-lived capability is checked by the download endpoint.
+            var suppliedToken = context.Request.Headers["X-Node-Token"].ToString();
+            if (suppliedToken.Length is < 1 or > 1024)
+            { context.Response.StatusCode = 401; return; }
+            var digest = TokenDigest(suppliedToken);
+            if (onControl && CryptographicOperations.FixedTimeEquals(digest, adminDigest))
+            {
+                // Personal mode: native admin and the launcher's remote 'self' password share one workspace.
+                context.Items["owner"] = "self";
+                context.Items["admin"] = true;
+            }
+            else if (external && context.Connection.LocalPort == externalPort)
+            {
+                string? owner = null;
+                // Visit every configured key, even after a match; avoid prefix/length comparisons.
+                foreach (var user in remoteUsers)
+                    if (CryptographicOperations.FixedTimeEquals(digest, user.Digest)) owner = user.Name;
+                if (owner is null) { context.Response.StatusCode = 401; return; }
+                context.Items["owner"] = owner;
+                context.Items["admin"] = false;
+            }
+            else { context.Response.StatusCode = 401; return; }
+            await next(context);
+        });
+
+        app.MapGet("/", () => Results.Content(html, "text/html; charset=utf-8"));
+        using (var fileScriptStream = typeof(Backend).Assembly.GetManifestResourceStream("Node.Host.file-io.js")!)
+        using (var fileScriptReader = new StreamReader(fileScriptStream))
+        {
+            var fileScript = fileScriptReader.ReadToEnd(); app.MapGet("/file-io.js", () => Results.Content(fileScript, "text/javascript; charset=utf-8"));
+        }
+        DataFileEndpoints.Map(app, fileWorkspace, async (context, fileId, request) =>
+        {
+            var settings = settingsStore.Load((string)context.Items["owner"]!); ProxyApiSettingsStore.Validate(settings, requireUrl: true);
+            lock (networkSync) { if (preparing || ActiveNetworkBusy() || fileWorkspace.ProxyFlowBusy) throw new InvalidOperationException("共享代理任务忙；未提取。"); preparing = true; preparingClient = RequestClient(context); }
+            try
+            {
+                // First batch starts immediately; runtime replenisher checks deficits each1s.
+                // Never block startup waiting for as many distinct IPs as worker slots.
+                var pool=OwnPool(context);var owner=(string)context.Items["owner"]!;var firstClock=System.Diagnostics.Stopwatch.StartNew();
+                async Task<IReadOnlyList<ProxyPoolNode>> FetchBatch(CancellationToken token)
+                {
+                    // A single bounded batch of1000; preserve all credential/query
+                    // parameters except num. The saved URL itself is unchanged.
+                    var batchUrl=new UriBuilder(settings.SourceUrl);var query=batchUrl.Query.TrimStart('?').Split('&',StringSplitOptions.RemoveEmptyEntries).Where(part=>!Uri.UnescapeDataString(part.Split('=')[0]).Equals("num",StringComparison.OrdinalIgnoreCase));batchUrl.Query=string.Join('&',query.Append("num=1000"));
+                    token.ThrowIfCancellationRequested();var batch=await pool.ImportAsync(new ProxyPoolImportRequest{SourceUrl=batchUrl.Uri.AbsoluteUri,ProxyKind=ProxyKind.Socks5,ReplaceExisting=true,WorkConcurrency=request.Concurrency},token);token.ThrowIfCancellationRequested();
+                    if(batch.Outcome!="Imported"||batch.LatestNodes.Count==0)throw new InvalidOperationException(batch.Message+(batch.RequiredIp.Length>0?" 白名单IP："+batch.RequiredIp:""));return batch.LatestNodes.Take(1000).ToArray();
+                }
+                var first=await FetchBatch(app.Lifetime.ApplicationStopping);
+                lock(networkSync)return fileWorkspace.StartSimulation(owner,fileId,request with{ProxyTimeoutSeconds=settings.TimeoutSeconds,ProxyRetryCount=settings.RetryCount,InitialProxyAgeMs=firstClock.ElapsedMilliseconds},first,FetchBatch);
+            }
+            finally { lock (networkSync) { preparing = false; preparingClient = ""; } }
+        });
+        app.MapGet("/health", () => new HealthInfo
+        { Pid = Environment.ProcessId, Version = "0.1.0", ProcessorCount = Environment.ProcessorCount });
+        // Global display-only state: no owner, task inputs, credentials or task results are exposed.
+        app.MapGet("/activity", () =>
+        {
+            lock (networkSync)
+            {
+                var snapshot = activeNetwork?.Snapshot();
+                return new ActivitySnapshot
+                {
+                    HostPid = Environment.ProcessId,
+                    NetworkBusy = preparing || snapshot is { State: "Running" or "CheckingExitIp" or "Cancelling" },
+                    NetworkState = preparing ? "Extracting" : snapshot?.State ?? "Idle",
+                    NetworkClient = preparing ? preparingClient : activeNetworkClient,
+                    CpuBusy = cpuBusy,
+                    FileBusy = fileWorkspace.IsBusy,
+                    CpuClient = cpuClient
+                };
+            }
+        });
+        ProxyPoolService OwnPool(HttpContext context)
+        {
+            lock (networkSync)
+            {
+                var owner = (string)context.Items["owner"]!;
+                if (!pools.TryGetValue(owner, out var pool)) { pool = new ProxyPoolService(); pools.Add(owner, pool); }
+                return pool;
+            }
+        }
+        RunCoordinator OwnCoordinator(string owner)
+        {
+            if (!coordinators.TryGetValue(owner, out var own))
+            {
+                own = new RunCoordinator(request => request.ProxyNodes.Count > 0
+                    ? new ProxyBatchExecutor(request) : new GoogleProbeExecutor(request));
+                coordinators.Add(owner, own);
+            }
+            return own;
+        }
+        bool ActiveNetworkBusy() => activeNetwork?.Snapshot() is { State: "Running" or "CheckingExitIp" or "Cancelling" };
+        bool CoolingDown()
+        {
+            var snapshot = activeNetwork?.Snapshot();
+            return snapshot is not null && !ActiveNetworkBusy() &&
+                System.Diagnostics.Stopwatch.GetElapsedTime(activeStartedTicks).TotalMilliseconds < snapshot.ElapsedMs + 5000;
+        }
+        app.MapGet("/proxy-api/settings", (HttpContext context) =>
+        {
+            try { return Results.Json(settingsStore.Load((string)context.Items["owner"]!)); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException or JsonException or ArgumentException)
+            { return Results.Json(new { error = "无法读取配置文件或迁移旧配置；请检查程序目录写权限，必要时重新保存。" }, statusCode: 503); }
+        });
+        app.MapPost("/proxy-api/settings", (ProxyApiSettings settings, HttpContext context) =>
+        {
+            try { settingsStore.Save((string)context.Items["owner"]!, settings); return Results.Json(new { saved = true }); }
+            catch (ArgumentException error) { return Results.Json(new { error = error.Message }, statusCode: 400); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
+            { return Results.Json(new { error = "配置保存失败；没有提取 API 或发出检测请求。" }, statusCode: 503); }
+        });
+        app.MapPost("/proxy-api/test", async (ProxyApiSettings settings, HttpContext context) =>
+        {
+            try { ProxyApiSettingsStore.Validate(settings, requireUrl: true); }
+            catch (ArgumentException error) { return Results.Json(new ProxyApiTestResponse { Outcome = "InvalidSettings", Message = error.Message }, statusCode: 400); }
+            lock (networkSync)
+            {
+                if (preparing || ActiveNetworkBusy() || fileWorkspace.ProxyFlowBusy)
+                    return Results.Json(new ProxyApiTestResponse { Outcome = "Busy", Message = "已有提取或检测进行中；本次没有排队、提取或发送 Google 请求。" }, statusCode: 409);
+                if (CoolingDown())
+                    return Results.Json(new ProxyApiTestResponse { Outcome = "Cooldown", Message = "请在上一检测批次结束至少五秒后手动测试。" }, statusCode: 429);
+                preparing = true; preparingClient = RequestClient(context);
+            }
+            try
+            {
+                // Exactly one extraction of the original URL/query; never supplement from old pool nodes.
+                var imported = await OwnPool(context).ImportAsync(new ProxyPoolImportRequest
+                { SourceUrl = settings.SourceUrl, ProxyKind = settings.ProxyKind }, app.Lifetime.ApplicationStopping);
+                if (imported.Outcome != "Imported")
+                    return Results.Json(new ProxyApiTestResponse { Outcome = imported.Outcome, RequiredIp = imported.RequiredIp, Message = imported.Message });
+                var selected = imported.LatestNodes.Take(settings.Concurrency).Select(node => node with { }).ToList();
+                if (selected.Count == 0)
+                    return Results.Json(new ProxyApiTestResponse { Outcome = "Malformed", Message = "本次 API 响应没有有效节点，未开始 Google 请求。" });
+                app.Lifetime.ApplicationStopping.ThrowIfCancellationRequested();
+                var request = new ProbeRequest
+                {
+                    ProxyKind = settings.ProxyKind, ProxyNodes = selected,
+                    Count = selected.Count, Concurrency = selected.Count, RetryCount = settings.RetryCount,
+                    TimeoutSeconds = settings.TimeoutSeconds, CheckExitIp = false
+                };
+                lock (networkSync)
+                {
+                    var own = OwnCoordinator((string)context.Items["owner"]!);
+                    var snapshot = own.Start(request);
+                    activeNetwork = own; activeNetworkClient = preparingClient;
+                    activeStartedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                    return Results.Json(new ProxyApiTestResponse { Outcome = "Started", Snapshot = snapshot,
+                        Message = $"本次提取 {imported.LatestNodes.Count} 个有效去重节点，仅检测前 {selected.Count} 个；不补足、不重复、不自动循环。" });
+                }
+            }
+            catch (ArgumentException error) { return Results.Json(new ProxyApiTestResponse { Outcome = "InvalidSettings", Message = error.Message }, statusCode: 400); }
+            catch (InvalidOperationException) { return Results.Json(new ProxyApiTestResponse { Outcome = "Busy", Message = "本次提取或任务创建被拒绝；没有自动重试。" }, statusCode: 409); }
+            catch (OperationCanceledException) { return Results.Json(new ProxyApiTestResponse { Outcome = "Cancelled", Message = "服务正在停止，本次测试已取消。" }, statusCode: 503); }
+            finally { lock (networkSync) { preparing = false; preparingClient = ""; } }
+        });
+        app.MapGet("/proxy-pool", (HttpContext context) => Results.Json(OwnPool(context).Snapshot()));
+        app.MapPost("/proxy-pool/import", async (ProxyPoolImportRequest request, HttpContext context) =>
+        {
+            lock (networkSync)
+            {
+                if (preparing || ActiveNetworkBusy() || fileWorkspace.ProxyFlowBusy) return Results.Json(new { error = "已有提取或检测进行中。" }, statusCode: 409);
+                preparing = true; preparingClient = RequestClient(context);
+            }
+            try { return Results.Json(await OwnPool(context).ImportAsync(request, app.Lifetime.ApplicationStopping)); }
+            catch (ArgumentException error) { return Results.Json(new { error = error.Message }, statusCode: 400); }
+            catch (InvalidOperationException) { return Results.Json(new { error = "一次提取尚未结束，请等待。" }, statusCode: 409); }
+            catch (OperationCanceledException) { return Results.Json(new { error = "服务正在停止，提取已取消。" }, statusCode: 503); }
+            finally { lock (networkSync) { preparing = false; preparingClient = ""; } }
+        });
+        app.MapGet("/status", (HttpContext context) =>
+        {
+            lock (networkSync)
+            {
+                var owner = (string)context.Items["owner"]!;
+                var snapshot = coordinators.TryGetValue(owner, out var own) ? own.Snapshot() : null;
+                return snapshot is null ? Results.NoContent() : Results.Json(snapshot);
+            }
+        });
+        app.MapPost("/start", (ProbeRequest request, HttpContext context) =>
+        {
+            try
+            {
+                RunCoordinator.Validate(request);
+                if (request.ProxyNodes.Count > 0) ProxyBatchExecutor.Validate(request);
+                else GoogleProbeExecutor.ValidateProxy(request);
+                lock (networkSync)
+                {
+                    var owner = (string)context.Items["owner"]!;
+                    var own = OwnCoordinator(owner);
+                    var replay = own.Replay(request);
+                    if (replay is not null) return Results.Json(replay);
+                    if (preparing || fileWorkspace.ProxyFlowBusy) return Results.Json(new { error = "Extraction is already running; no batch was queued." }, statusCode: 409);
+                    var active = activeNetwork?.Snapshot();
+                    var activeRunning = active is { State: "Running" or "CheckingExitIp" or "Cancelling" };
+                    if (activeRunning && !ReferenceEquals(activeNetwork, own))
+                        return Results.Json(new { error = "The shared network worker is busy; no batch was queued." }, statusCode: 409);
+                    // No automatic retry. Keep at least five seconds between finite Google batches.
+                    if (!activeRunning && active is not null &&
+                        System.Diagnostics.Stopwatch.GetElapsedTime(activeStartedTicks).TotalMilliseconds < active.ElapsedMs + 5000)
+                        return Results.Json(new { error = "Wait at least five seconds after the previous Google batch before explicitly starting another." }, statusCode: 429);
+                    var before = own.Snapshot();
+                    var snapshot = own.Start(request);
+                    if (before?.RunId != snapshot.RunId)
+                    {
+                        activeNetwork = own;
+                        activeNetworkClient = RequestClient(context);
+                        activeStartedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                    }
+                    return Results.Json(snapshot);
+                }
+            }
+            catch (ArgumentException error)
+            { return Results.Json(new { error = error.Message }, statusCode: 400); }
+            catch (InvalidOperationException)
+            { return Results.Json(new { error = "A batch is already running, its RunId conflicts, or the session limit was reached." }, statusCode: 409); }
+        });
+        app.MapPost("/cancel", (HttpContext context) =>
+        {
+            lock (networkSync)
+            {
+                var owner = (string)context.Items["owner"]!;
+                var snapshot = coordinators.TryGetValue(owner, out var own) ? own.Cancel() : null;
+                return snapshot is null ? Results.NoContent() : Results.Json(snapshot);
+            }
+        });
+        app.MapPost("/cpu", async (CpuRequest request, HttpContext context) =>
+        {
+            if (request.Limit is < 2 or > 10_000_000 || request.Degree < 1 || request.Degree > Environment.ProcessorCount)
+                return Results.Json(new { error = "CPU limit must be 2..10000000 and degree must be 1..ProcessorCount." }, statusCode: 400);
+            if (!await cpuGate.WaitAsync(0))
+                return Results.Json(new { error = "The shared CPU worker is busy; no work was queued." }, statusCode: 409);
+            lock (networkSync)
+            {
+                cpuBusy = true;
+                cpuClient = RequestClient(context);
+            }
+            try
+            {
+                var result = await Task.Run(() => CpuWorkload.CountPrimes(request, app.Lifetime.ApplicationStopping));
+                return Results.Json(result);
+            }
+            catch (OperationCanceledException)
+            { return Results.Json(new { error = "Backend is stopping; CPU work cancelled." }, statusCode: 503); }
+            finally
+            {
+                lock (networkSync) { cpuBusy = false; cpuClient = ""; }
+                cpuGate.Release();
+            }
+        });
+        app.MapPost("/shutdown", (HttpContext context) =>
+        {
+            if (!(bool)context.Items["admin"]!) return Results.StatusCode(403);
+            // Delay only shutdown acknowledgement, never network timing or concurrency evidence.
+            _ = Task.Run(async () => { await Task.Delay(150); app.Lifetime.StopApplication(); });
+            return Results.Json(new { state = "Stopping" });
+        });
+
+        using var stoppingRegistration = app.Lifetime.ApplicationStopping.Register(() =>
+        {
+            lock (networkSync) foreach (var coordinator in coordinators.Values) coordinator.Cancel();
+        });
+        try
+        {
+            await app.StartAsync();
+            var server = app.Services.GetRequiredService<IServer>();
+            var addresses = server.Features.Get<IServerAddressesFeature>()?.Addresses ?? [];
+            var controlUrl = addresses.Select(value => new Uri(value)).First(uri => uri.Scheme == "http" && uri.IsLoopback);
+            controlPort = controlUrl.Port;
+            Console.WriteLine("READY " + JsonSerializer.Serialize(new
+            {
+                url = $"http://127.0.0.1:{controlPort}", pid = Environment.ProcessId, version = "0.1.0",
+                externalUrl = external ? $"http://{Dns.GetHostName()}:{externalPort}" : ""
+            }));
+            await app.WaitForShutdownAsync();
+        }
+        finally
+        {
+            lock (networkSync) foreach (var coordinator in coordinators.Values) coordinator.Dispose();
+            await app.DisposeAsync();
+            foreach (var pool in pools.Values) pool.Dispose();
+            cpuGate.Dispose();
+        }
+    }
+
+    private static byte[] TokenDigest(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
+
+    // This untrusted header labels the UI only; it never participates in authentication or ownership.
+    private static string RequestClient(HttpContext context) =>
+        string.Equals(context.Request.Headers["X-Node-Client"].ToString(), "native", StringComparison.Ordinal) ? "Native" : "Web";
+
+    private static List<RemoteUser> ReadRemoteUsers()
+    {
+        var raw = Environment.GetEnvironmentVariable("NODE_REMOTE_USERS");
+        if (string.IsNullOrWhiteSpace(raw)) throw new ArgumentException("External mode requires NODE_REMOTE_USERS with explicit user access keys.");
+        Dictionary<string, string>? users;
+        try { users = JsonSerializer.Deserialize<Dictionary<string, string>>(raw); }
+        catch (JsonException) { throw new ArgumentException("Invalid external access-key configuration."); }
+        if (users is null || users.Count is < 1 or > 100) throw new ArgumentException("Configure 1..100 remote users.");
+        var result = new List<RemoteUser>();
+        var unique = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in users)
+        {
+            if (string.IsNullOrWhiteSpace(item.Key) || item.Key.Length > 64 || item.Key == "admin" ||
+                string.IsNullOrWhiteSpace(item.Value) || item.Value.Length is < 1 or > 1024 || !unique.Add(item.Value))
+                throw new ArgumentException("Remote users need distinct nonempty passwords and non-admin names.");
+            result.Add(new(item.Key, TokenDigest(item.Value)));
+        }
+        return result;
+    }
+
+    private static int ReadPort(string[] args, string name, int fallback, bool allowZero)
+    {
+        var raw = ReadValue(args, name);
+        if (raw is null) return fallback;
+        if (!int.TryParse(raw, out var value) || value > 65535 || value < (allowZero ? 0 : 1))
+            throw new ArgumentException("Invalid listener port.");
+        return value;
+    }
+
+    private static string? ReadValue(string[] args, string name)
+    {
+        var index = Array.IndexOf(args, name);
+        if (index < 0) return null;
+        if (index == args.Length - 1) throw new ArgumentException("Missing required startup option value.");
+        return args[index + 1];
+    }
+
+    private static string LoadPage()
+    {
+        using var stream = typeof(Backend).Assembly.GetManifestResourceStream("Node.Host.index.html")
+            ?? throw new InvalidOperationException("Embedded UI resource is missing.");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
+    private sealed record RemoteUser(string Name, byte[] Digest);
+}

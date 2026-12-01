@@ -1,0 +1,192 @@
+namespace Node.Contracts;
+
+public sealed record ClearDataRequest { public bool Confirm { get; init; } }
+
+public sealed record LocalDataFileRequest { public string Path { get; init; } = ""; public bool PrepareOnly { get; init; } }
+public sealed record UploadFileRequest
+{
+    public string Name { get; init; } = "";
+    public long Size { get; init; }
+    public string Fingerprint { get; init; } = "";
+}
+public sealed record UploadFileView
+{
+    public string Id { get; init; } = "";
+    public string Name { get; init; } = "";
+    public long Size { get; init; }
+    public long Received { get; init; }
+    public int ChunkSize { get; init; } = 4 * 1024 * 1024;
+    public string Fingerprint { get; init; } = "";
+    public string State { get; init; } = "Uploading";
+}
+public sealed record DataFileView
+{
+    public string Id { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Source { get; init; } = "";
+    public string State { get; init; } = "Preparing";
+    public bool Paused { get; init; }
+    public string Error { get; init; } = "";
+    public string Mode { get; init; } = "ParseOnly_NoBusinessValidation";
+    public string CreatedUtc { get; init; } = "";
+    // Relative to the data directory; result indexes/logs are grouped by UTC+8 time.
+    public string ResultDirectory { get; init; } = "";
+    public bool ValidationStarted => Concurrency > 0 && Mode is "LocalMock_AccountPassword_NoNetwork" or "ProxyGreetingMock_NoConnectTarget_NoGoogle";
+    public long TotalBytes { get; init; }
+    public long BytesRead { get; init; }
+    public long TotalRows { get; init; }
+    public long RowsCommitted { get; init; }
+    // Complete lines admitted to the bounded task window, not header samples or results.
+    // Null allows old persisted manifests/fixtures to fall back to their known total.
+    public long? RowsRead { get; init; }
+    public long PreflightBytes { get; init; }
+    public int PreflightRows { get; init; }
+    public string HeaderEncoding { get; init; } = "";
+    public string DetectedRecordFormat { get; init; } = "";
+    public Dictionary<string, long> Counts { get; init; } = new();
+    public string Sha256 { get; init; } = "";
+    public long ElapsedMs { get; init; }
+    public double ReadMs { get; init; }
+    public double ScanMs { get; init; }
+    public double CommitMs { get; init; }
+    public double MiBPerSecond { get; init; }
+    public double RowsPerSecond { get; init; }
+    public double CurrentRowsPerSecond { get; init; }
+    public int SpeedAverageSeconds { get; init; }
+    public long CurrentSpeedSampleMs { get; init; }
+    public long CurrentSpeedWindowMs { get; init; }
+    public long CurrentSpeedSampleRows { get; init; }
+    public long PeakManagedBytes { get; init; }
+    public long WorkingSetBytes { get; init; }
+    public int BufferBudgetBytes { get; init; } = 6 * 1024 * 1024;
+    public long ResultIndexBytes { get; init; }
+    public int Concurrency { get; init; }
+    public int MockDelayMs { get; init; }
+    public int MockMinDelayMs { get; init; }
+    public int MockMaxDelayMs { get; init; }
+    public int ScheduledDelayMinMs { get; init; }
+    public int ScheduledDelayMaxMs { get; init; }
+    public double MeanObservedWaitMs { get; init; }
+    public int MockSuccessPercent { get; init; }
+    public int MockSeed { get; init; }
+    public bool RowFormatValidation { get; init; }
+    public bool ProxyFlow { get; init; }
+    public int ProxyNodeCount { get; init; }
+    public int ProxyActiveNodeCount { get; init; }
+    public int ProxySlotsPerNodeMin { get; init; }
+    public int ProxySlotsPerNodeMax { get; init; }
+    public int ProxyAssignmentVersion { get; init; }
+    public bool DebugMode { get; init; }
+    public int ProxyTtlSeconds { get; init; } = 60;
+    public int ProxyPoolTarget { get; init; }
+    public int ProxyPoolAvailable { get; init; }
+    public int ProxyPoolExpired { get; init; }
+    public int ProxyPoolEvicted { get; init; }
+    public int ProxyPoolRefills { get; init; }
+    public string ProxyPoolState { get; init; } = "";
+    public string ProxyPoolError { get; init; } = "";
+    public long DebugAttemptsWritten { get; init; }
+    public long ProxyHandshakeAttempts { get; init; }
+    public long ProxyHandshakeSucceeded { get; init; }
+    public int InFlight { get; init; }
+    public int PeakInFlight { get; init; }
+    public int QueueCapacity { get; init; }
+    public int ReorderPeak { get; init; }
+    public int ProcessorCount { get; init; }
+    public double CpuTotalMs { get; init; }
+    public double CpuCurrentPercent { get; init; }
+    public double CpuAveragePercent { get; init; }
+    public double CpuPeakPercent { get; init; }
+    public double EffectiveCpuCores { get; init; }
+    public int ProcessThreads { get; init; }
+    public long PeakWorkingSetBytes { get; init; }
+    public long LastExportBytes { get; init; }
+    public long LastExportRows { get; init; }
+    public double LastExportMs { get; init; }
+    public double LastExportMiBPerSecond { get; init; }
+    public string LastExportCategory { get; init; } = "";
+}
+public sealed record DataFileRow
+{
+    public long LineNumber { get; init; }
+    public string Status { get; init; } = "";
+    public long ByteOffset { get; init; }
+    public long ByteLength { get; init; }
+    public string Detail { get; init; } = "";
+    public string ProxyAddress { get; init; } = "";
+    public string Preview { get; init; } = "";
+    public bool Truncated { get; init; }
+}
+public sealed record DataFilePage
+{
+    public long Total { get; init; }
+    public long Page { get; init; }
+    public int PageSize { get; init; }
+    public double QueryMs { get; init; }
+    public List<DataFileRow> Rows { get; init; } = [];
+}
+
+// Synthetic outcomes only. Optional proxy flow negotiates SOCKS5, never an account target.
+public sealed record FileSimulationRequest
+{
+    public bool DebugMode { get; init; }
+    // Main UI always60s; short values are available only for finite offline fixtures.
+    public int ProxyTtlSeconds { get; init; } = 60;
+    public long InitialProxyAgeMs { get; init; }
+    // Legacy API/fixtures may opt into row format validation. The main UI uses false.
+    public bool ValidateRowFormat { get; init; } = true;
+    public bool UseProxyFlow { get; init; }
+    public int ProxyTimeoutSeconds { get; init; } = 15;
+    public int ProxyRetryCount { get; init; }
+    public int Concurrency { get; init; } = 2000;
+    // Positive DelayMs is a fixed-delay compatibility option for finite offline fixtures.
+    public int DelayMs { get; init; }
+    public int MinDelayMs { get; init; } = 3000;
+    public int MaxDelayMs { get; init; } = 5000;
+    public int SuccessPercent { get; init; } = 20;
+    public int Seed { get; init; } = 20261201;
+}
+
+public sealed record TaskHistoryItem
+{
+    public string Id { get; init; }="";
+    public string Name { get; init; }="";
+    public string SourcePath { get; init; }="";
+    public string State { get; init; }="";
+    public string CreatedUtc { get; init; }="";
+    public string UpdatedUtc { get; init; }="";
+    public bool SourceAvailable { get; init; }
+    public bool DebugMode { get; init; }
+    public long RowsCommitted { get; init; }
+    public long TotalBytes { get; init; }
+    public DataFileView View { get; init; }=new();
+}
+public sealed record TaskHistoryPage
+{
+    public long Total { get; init; }
+    public int Offset { get; init; }
+    public int Limit { get; init; }
+    public List<TaskHistoryItem> Items { get; init; }=[];
+}
+
+public sealed record FileExportView
+{
+    public string Id { get; init; } = "";
+    public string FileId { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Category { get; init; } = "all";
+    public string State { get; init; } = "Preparing";
+    public string Error { get; init; } = "";
+    public long TotalRows { get; init; }
+    public long RowsWritten { get; init; }
+    public long ExpectedBytes { get; init; }
+    public long BytesWritten { get; init; }
+    public double Percent { get; init; }
+    public double ElapsedMs { get; init; }
+    public double MiBPerSecond { get; init; }
+    public string Sha256 { get; init; } = "";
+}
+
+public sealed record ProxyAttemptTrace(long LineNumber,int Attempt,DateTimeOffset Utc,string Stage,string ProxyAddress,string Outcome,bool WillRetry,double DurationMs);
+
+public sealed record DebugTracePage(long Total,int Offset,int Limit,List<ProxyAttemptTrace> Items);

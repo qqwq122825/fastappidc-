@@ -1,0 +1,315 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Node.Contracts;
+
+namespace Node.Engine;
+
+/// <summary>Generic TXT I/O lab. Lines are DATA, never proxy endpoints or account checks.</summary>
+public sealed partial class DataFileWorkspace : IDisposable
+{
+    public const int ChunkBytes = 4 * 1024 * 1024, MaximumLineBytes = 1024 * 1024;
+    public const long MaximumFileBytes = 16L * 1024 * 1024 * 1024;
+    public static readonly string[] Categories = ["Parsed", "Empty", "InvalidUtf8", "TooLong", "PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked", "TwoFactor", "NotExists", "Timeout", "Other"];
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private readonly string root;
+    private readonly string tasksRoot;
+    private readonly TaskHistoryStore history;
+    private readonly HashSet<string> historyImported=[];
+    private readonly object sync = new();
+    private readonly Dictionary<string, Job> jobs = new();
+    private readonly SemaphoreSlim scanGate = new(1, 1);
+    private readonly Dictionary<string, SemaphoreSlim> uploadLocks = new();
+    private readonly CancellationTokenSource stopping = new();
+    public bool IsBusy => scanGate.CurrentCount == 0 || exportGate.CurrentCount == 0;
+
+    public DataFileWorkspace(string dataRoot) { var data=Path.GetFullPath(dataRoot);root = Path.Combine(data, "file-cache");tasksRoot=Path.Combine(data,"tasks"); Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);history=new(Path.Combine(data,"history.sqlite")); }
+    public string HistoryDatabasePath=>history.Path;
+    public bool ProxyFlowBusy { get { lock (sync) return jobs.Values.Any(j => j.View.State == "Running" && j.View.ProxyFlow); } }
+    private string OwnerRoot(string owner) => Path.Combine(root, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(owner))));
+    private string Folder(string owner, string id)
+    {
+        if (!Guid.TryParseExact(id, "N", out _)) throw new ArgumentException("Invalid input id.");
+        var legacy=Path.Combine(OwnerRoot(owner), id);if(Directory.Exists(legacy))return legacy;
+        var relative=history.ResultDirectory(owner,id);if(relative.Length==0)return legacy;
+        var resolved=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(root)!,relative));
+        if(!resolved.StartsWith(tasksRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||!Path.GetFileName(resolved).EndsWith("_"+id,StringComparison.Ordinal))throw new InvalidDataException("Invalid task directory.");return resolved;
+    }
+    private static void Store<T>(string path, T value)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var tmp = path + ".tmp"; File.WriteAllText(tmp, JsonSerializer.Serialize(value, Json), new UTF8Encoding(false)); File.Move(tmp, path, true);
+    }
+    private static T Load<T>(string path) => JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json) ?? throw new InvalidDataException("Invalid manifest.");
+    private static string SafeName(string name)
+    {
+        name = Path.GetFileName(name);
+        if (name.Length is < 1 or > 200 || name.Any(char.IsControl) || !name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Only TXT files are supported.");
+        return name;
+    }
+    public UploadFileView CreateUpload(string owner, UploadFileRequest request)
+    {
+        var name = SafeName(request.Name);
+        if (request.Size < 0 || request.Size > MaximumFileBytes || request.Fingerprint.Length > 512) throw new ArgumentException("Invalid upload size or fingerprint.");
+        var id = Guid.NewGuid().ToString("N"); var folder = Folder(owner, id); Directory.CreateDirectory(folder);
+        using (File.Create(Path.Combine(folder, "source.part"))) { }
+        var view = new UploadFileView { Id = id, Name = name, Size = request.Size, Fingerprint = request.Fingerprint };
+        Store(Path.Combine(folder, "upload.json"), view); return view;
+    }
+    public UploadFileView Upload(string owner, string id) => Load<UploadFileView>(Path.Combine(Folder(owner, id), "upload.json"));
+    public async Task<UploadFileView> AppendChunkAsync(string owner, string id, long offset, Stream input, CancellationToken token)
+    {
+        var key = owner + ":" + id; SemaphoreSlim gate;
+        lock (sync) { if (!uploadLocks.TryGetValue(key, out gate!)) uploadLocks[key] = gate = new(1, 1); }
+        await gate.WaitAsync(token);
+        var folder = Folder(owner, id); var temp = Path.Combine(folder, "chunk-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var view = Upload(owner, id);
+            if (view.State != "Uploading" || offset != view.Received) throw new InvalidOperationException("Upload offset conflict; query received offset before resuming.");
+            var available = new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace;
+            if (available < 1024L * 1024 * 1024 + ChunkBytes) throw new IOException("Disk low-water stop.");
+            long count = 0; var buffer = new byte[65536];
+            await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+            {
+                int n;
+                while ((n = await input.ReadAsync(buffer, token)) > 0)
+                {
+                    count += n;
+                    if (count > ChunkBytes || offset + count > view.Size) throw new ArgumentException("Chunk exceeds size budget.");
+                    await output.WriteAsync(buffer.AsMemory(0, n), token);
+                }
+            }
+            if (count == 0 && view.Received < view.Size) throw new ArgumentException("Empty chunk.");
+            var target = Path.Combine(folder, "source.part");
+            using (var output = new FileStream(target, FileMode.Open, FileAccess.Write, FileShare.None))
+            {
+                if (output.Length < view.Received) throw new InvalidDataException("Upload cache is truncated.");
+                output.SetLength(view.Received); output.Position = view.Received;
+                try { using var chunk = File.OpenRead(temp); chunk.CopyTo(output, 65536); output.Flush(true); }
+                catch { output.SetLength(view.Received); throw; }
+            }
+            view = view with { Received = view.Received + count }; Store(Path.Combine(folder, "upload.json"), view); return view;
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); gate.Release(); }
+    }
+    public DataFileView FinishUpload(string owner, string id, bool prepareOnly = false)
+    {
+        var folder = Folder(owner, id); var view = Upload(owner, id);
+        if (view.Received != view.Size) throw new InvalidOperationException("Upload is incomplete.");
+        if (File.Exists(Path.Combine(folder, "job.json"))) return Get(owner, id);
+        var source = Path.Combine(folder, "source.txt");
+        if (!File.Exists(source)) File.Move(Path.Combine(folder, "source.part"), source);
+        var job = prepareOnly ? Prepare(owner, id, source, view.Name, "Upload") : Start(owner, id, source, view.Name, "Upload");
+        Store(Path.Combine(folder, "upload.json"), view with { State = "Completed" }); return job;
+    }
+    public DataFileView StartLocal(string owner, string path, bool prepareOnly = false)
+    {
+        path = Path.GetFullPath(path); var info = new FileInfo(path); SafeName(info.Name);
+        if (!info.Exists || info.Length > MaximumFileBytes) throw new ArgumentException("File missing or exceeds 16 GiB.");
+        return prepareOnly ? Prepare(owner, Guid.NewGuid().ToString("N"), path, info.Name, "LocalOriginal") : Start(owner, Guid.NewGuid().ToString("N"), path, info.Name, "LocalOriginal");
+    }
+    private DataFileView Start(string owner, string id, string source, string name, string kind)
+    {
+        if (!scanGate.Wait(0)) throw new InvalidOperationException("A file scan is already running.");
+        try
+        {
+            var info = new FileInfo(source); var folder = Folder(owner, id); Directory.CreateDirectory(folder);
+            var job = new Job { Owner = owner, Folder = folder, SourcePath = source, ModifiedTicks = info.LastWriteTimeUtc.Ticks,
+                View = new() { Id = id, Name = name, Source = kind, State = "Running", TotalBytes = info.Length, RowsRead=0, Counts = Categories.ToDictionary(c => c, _ => 0L) }, Cancellation = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token) };
+            lock (sync) { jobs[owner + ":" + id] = job; Save(job); Store(Path.Combine(OwnerRoot(owner), "current.json"), id); }
+            _ = Task.Run(() => Scan(job)); return job.View;
+        }
+        catch { scanGate.Release(); throw; }
+    }
+    private void Save(Job job) { Store(Path.Combine(job.Folder, "job.json"), new Persisted { Owner=job.Owner,View = job.View, SourcePath = job.SourcePath, ModifiedTicks = job.ModifiedTicks, ProxyNodes = job.ProxyNodes });history.Upsert(job.Owner,job.View,job.SourcePath); }
+    private Job Find(string owner, string id)
+    {
+        lock (sync)
+        {
+            if (jobs.TryGetValue(owner + ":" + id, out var found)) return found;
+            var folder = Folder(owner, id); var saved = Load<Persisted>(Path.Combine(folder, "job.json"));
+            var view = saved.View;
+            if (view.RowsCommitted < 0 || view.Counts.Values.Sum() != view.RowsCommitted ||
+                new FileInfo(Path.Combine(folder, "rows.bin")).Length < checked(view.RowsCommitted * 32) ||
+                Categories.Any(c => view.Counts.GetValueOrDefault(c) > 0 && new FileInfo(Path.Combine(folder, c + ".idx")).Length < checked(view.Counts.GetValueOrDefault(c) * 8)))
+                throw new InvalidDataException("Committed index prefix is incomplete; refusing corrupted recovery.");
+            if (view.State == "Running") view = view with { State = "Interrupted", Paused=false, Error = "进程中断；仅已提交前缀可分页和导出，尚未实现扫描断点恢复。" };
+            var job = new Job { Owner = owner, Folder = folder, SourcePath = saved.SourcePath, ModifiedTicks = saved.ModifiedTicks, ProxyNodes = saved.ProxyNodes, View = view };
+            jobs[owner + ":" + id] = job; return job;
+        }
+    }
+    public DataFileView Get(string owner, string id) { var job = Find(owner, id); lock (sync) return job.View with { Counts = new(job.View.Counts) }; }
+    public DataFileView? Current(string owner)
+    {
+        var p = Path.Combine(OwnerRoot(owner), "current.json"); return File.Exists(p) ? Get(owner, Load<string>(p)) : null;
+    }
+    public DataFileView Cancel(string owner, string id) { var job = Find(owner, id); job.Cancellation?.Cancel(); return Get(owner, id); }
+    public DataFileView Pause(string owner,string id,bool paused)
+    {
+        var job=Find(owner,id);lock(sync)
+        {
+            if(!job.View.ValidationStarted||job.View.State!="Running"||job.Cancellation is null||job.Cancellation.IsCancellationRequested)throw new InvalidOperationException("只有本次运行的任务可以暂停/继续；历史任务不可恢复。");
+            if(paused)job.PauseSignal??=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            else{var signal=job.PauseSignal;job.PauseSignal=null;signal?.TrySetResult();}
+            job.View=job.View with{Paused=paused,CurrentRowsPerSecond=paused?0:job.View.CurrentRowsPerSecond};Save(job);return job.View;
+        }
+    }
+    private async Task WaitForResumeAsync(Job job,CancellationToken token)
+    {
+        while(true){Task? wait;lock(sync)wait=job.PauseSignal?.Task;if(wait is null)return;await wait.WaitAsync(token);}
+    }
+    private static void VerifySource(Job job)
+    {
+        var info = new FileInfo(job.SourcePath);
+        if (!info.Exists || info.Length != job.View.TotalBytes || info.LastWriteTimeUtc.Ticks != job.ModifiedTicks) throw new InvalidDataException("Source changed; re-register the file.");
+    }
+    private void Scan(Job job)
+    {
+        var clock = Stopwatch.StartNew(); long readTicks = 0, scanTicks = 0, commitTicks = 0, rows = 0, read = 0;
+        var counts = new long[Categories.Length]; var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256); var strictUtf8 = new UTF8Encoding(false, true);
+        var readBuffer = new byte[1024 * 1024]; var lineBuffer = new byte[MaximumLineBytes]; var record = new byte[32]; var index = new byte[8];
+        long start = 0, length = 0, position = 0; var cr = false; var gateReleased = false; var lastCommit = 0L; long lastRows = 0; var peakManaged = GC.GetTotalMemory(false);
+        FileStream? records = null; List<FileStream> categories = [];
+        var token = job.Cancellation!.Token;
+        void Finish(int delimiter)
+        {
+            var status = length > MaximumLineBytes ? 3 : length == 0 ? 1 : 0;
+            if (status == 0)
+            {
+                try
+                {
+                    var skip = rows == 0 && length >= 3 && lineBuffer[0] == 239 && lineBuffer[1] == 187 && lineBuffer[2] == 191 ? 3 : 0;
+                    if (length == skip) status = 1; else strictUtf8.GetCharCount(lineBuffer, skip, (int)length - skip);
+                }
+                catch (DecoderFallbackException) { status = 2; }
+            }
+            BinaryPrimitives.WriteInt64LittleEndian(record, start); BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(8), length); BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(16), length + delimiter); record[24] = (byte)status;
+            records!.Write(record); BinaryPrimitives.WriteInt64LittleEndian(index, rows); categories[status].Write(index);
+            counts[status]++; rows++; start = position; length = 0;
+        }
+        void Commit(string state, string error = "", string sha = "")
+        {
+            var before = Stopwatch.GetTimestamp(); records?.Flush(); foreach (var stream in categories) stream.Flush();
+            commitTicks += Stopwatch.GetTimestamp() - before; peakManaged = Math.Max(peakManaged, GC.GetTotalMemory(false));
+            lock (sync)
+            {
+                job.View = job.View with { State = state, Error = error, BytesRead = read, TotalRows = state == "Completed" ? rows : job.View.TotalRows, RowsCommitted = rows, RowsRead=rows,
+                    Counts = Categories.Select((c, i) => (c, i)).ToDictionary(p => p.c, p => counts[p.i]), Sha256 = sha,
+                    ElapsedMs = clock.ElapsedMilliseconds, ReadMs = readTicks * 1000d / Stopwatch.Frequency,
+                    ScanMs = scanTicks * 1000d / Stopwatch.Frequency, CommitMs = commitTicks * 1000d / Stopwatch.Frequency,
+                    MiBPerSecond = clock.Elapsed.TotalSeconds > 0 ? read / 1048576d / clock.Elapsed.TotalSeconds : 0,
+                    RowsPerSecond = clock.Elapsed.TotalSeconds > 0 ? rows / clock.Elapsed.TotalSeconds : 0,
+                    CurrentRowsPerSecond = clock.ElapsedMilliseconds > lastCommit ? (rows-lastRows)*1000d/(clock.ElapsedMilliseconds-lastCommit) : 0, PeakManagedBytes = peakManaged, WorkingSetBytes = Environment.WorkingSet, ResultIndexBytes = rows * 40 };
+                Save(job);
+                if (state != "Running") { scanGate.Release(); gateReleased = true; }
+            }
+            lastRows = rows; lastCommit = clock.ElapsedMilliseconds;
+            if (state == "Running" && new DriveInfo(Path.GetPathRoot(job.Folder)!).AvailableFreeSpace < 1024L * 1024 * 1024) throw new IOException("Result disk low-water stop.");
+        }
+        try
+        {
+            records = new FileStream(Path.Combine(job.Folder, "rows.bin"), FileMode.Create, FileAccess.Write, FileShare.Read, 1024 * 1024);
+            foreach (var category in Categories) categories.Add(new FileStream(Path.Combine(job.Folder, category + ".idx"), FileMode.Create, FileAccess.Write, FileShare.Read, 65536));
+            VerifySource(job);
+            using var source = new FileStream(job.SourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, readBuffer.Length, FileOptions.SequentialScan);
+            int n;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested(); var stamp = Stopwatch.GetTimestamp(); n = source.Read(readBuffer); readTicks += Stopwatch.GetTimestamp() - stamp;
+                if (n == 0) break;
+                if (read == 0 && n >= 2 && (readBuffer[0] == 255 && readBuffer[1] == 254 || readBuffer[0] == 254 && readBuffer[1] == 255 || n >= 4 && readBuffer[0] == 0 && readBuffer[1] == 0 && readBuffer[2] == 254 && readBuffer[3] == 255)) throw new InvalidDataException("Only UTF-8 TXT is supported.");
+                hash.AppendData(readBuffer, 0, n); read += n; stamp = Stopwatch.GetTimestamp(); var offset = 0;
+                while (offset < n)
+                {
+                    if (cr) { var lf = readBuffer[offset] == 10; if (lf) { offset++; position++; } Finish(lf ? 2 : 1); cr = false; if (offset == n) break; }
+                    var remaining = readBuffer.AsSpan(offset, n - offset); var split = remaining.IndexOfAny((byte)13, (byte)10); var take = split < 0 ? remaining.Length : split;
+                    var copy = (int)Math.Min(take, Math.Max(0, MaximumLineBytes - length)); if (copy > 0) remaining[..copy].CopyTo(lineBuffer.AsSpan((int)length));
+                    length += take; position += take; offset += take;
+                    if (offset < n) { var delimiter = readBuffer[offset++]; position++; if (delimiter == 13) cr = true; else Finish(1); }
+                }
+                scanTicks += Stopwatch.GetTimestamp() - stamp;
+                if (clock.ElapsedMilliseconds - lastCommit >= 500) { token.ThrowIfCancellationRequested(); Commit("Running"); }
+            }
+            if (cr) Finish(1); else if (length > 0) Finish(0);
+            VerifySource(job);
+            records.Flush(true); foreach (var stream in categories) stream.Flush(true);
+            Commit("Completed", sha: Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant());
+        }
+        catch (OperationCanceledException) { Commit("Cancelled", "已取消；已提交前缀仍可分页和导出。" ); }
+        catch (Exception error) { Commit("Failed", "文件解析未完成：" + error.GetType().Name + "。请检查编码、源文件变化、磁盘空间和权限。" ); }
+        finally { records?.Dispose(); foreach (var stream in categories) stream.Dispose(); hash.Dispose(); if (!gateReleased) scanGate.Release(); }
+    }
+    private static string Category(string category) => category == "all" || Categories.Contains(category) ? category : throw new ArgumentException("Unknown category.");
+    public DataFilePage Page(string owner, string id, string category, long page, int size)
+    {
+        Category(category); if (page < 1 || size is < 1 or > 500) throw new ArgumentException("Invalid page.");
+        var clock = Stopwatch.StartNew(); var job = Find(owner, id); var view = Get(owner, id); VerifySource(job);
+        var total = category == "all" ? view.RowsCommitted : view.Counts.GetValueOrDefault(category); var skip = checked((page - 1) * size); var result = new List<DataFileRow>();
+        if (skip >= total) return new() { Total = total, Page = page, PageSize = size, QueryMs = clock.Elapsed.TotalMilliseconds };
+        using var records = new FileStream(Path.Combine(job.Folder, "rows.bin"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var source = new FileStream(job.SourcePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var selected = category == "all" ? null : new FileStream(Path.Combine(job.Folder, category + ".idx"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        if (selected is not null) selected.Position = skip * 8;
+        var record = new byte[32]; var index = new byte[8]; var preview = new byte[1024];var proxyIds=new List<int>();
+        for (long i = skip; i < total && result.Count < size; i++)
+        {
+            long row = i; if (selected is not null) { selected.ReadExactly(index); row = BinaryPrimitives.ReadInt64LittleEndian(index); }
+            if (records.Position != row * 32) records.Position = row * 32; records.ReadExactly(record); var start = BinaryPrimitives.ReadInt64LittleEndian(record); var length = BinaryPrimitives.ReadInt64LittleEndian(record.AsSpan(8));
+            source.Position = start; var take = (int)Math.Min(length, preview.Length); source.ReadExactly(preview.AsSpan(0, take));
+            proxyIds.Add(record[26]==2?BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(28)):0);
+            var proxyIndex=record[26]==2?-1:record[26]==1?BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(28)):(job.ProxyNodes.Count>0?(int)(row%job.ProxyNodes.Count):-1);
+            result.Add(new() { LineNumber = row + 1, Detail = MockDetail(record[25]), ProxyAddress = proxyIndex>=0&&proxyIndex<job.ProxyNodes.Count?job.ProxyNodes[proxyIndex].Address:"", Status = Categories[record[24]], ByteOffset = start, ByteLength = length, Preview = Encoding.UTF8.GetString(preview, 0, take).TrimStart('\uFEFF'), Truncated = length > take });
+        }
+        var addresses=history.ProxyAddresses(owner,id,proxyIds);for(var i=0;i<result.Count;i++)if(proxyIds[i]>0)result[i]=result[i] with{ProxyAddress=addresses.GetValueOrDefault(proxyIds[i],"")};
+        return new() { Total = total, Page = page, PageSize = size, Rows = result, QueryMs = clock.Elapsed.TotalMilliseconds };
+    }
+    public async Task<long> ExportAsync(string owner, string id, string category, Stream output, CancellationToken token, Action<long, long>? progress = null)
+    {
+        var exportClock = Stopwatch.StartNew();
+        Category(category); var job = Find(owner, id); var view = Get(owner, id); VerifySource(job);
+        if (view.State == "Running") throw new InvalidOperationException("Stop or finish the scan before exporting a stable prefix.");
+        var total = category == "all" ? view.RowsCommitted : view.Counts.GetValueOrDefault(category);
+        if (total == 0) { progress?.Invoke(0, 0); return 0; }
+        using var records = new FileStream(Path.Combine(job.Folder, "rows.bin"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536);
+        using var selected = category == "all" ? null : new FileStream(Path.Combine(job.Folder, category + ".idx"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536);
+        using var source = new FileStream(job.SourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
+        var buffer = new byte[65536]; var record = new byte[32]; var index = new byte[8]; long written = 0, rangeStart = -1, rangeLength = 0, rangeRows = 0, exportedRows = 0;
+        void ExportCommitted()
+        {
+            lock (sync) { job.View = job.View with { LastExportBytes = written, LastExportRows = total, LastExportMs = exportClock.Elapsed.TotalMilliseconds, LastExportMiBPerSecond = exportClock.Elapsed.TotalSeconds > 0 ? written / 1048576d / exportClock.Elapsed.TotalSeconds : 0, LastExportCategory = category }; Save(job); }
+        }
+        async Task CopyRange()
+        {
+            if (rangeStart < 0 || rangeLength == 0) return;
+            source.Position = rangeStart; var left = rangeLength;
+            while (left > 0) { token.ThrowIfCancellationRequested(); var n = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, left)), token); if (n == 0) throw new EndOfStreamException(); await output.WriteAsync(buffer.AsMemory(0, n), token); left -= n; written += n; progress?.Invoke(written, exportedRows); }
+            exportedRows += rangeRows; progress?.Invoke(written, exportedRows);
+        }
+        if (total > 0 && total == view.RowsCommitted)
+        {
+            records.Position = (view.RowsCommitted - 1) * 32; records.ReadExactly(record);
+            rangeRows = total; rangeStart = 0; rangeLength = BinaryPrimitives.ReadInt64LittleEndian(record) + BinaryPrimitives.ReadInt64LittleEndian(record.AsSpan(16));
+            await CopyRange(); await output.FlushAsync(token); VerifySource(job); ExportCommitted(); return written;
+        }
+        for (long i = 0; i < total; i++)
+        {
+            token.ThrowIfCancellationRequested(); var row = i;
+            if (selected is not null) { selected.ReadExactly(index); row = BinaryPrimitives.ReadInt64LittleEndian(index); }
+            if (records.Position != row * 32) records.Position = row * 32; records.ReadExactly(record); var start = BinaryPrimitives.ReadInt64LittleEndian(record); var span = BinaryPrimitives.ReadInt64LittleEndian(record.AsSpan(16));
+            if (rangeStart >= 0 && start == rangeStart + rangeLength && rangeLength < 4 * 1024 * 1024) { rangeLength += span; rangeRows++; }
+            else { await CopyRange(); rangeStart = start; rangeLength = span; rangeRows = 1; }
+        }
+        await CopyRange(); await output.FlushAsync(token); VerifySource(job); ExportCommitted(); return written;
+    }
+    public void Dispose() { stopping.Cancel(); }
+    private sealed class Job
+    {
+        public string Owner = "", Folder = "", SourcePath = ""; public long ModifiedTicks;public TaskCompletionSource? PauseSignal;
+        public ExpiringProxyPool? LivePool;public Func<CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? Refill;
+        public List<ProxyPoolNode> ProxyNodes = []; public DataFileView View = new(); public CancellationTokenSource? Cancellation;
+    }
+    private sealed record Persisted { public string Owner{get;init;}="";public List<ProxyPoolNode> ProxyNodes { get; init; } = []; public DataFileView View { get; init; } = new(); public string SourcePath { get; init; } = ""; public long ModifiedTicks { get; init; } }
+}
