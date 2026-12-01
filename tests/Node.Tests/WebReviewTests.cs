@@ -1,0 +1,99 @@
+using Node.Contracts;
+using Node.Engine;
+using Node.Engine.Verification;
+
+internal static class WebReviewTests
+{
+    public static IEnumerable<(string Name,Func<Task> Run)> Cases()
+    {
+        yield return ("Web review triggers only exact structured au=reper, never reason text",async()=>
+        {
+            var reviewer=new Reviewer();var flow=new WebReviewCoordinator(reviewer);
+            foreach(var au in new string?[]{null,"","reperx","REPER"," au=reper "})
+            {
+                var primary=new AccountVerificationResult(AccountOutcome.TwoFactor,Evidence:new(202,"au=reper","未执行","au=reper"),Au:au);
+                Check(await flow.ReviewAsync(Request(),primary,default)==primary,"non-trigger unchanged");
+            }
+            Check(reviewer.Calls==0,"no speculative web call");
+        });
+        yield return ("au=reper default Web seam reads no credentials and never fabricates success",async()=>
+        {
+            var primary=Primary();var value=await new WebReviewCoordinator(new NotConfiguredWebReviewVerifier()).ReviewAsync(Request(),primary,default);
+            Check(value.Outcome==AccountOutcome.TwoFactor&&value.Au=="reper"&&value.Evidence is {WebReview:"接口未接入",HttpStatus:202,BusinessCode:"PRIMARY"},"primary classification/HTTP retained");
+            Check(value.Evidence!.Reason.Contains("au=reper"),"safe trigger evidence");
+        });
+        yield return ("Web seam receives same device/proxy/stages and fresh budget per request",async()=>
+        {
+            var reviewer=new Reviewer{Action=async (r,t)=>{for(var i=0;i<3;i++)await r.Account.Stages!.RunAsync("Web复核/请求"+i,ct=>Task.Delay(90,ct),t);return new(WebReviewOutcome.Reviewed,"复核流程结束，仍需用户完成二次验证。");}};
+            var request=Request();var primary=Primary() with{RetireDevice=true};var clock=System.Diagnostics.Stopwatch.StartNew();var value=await new WebReviewCoordinator(reviewer).ReviewAsync(request,primary,default);
+            Check(reviewer.Last.Account==request&&reviewer.Last.Primary==primary&&clock.ElapsedMilliseconds>150,"same context, not one workflow timeout");
+            Check(value.Outcome==AccountOutcome.TwoFactor&&value.RetireDevice&&value.Evidence?.WebReview=="已复核","review completed is NOT login/MFA success");
+        });
+        yield return ("Web per-stage timeout remains TwoFactor with exact timeout phase",async()=>
+        {
+            var reviewer=new Reviewer{Action=async(r,t)=>{await r.Account.Stages!.RunAsync("Web复核/第二步",ct=>Task.Delay(1000,ct),t);return new(WebReviewOutcome.Reviewed);}};
+            var value=await new WebReviewCoordinator(reviewer).ReviewAsync(Request() with{Stages=new(TimeSpan.FromMilliseconds(30))},Primary(),default);
+            Check(value.Outcome==AccountOutcome.TwoFactor&&value.Evidence is {WebReview:"复核超时",HttpStatus:202}&&value.Evidence.TimeoutDetail.Contains("Web复核/第二步"),"no invented password success or primary HTTP timeout");
+        });
+        yield return ("Web stop cancellation propagates and exception bodies are never persisted",async()=>
+        {
+            var reviewer=new Reviewer{Action=async(r,t)=>{await Task.Delay(1000,t);return new(WebReviewOutcome.Reviewed);}};
+            using(var stop=new CancellationTokenSource(15)){try{await new WebReviewCoordinator(reviewer).ReviewAsync(Request(),Primary(),stop.Token);throw new Exception("cancellation swallowed");}catch(OperationCanceledException){}}
+            reviewer.Action=(_,_)=>throw new InvalidOperationException("SECRET_COOKIE_RESPONSE_BODY");
+            var failed=await new WebReviewCoordinator(reviewer).ReviewAsync(Request(),Primary(),default);
+            Check(failed.Outcome==AccountOutcome.TwoFactor&&failed.Evidence?.WebReview=="复核失败"&&!failed.Evidence.Reason.Contains("SECRET"),"safe bounded error, original second-factor requirement retained");
+        });
+        yield return ("Web review holds one device through both phases and counts one use",async()=>
+        {
+            var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reviewer=new Reviewer{Action=async(r,t)=>{entered.TrySetResult();await gate.Task.WaitAsync(t);return new(WebReviewOutcome.Reviewed);}};
+            var (lab,ready,_)=Workspace(reviewer);using(lab)
+            {
+                var job=lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=1,SkipAfterAccountSuccess=true});await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));var active=lab.Get("self",job.Id);var telemetryDeadline=DateTime.UtcNow.AddSeconds(3);while(active.DeviceUsesStarted!=1&&DateTime.UtcNow<telemetryDeadline){await Task.Delay(20);active=lab.Get("self",job.Id);}
+                Check(active.DeviceLeased==1&&active.DeviceUsesStarted==1&&active.RowsCommitted==0,"same exclusive lease, no early commit/cooldown");gate.SetResult();var done=await Wait(lab,job.Id);
+                Check(done.RowsCommitted==1&&done.Counts["TwoFactor"]==1&&done.AccountsSucceeded==0&&done.DeviceUsesStarted==1&&done.DeviceIdle==1,"review label never populates success skip index");
+            }
+        });
+        yield return ("Stop during Web review returns device and records no false timeout or result",async()=>
+        {
+            var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var reviewer=new Reviewer{Action=async(r,t)=>{entered.TrySetResult();await Task.Delay(10000,t);return new(WebReviewOutcome.Reviewed);}};
+            var (lab,ready,_)=Workspace(reviewer);using(lab)
+            {
+                var job=lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,Concurrency=1});await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));lab.Cancel("self",job.Id);var done=await Wait(lab,job.Id);
+                Check(done.State=="Cancelled"&&done.RowsCommitted==0&&done.Counts["Timeout"]==0&&done.DeviceLeased==0&&done.DeviceUsesStarted==1,"unfinished input remains resumable, not fake timeout");
+            }
+        });
+        yield return ("Web review evidence persists in row/history, while non-trigger rows remain untouched",async()=>
+        {
+            var dir=Path.Combine(Path.GetTempPath(),"web-review-history-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var source=Path.Combine(dir,"100.txt");await File.WriteAllLinesAsync(source,Enumerable.Range(0,100).Select(i=>$"fixture{i}----MockOnly"));string id;DataFileRow[] rows;
+            using(var lab=new DataFileWorkspace(Path.Combine(dir,"data"))){var ready=lab.StartLocal("self",source,true);var job=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=10,DelayMs=1,SuccessPercent=0}).Id);id=job.Id;rows=lab.Page("self",id,"all",1,100).Rows.ToArray();Check(job.WebReviewContractVersion==1&&rows.Any(r=>r.Status=="TwoFactor")&&rows.Where(r=>r.Status=="TwoFactor").All(r=>r.WebReview=="接口未接入")&&rows.Where(r=>r.Status!="TwoFactor").All(r=>r.WebReview=="未执行"),"structured trigger only, including no-device local tasks");}
+            using var reopened=new DataFileWorkspace(Path.Combine(dir,"data"));Check(reopened.Page("self",id,"all",1,100).Rows.SequenceEqual(rows),"read-only history preserves review evidence after restart");
+        });
+    }
+    private static AccountVerificationResult Primary()=>new(AccountOutcome.PasswordCorrect,Evidence:new(202,"PRIMARY","未执行","需要二次验证",IsSimulated:true),Au:"reper");
+    private static AccountVerificationRequest Request()=>new(new("DOES_NOT_EXIST",1,0,1),new("fixture-device",DateTimeOffset.UtcNow),"fixture-proxy",1,20261201,0,new(TimeSpan.FromMilliseconds(150)));
+    private static void Check(bool ok,string text){if(!ok)throw new InvalidOperationException(text);}
+    private static (DataFileWorkspace,DataFileView,string) Workspace(IWebReviewVerifier reviewer)
+    {
+        var dir=Path.Combine(Path.GetTempPath(),"web-review-worker-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var source=Path.Combine(dir,"1.txt");File.WriteAllText(source,"fixture----MockOnly\n");var lab=new DataFileWorkspace(Path.Combine(dir,"data"),new Registrar(),new Verifier(),reviewer);return(lab,lab.StartLocal("self",source,true),dir);
+    }
+    private static async Task<DataFileView> Wait(DataFileWorkspace lab,string id)
+    {
+        var until=DateTime.UtcNow.AddSeconds(10);while(true){var v=lab.Get("self",id);if(v.State!="Running")return v;Check(DateTime.UtcNow<until,"finite worker test");await Task.Delay(10);}
+    }
+    private sealed class Registrar:IDeviceRegistrar
+    {
+        public Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest r,CancellationToken t)=>Task.FromResult(new RegisteredDevice("fixture-device",DateTimeOffset.UtcNow));
+        public Task RetireAsync(RegisteredDevice d,CancellationToken t)=>Task.CompletedTask;
+    }
+    private sealed class Verifier:IAccountVerifier
+    {
+        public Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest r,CancellationToken t)=>Task.FromResult(Primary());
+    }
+    private sealed class Reviewer:IWebReviewVerifier
+    {
+        public int Calls;public WebReviewRequest Last;
+        public Func<WebReviewRequest,CancellationToken,Task<WebReviewResult>> Action=(_,_)=>Task.FromResult(new WebReviewResult(WebReviewOutcome.RequiresUserAction));
+        public Task<WebReviewResult> ReviewAsync(WebReviewRequest r,CancellationToken t){Calls++;Last=r;return Action(r,t);}
+    }
+}

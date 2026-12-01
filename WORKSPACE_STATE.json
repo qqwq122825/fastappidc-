@@ -2,9 +2,9 @@
   "active_object": "D:\\c#gsa",
   "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
   "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
-  "current_task": "P1-A.SKIP_OPTION_FULL_1G_PERFORMANCE",
-  "last_confirmed_result": "Default-off native+HTML SkipAfterAccountSuccess checkbox, unchecked=false/checked=true/locked while running; full1GiB8runs2000 async slots synthetic ABBA with exact source SHA and recorded CPU/RAM/I/O/device counts; same4roles and exact rollback.",
-  "next_executable_action": "User closes older EXE and uses skip-option-win-x64 in original data directory, preserving data. New tasks default off; saved resume Options unchanged.",
+  "current_task": "P1-A.WEB_SECONDARY_REVIEW_INTERFACE",
+  "last_confirmed_result": "Structured Au=reper routes to injectable IWebReviewVerifier within same worker/device; default no HTTP and remains TwoFactor, no success skip.101/101unit81/81API, same100-input7trigger rows survive restart; controls/resume regressions pass; same4roles exact rollback. GenericZIP refreshed;2knownIO blockers remain.",
+  "next_executable_action": "Replace only IWebReviewVerifier for a separately authorized integration; implement independent request stage budgets and cancellation. Do not treat review annotation as login/MFA success. Existing two local IO blockers still require a separate fix before production delivery.",
   "input_paths": [
     "D:\\c#gsa\\src\\Node.Engine\\Verification\\DevicePool.cs",
     "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.Simulation.cs",
@@ -12,9 +12,9 @@
     "D:\\c#gsa\\src\\Node.Host\\LauncherForm.Files.cs",
     "D:\\c#gsa\\src\\Node.Host\\wwwroot\\file-io.js"
   ],
-  "acceptance_event": "Opt-in UI contract and full1GiB comparison completed; report resources honestly, no fixed50% claim; baseline/modified/rollback observed.",
+  "acceptance_event": "au=reper interface, local default no-network pending classification, per-request timeout/cancel/single device use/history verified; exact same-input baseline/modified/rollback and same4roles reopened.",
   "runtime_activation": "Own preview33892 stopped; all probe subprocesses exited normally; user native windows untouched",
-  "modified_exe_sha256": "3eae8ab4b7b3bc64e3c74df1028564b70de160a3316bdfe1a11962c35a47f313",
+  "modified_exe_sha256": "1237e3844ab3eae824880dcd573341a63a4bc8be5316df892d0327547725ea4e",
   "roles": [
     "D:\\c#gsa\\artifacts\\transaction\\MODIFIED_FILE.zip",
     "D:\\c#gsa\\artifacts\\transaction\\DIFF_FILE.patch",
@@ -56,7 +56,7 @@
   },
   "server_package": "D:\\c#gsa\\artifacts\\NodeController-server-win-x64.zip",
   "packaging_script": "D:\\c#gsa\\scripts\\Package-Server.ps1",
-  "server_package_sha256": "a34b0e072f93eb11b3c1c690b55f3cbed71d09c21798f086ee182b0627e81970",
+  "server_package_sha256": "371d2d677e1e505b9d5c63d359762f4ba60fa8bdd3cbfaccedcaac83208e4ce7",
   "user_screenshot_evidence": "User images show partial Google HTTP200+independent exits, Google200+exit failure, and several ~5000ms failures with concurrency200; not a complete batch/PID/hash acceptance record. This turn made no real provider or Google requests.",
   "server_ready_contract": {
     "api_display": "plaintext by default",
@@ -823,5 +823,18 @@
       }
     },
     "scope": "Local synthetic verifier/registration only; no real authentication/proxy/device service requests. Full1GiB tests use1ms artificial delay/cooldown0/unlimited per-device uses, not user default limits."
+  },
+  "web_review_contract": {
+    "version": 1,
+    "trigger": "AccountVerificationResult.Au == reper (Ordinal exact)",
+    "interface": "D:\\c#gsa\\src\\Node.Engine\\Verification\\IWebReviewVerifier.cs",
+    "method": "ReviewAsync",
+    "default": "NotConfiguredWebReviewVerifier, no HTTP",
+    "classification": "TwoFactor remains required; reviewed annotation is NOT authenticated success",
+    "report": "D:\\c#gsa\\artifacts\\WEB_REVIEW_RESULT.json",
+    "exe": "D:\\c#gsa\\artifacts\\web-review-win-x64\\NodeController.exe",
+    "unit": 101,
+    "api": 81,
+    "knownIoIssuesNotFixed": true
   }
 }

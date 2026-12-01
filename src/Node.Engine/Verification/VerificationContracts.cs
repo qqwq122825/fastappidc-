@@ -27,7 +27,8 @@ public readonly record struct AccountRecord(string SourcePath, long LineNumber, 
 }
 public readonly record struct AccountVerificationRequest(AccountRecord Record, RegisteredDevice? Device, string ProxyAddress, int DelayMs, int Seed, int SuccessPercent,RequestStageRunner? Stages=null);
 public sealed record VerificationEvidence(int? HttpStatus=null,string BusinessCode="",string WebReview="未执行",string Reason="",string TimeoutDetail="",bool IsSimulated=false);
-public readonly record struct AccountVerificationResult(AccountOutcome Outcome, bool RetireDevice = false, VerificationEvidence? Evidence=null);
+// Au is a structured primary-response signal, not a substring parsed from Reason.
+public readonly record struct AccountVerificationResult(AccountOutcome Outcome, bool RetireDevice = false, VerificationEvidence? Evidence=null, string? Au=null);
 public interface IAccountVerifier
 {
     Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request, CancellationToken token);

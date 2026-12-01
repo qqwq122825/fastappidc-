@@ -21,6 +21,7 @@ public sealed record UploadFileView
 }
 public sealed record DataFileView
 {
+    public int WebReviewContractVersion { get; init; }
     public int ResumeVersion { get; init; }
     public int ResumeCount { get; init; }
     public long ResumeStartByte { get; init; }

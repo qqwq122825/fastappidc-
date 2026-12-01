@@ -480,6 +480,7 @@ tests.AddRange(DevicePoolTests.Cases());
 tests.AddRange(RequestStageTests.Cases());
 tests.AddRange(AccountSkipTests.Cases());
 tests.AddRange(ResumeTests.Cases());
+tests.AddRange(WebReviewTests.Cases());
 Console.WriteLine("Node offline tests; scheduler peaks below are fixture observations, NOT Google/network acceptance.");
 foreach (var (name, run) in tests)
 {

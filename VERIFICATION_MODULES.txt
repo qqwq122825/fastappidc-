@@ -1,3 +1,14 @@
+2026-12-02 Web二次复核接口（仅本地占位，未发送Web请求）
+入口：src/Node.Engine/Verification/IWebReviewVerifier.cs -> ReviewAsync(WebReviewRequest, CancellationToken)。
+接入：new DataFileWorkspace(dataRoot, webReviewVerifier: new YourWebReviewVerifier())；默认NotConfiguredWebReviewVerifier，不读账号密码、不连接网络、不伪造成功。
+主验证结果AccountVerificationResult新增可选Au字段；仅Au严格等于"reper"时由WebReviewCoordinator触发。禁止从Reason/BusinessCode字符串子串猜测；MockAccountVerifier按既有随机种子的TwoFactor结果给出Au="reper"。
+WebReviewRequest.Account带原Record、Device、ProxyAddress、Stages；Primary保留主流程结果。状态/会话应留在实现或Device.State内存中，不保存/打印Cookie、密码、原始响应。每个独立Web请求单独用request.Account.Stages.RunAsync("Web复核/请求1", ...)；不把整个多请求复核流程包成一个超时。
+复核在同一工作槽、同一设备租约与连接上下文中等待完成，才开始冷却；不另起无界任务、不重复计设备次数。停止通过token取消，未提交在途行按既有断点语义补跑。
+WebReviewResult只表示复核完成/仍需用户操作/未接入/失败，不表示登录成功或MFA完成。Au="reper"始终保留TwoFactor，不能写入成功账号跳过索引；未来真实二次认证完成是另一个明确授权流程。
+复核超时在WebReview/TimeoutDetail列保留准确阶段，主HTTP/业务码不被伪造覆盖；错误只保存固定安全摘要，不保存异常正文。默认Web复核列为"接口未接入"。现有原生/HTML主表与只读历史均能展示，不新增表头。
+新验证任务WebReviewContractVersion=1，持久化既有version1 evidence sidecar；无设备验证固定48B/行，带设备仍60B/行，解析旧记录40B/行不变。老历史不补跑、不迁移。
+既有两处已复现I/O问题（慢下载占全局请求锁、历史删除留导出缓存/票据）本次未修改，不能宣称正式交付已无阻塞。
+
 2026-12-02 默认关闭选项：原生与HTML任务设置增加“成功账号自动跳过”。FileSimulationRequest.SkipAfterAccountSuccess 取勾选值，不再硬编码true；新打开默认false，Running时锁定，Resume沿用job.json已保存Options。底层默认false不变。1GiB完整8次合成基准见 PERFORMANCE_RESULT.md 和 artifacts/SKIP_OPTION_1G_PERFORMANCE.json；2000是异步槽不是系统线程，未接真实登录接口。
 
 成功账号跳过 / 原位断点续跑（最新模块交接）
