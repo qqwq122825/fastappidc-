@@ -213,3 +213,10 @@
 
 ---
 
+# 最新修改：历史任务TXT导出（2026-12-01）
+
+Windows与HTML历史页顶部提供“导出TXT”；主页面导出使用相同格式。每行账号----密码、UTF8无BOM、CRLF、无表头/状态/代理；选中分类全部页。重启历史205行及筛选44行逐字节验证通过；原始TXT不变。66/66单元、81/81 API。历史不可重新校验。
+
+最终EXE：`D:\c#gsa\artifacts\history-export-win-x64\NodeController.exe`；SHA256 `b97c3669ce01a7fc1610c3434c6a2191d3b2b9fb112fa6a312bd6cdd9c83aa9b`。本地Git初始化版本已提交8e37f7f，这次导出作为单独提交。清理删除约90.2GiB生成产物，旧版若正在运行仍保留其EXE与数据，未强制关闭。
+
+---

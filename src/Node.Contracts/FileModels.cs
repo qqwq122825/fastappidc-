@@ -171,6 +171,7 @@ public sealed record TaskHistoryPage
 
 public sealed record FileExportView
 {
+    public string Format { get; init; } = "original";
     public string Id { get; init; } = "";
     public string FileId { get; init; } = "";
     public string Name { get; init; } = "";

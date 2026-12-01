@@ -2,7 +2,7 @@ param([switch]$Apply)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
 $artifacts = [IO.Path]::GetFullPath((Join-Path $root 'artifacts'))
-$keep = 'history-controls-win-x64'
+$keep = 'history-export-win-x64'
 $archive = Join-Path $artifacts 'archive'
 $reportPath = Join-Path $artifacts 'WORKSPACE_CLEANUP.json'
 $records = [Collections.Generic.List[object]]::new()
@@ -26,7 +26,7 @@ function Remove-Generated([string]$Path, [string]$Reason) {
     if ($Apply) { Remove-Item -LiteralPath $absolute -Recurse -Force }
 }
 # Only known generated fixtures/build names, never arbitrary user directories.
-$prefix = '^(average-speed-|control-delta-|format-check-|no-blank-|package-smoke-|progress-fixture-|real-timeout-|remaining-|speed-file-|sqlite-default-path-|start-flow-|ttl-debug-history-|workspace-data-)'
+$prefix = '^(average-speed-|control-delta-|format-check-|no-blank-|package-smoke-|progress-fixture-|real-timeout-|export-check-|remaining-|speed-file-|sqlite-default-path-|start-flow-|ttl-debug-history-|workspace-data-)'
 $exact = @('api-fixture-data','api-portable-fixture-data','categories-web-preview','concurrency-fixture-data','dashboard-fixture-data','data-task-fixture','data-task-web-preview','feature-fixture-data','file-benchmark','file-io-fixture-data','file-web-preview','isolated-package','mock-benchmark','mock-fixture','no-blank-web-preview','progress-web-preview','proxy-pool-ui','random-window','server-ready-fixture-data','single-table-fixture','single-table-web-preview','speed-file-web-preview','stream-performance','test-data','tls-fixture','ttl-debug-web-preview','ui-file-preview','ui-final-preview','ui-native-preview','web-preview')
 $targets = @(Get-ChildItem -LiteralPath $artifacts -Directory | Where-Object { $_.Name -ne $keep -and ($_.Name -match $prefix -or $_.Name -in $exact -or $_.Name -match '-win-x64(?:-.*)?$') })
 $running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($artifacts + '\', [StringComparison]::OrdinalIgnoreCase) })

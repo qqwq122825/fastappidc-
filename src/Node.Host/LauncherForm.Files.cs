@@ -110,14 +110,14 @@ internal sealed partial class LauncherForm
     private async Task ExportDataFileAsync()
     {
         if (currentDataFile is null) return;
-        using var picker = new SaveFileDialog { FileName = "export-" + currentDataFile.Name, Filter = "TXT 文件|*.txt", Title = "按当前分类流式导出（非仅当前页）" };
+        using var picker = new SaveFileDialog { FileName = "账号密码-" + Path.GetFileNameWithoutExtension(currentDataFile.Name)+".txt",DefaultExt="txt",AddExtension=true, Filter = "TXT 文件|*.txt", Title = "按当前分类流式导出（非仅当前页）" };
         if (picker.ShowDialog(this) != DialogResult.OK) return;
         if (string.Equals(Path.GetFullPath(picker.FileName), nativeSourcePath, StringComparison.OrdinalIgnoreCase)) { dataFileInfo.Text = "不能导出覆盖源文件，请选择其他目标。"; return; }
         fileExporting = true; resultsView.Enabled = false; fileExport.Enabled = false; var clock = Stopwatch.StartNew();
         try
         {
             var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)];
-            var export = await ApiAsync<FileExportView>($"/files/{currentDataFile.Id}/exports?category={category}", HttpMethod.Post);
+            var export = await ApiAsync<FileExportView>($"/files/{currentDataFile.Id}/exports?category={category}&format=accountPassword", HttpMethod.Post);
             if (export is null) return; activeExportId = export.Id; fileExportCancel.Enabled = true;
             while (export.State == "Running")
             {

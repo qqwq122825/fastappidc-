@@ -2,9 +2,9 @@
   "active_object": "D:\\c#gsa",
   "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
   "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
-  "current_task": "P1-A.TIMESTAMP_HISTORY_READONLY_CLEAR",
-  "last_confirmed_result": "Time folders UTC+8 + readonly history205 rows/page2+restart page3 + batch1000 + confirmed idle-only clear/SQLite vacuum PASS.64/64 unit,81/81 API. Real timeout1s/retry different entry PASS; healthy400 baseline11 fake timeouts/new0/rollback11. Both EXE+archive rollback hashes verified; external source/settings unchanged. No account login or actual supplier capacity test.",
-  "next_executable_action": "User tests final task-history EXE with their own supplier; no automatic real-account checks.",
+  "current_task": "P1-A.HISTORY_EXPORT_TXT",
+  "last_confirmed_result": "History top-toolbar Export TXT in Windows+HTML; all205 + filtered44 account----password UTF8/CRLF exact after restart; malformed rows fail without publishing.66/66unit81/81API. Baseline/new/rollback=2/0/2; restored EXE hash exact; raw source unchanged.",
+  "next_executable_action": "User closes old running version and opens final history-export EXE; no automatic real account requests.",
   "input_paths": [
     "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.Simulation.cs",
     "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.History.cs",
@@ -12,7 +12,7 @@
   ],
   "acceptance_event": "Dated task directories created on start; history readonly results reopen after restart; clear scoped data only; same four roles rebuilt and reopened",
   "runtime_activation": "Own preview33892 stopped; all probe subprocesses exited normally; user native windows untouched",
-  "modified_exe_sha256": "cd21ea9b6e2fd05373a56a1fd6052f8f18e916267fea47f2ad643aedee798b28",
+  "modified_exe_sha256": "b97c3669ce01a7fc1610c3434c6a2191d3b2b9fb112fa6a312bd6cdd9c83aa9b",
   "roles": [
     "D:\\c#gsa\\artifacts\\transaction\\MODIFIED_FILE.zip",
     "D:\\c#gsa\\artifacts\\transaction\\DIFF_FILE.patch",
@@ -54,7 +54,7 @@
   },
   "server_package": "D:\\c#gsa\\artifacts\\NodeController-server-win-x64.zip",
   "packaging_script": "D:\\c#gsa\\scripts\\Package-Server.ps1",
-  "server_package_sha256": "bacebab2c1d67f80fbc6c49c96fb7dcb79d05078ae5a9ea95faadf7f066552a2",
+  "server_package_sha256": "52aaccbfd4d829f6a69927ad63cb9a0ed6e989db837362642522f7097c4570b0",
   "user_screenshot_evidence": "User images show partial Google HTTP200+independent exits, Google200+exit failure, and several ~5000ms failures with concurrency200; not a complete batch/PID/hash acceptance record. This turn made no real provider or Google requests.",
   "server_ready_contract": {
     "api_display": "plaintext by default",
@@ -301,7 +301,7 @@
   },
   "task_history_contract": {
     "status": "IMPLEMENTED_LOCAL_VERIFIED_USER_ACCEPTANCE_PENDING",
-    "exe": "D:\\c#gsa\\artifacts\\history-controls-win-x64\\NodeController.exe",
+    "exe": "D:\\c#gsa\\artifacts\\history-export-win-x64\\NodeController.exe",
     "startupFolders": [
       "data/tasks",
       "data/file-cache"
@@ -312,7 +312,7 @@
     "batchSize": 1000,
     "num": "execution override only; saved URL and all other query parameters retained",
     "cleanup": "admin+explicit confirm, rejects active file/export/extraction; empties tasks/cache and vacuums task/proxy database; external TXT/settings retained",
-    "unit": 64,
+    "unit": 66,
     "api": 81,
     "report": "D:\\c#gsa\\artifacts\\TASK_HISTORY_RESULT.json",
     "network": "non-forwarding loopback SOCKS5 greeting; no CONNECT/login"
@@ -353,5 +353,20 @@
       "private certificate/key files",
       "real account input data"
     ]
+  },
+  "history_export_contract": {
+    "exe": "D:\\c#gsa\\artifacts\\history-export-win-x64\\NodeController.exe",
+    "format": "accountPassword",
+    "encoding": "UTF8 without BOM",
+    "newline": "CRLF",
+    "line": "account----password",
+    "scope": "all rows in selected category, not just visible page",
+    "invalidRows": "explicit safe line-number failure, no partial downloadable TXT",
+    "sourceUnchanged": true,
+    "historyButton": "top toolbar next to View",
+    "unit": 66,
+    "api": 81,
+    "report": "D:\\c#gsa\\artifacts\\HISTORY_EXPORT_RESULT.json",
+    "legacyOriginalApi": "unchanged default original format"
   }
 }

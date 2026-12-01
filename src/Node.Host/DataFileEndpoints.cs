@@ -105,7 +105,7 @@ internal static class DataFileEndpoints
             if(!request.Confirm)return Results.BadRequest(new{error="需要确认清理；请先停止任务和导出。"});
             return Safe(()=>{var result=lab.ClearData();lock(ticketSync){tickets.Clear();exportTickets.Clear();}return Results.Json(result);});
         });
-        app.MapPost("/files/{id}/exports", (string id, HttpContext c) => Safe(() => Results.Json(lab.StartExport(Owner(c), id, c.Request.Query["category"].FirstOrDefault() ?? "all"))));
+        app.MapPost("/files/{id}/exports", (string id, HttpContext c) => Safe(() => Results.Json(lab.StartExport(Owner(c), id, c.Request.Query["category"].FirstOrDefault() ?? "all",c.Request.Query["format"].FirstOrDefault()??"original"))));
         app.MapGet("/file-exports/{id}", (string id, HttpContext c) => Safe(() => Results.Json(lab.GetExport(Owner(c), id))));
         app.MapPost("/file-exports/{id}/cancel", (string id, HttpContext c) => Safe(() => Results.Json(lab.CancelExport(Owner(c), id))));
         app.MapPost("/file-exports/{id}/download-ticket", (string id, HttpContext c) => Safe(() =>

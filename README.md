@@ -4,7 +4,7 @@ Windows / C# / .NET 10。当前功能：数据流式模拟、SOCKS5握手、1000
 
 ## 当前版本入口
 
-- 程序：`D:/c#gsa/artifacts/history-controls-win-x64/NodeController.exe`
+- 程序：`D:/c#gsa/artifacts/history-export-win-x64/NodeController.exe`
 - 分发包：`D:/c#gsa/artifacts/NodeController-server-win-x64.zip`
 - 最新项目状态：`D:/c#gsa/CURRENT_PROJECT.md`
 - 历史存储说明：`D:/c#gsa/artifacts/HISTORY_STORAGE_DESIGN.txt`
@@ -18,7 +18,7 @@ Windows / C# / .NET 10。当前功能：数据流式模拟、SOCKS5握手、1000
 |---|---|---|
 | src / tests / scripts / fixtures | 源码、测试、构建与合成夹具 | 是 |
 | 根目录文档、solution及构建配置 | 方案、状态与开发入口 | 是 |
-| artifacts/history-controls-win-x64 | 当前唯一推荐运行版本及其数据 | 否 |
+| artifacts/history-export-win-x64 | 当前唯一推荐运行版本及其数据 | 否 |
 | artifacts/archive | 合并的旧日志及保留的旧版运行数据 | 否 |
 | artifacts/transaction | 已验证交付包、补丁、证据及回滚基线依赖 | 否 |
 | .dotnet / .nuget / bin / obj | SDK、依赖、可重建编译缓存 | 否 |
@@ -54,3 +54,7 @@ git -C 'D:/c#gsa' commit -m '说明本次修改'
 经用户同意，本仓库使用Local Developer <local@localhost>作为占位提交署名；未修改全局Git配置。日后可用git config --local user.name / user.email修改本仓库署名。
 
 不要强制添加artifacts、运行数据库、接口密钥、证书或真实账号输入文件；Git保存源码版本，不保存运行数据和EXE副本。发布包与回滚证据保留在本地，不进入Git历史。
+
+## 历史与主页面TXT导出
+
+历史页面顶部“查看”旁为“导出TXT”。先查看一个任务，再按分类导出全部页；每行只有账号----密码，UTF-8无BOM、CRLF换行，不含状态/代理/表头。兼容原数据三横杠并统一成四横杠，不改原始TXT、不截断密码。选中行格式异常时提示行号、导出失败，不发布不完整TXT。

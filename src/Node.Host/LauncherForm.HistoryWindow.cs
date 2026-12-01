@@ -19,15 +19,15 @@ internal sealed partial class LauncherForm
         private readonly DataGridView rows=new(){Dock=DockStyle.Fill,ReadOnly=true,AllowUserToAddRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill};
         private readonly Label summary=new(){Dock=DockStyle.Fill,AutoSize=false,Padding=new Padding(8),Text="请选择历史任务，点击查看；不支持重新校验。"};
         private readonly Label pageInfo=new(){AutoSize=true,Padding=new Padding(8)};
-        private readonly Button view=new(){Text="查看",AutoSize=true},delete=new(){Text="删除",AutoSize=true,ForeColor=Color.Firebrick},newer=new(){Text="较新",AutoSize=true},older=new(){Text="更早",AutoSize=true},previous=new(){Text="上一页",AutoSize=true},next=new(){Text="下一页",AutoSize=true},export=new(){Text="导出",AutoSize=true};
+        private readonly Button view=new(){Text="查看",AutoSize=true},delete=new(){Text="删除",AutoSize=true,ForeColor=Color.Firebrick},newer=new(){Text="较新",AutoSize=true},older=new(){Text="更早",AutoSize=true},previous=new(){Text="上一页",AutoSize=true},next=new(){Text="下一页",AutoSize=true},export=new(){Text="导出TXT",AutoSize=true,Enabled=false};
         private List<TaskHistoryItem> items=[];private DataFileView? selected;private int offset;private long page=1;private bool loading;
         public HistoryResultsForm(LauncherForm host)
         {
             this.host=host;Text="历史任务 · 只读结果";ClientSize=new(1250,760);MinimumSize=new(1000,650);StartPosition=FormStartPosition.CenterParent;Font=host.Font;
             var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(12)};foreach(var height in new[]{50,110})layout.RowStyles.Add(new(SizeType.Absolute,height));layout.RowStyles.Add(new(SizeType.Percent,100));layout.RowStyles.Add(new(SizeType.Absolute,48));
-            var tools=new FlowLayoutPanel{Dock=DockStyle.Fill};tools.Controls.AddRange([list,view,delete,newer,older]);layout.Controls.Add(tools,0,0);layout.Controls.Add(summary,0,1);
+            var tools=new FlowLayoutPanel{Dock=DockStyle.Fill};tools.Controls.AddRange([list,view,export,delete,newer,older]);layout.Controls.Add(tools,0,0);layout.Controls.Add(summary,0,1);
             foreach(var title in new[]{"原始行号","数据","账号状态","代理入口","说明","偏移","字节数"})rows.Columns.Add(new DataGridViewTextBoxColumn{HeaderText=title,SortMode=DataGridViewColumnSortMode.NotSortable});layout.Controls.Add(rows,0,2);
-            var pager=new FlowLayoutPanel{Dock=DockStyle.Fill};pager.Controls.AddRange([category,export,previous,pageInfo,next]);layout.Controls.Add(pager,0,3);Controls.Add(layout);
+            var pager=new FlowLayoutPanel{Dock=DockStyle.Fill};pager.Controls.AddRange([category,previous,pageInfo,next]);layout.Controls.Add(pager,0,3);Controls.Add(layout);
             category.Items.AddRange(FileCategories.Select(FileStatus).Cast<object>().ToArray());category.Items[0]="全部行";category.SelectedIndex=0;
             view.Click+=async(_,_)=>await ViewAsync();delete.Click+=async(_,_)=>await DeleteAsync();newer.Click+=async(_,_)=>{offset=Math.Max(0,offset-50);await LoadAsync();};older.Click+=async(_,_)=>{offset+=50;await LoadAsync();};
             previous.Click+=async(_,_)=>{page=Math.Max(1,page-1);await RowsAsync();};next.Click+=async(_,_)=>{page++;await RowsAsync();};category.SelectedIndexChanged+=async(_,_)=>{page=1;await RowsAsync();};export.Click+=async(_,_)=>await ExportAsync();Shown+=async(_,_)=>await LoadAsync();
@@ -45,7 +45,7 @@ internal sealed partial class LauncherForm
         private async Task RowsAsync()
         {
             var task=selected;if(task is null)return;var asked=page;var filter=FileCategories[Math.Max(0,category.SelectedIndex)];
-            summary.Text=$"{HistoryTime(task.CreatedUtc)} · {task.Name} · {task.State}{(task.Paused?"（暂停）":"")} · 完成 {task.RowsCommitted:N0}\n"+string.Join("  ",FileCategories.Skip(1).Take(8).Select(k=>$"{FileStatus(k)} {task.Counts.GetValueOrDefault(k):N0}"))+"\n目录：data/"+task.ResultDirectory+"\n仅查看、分类、翻页、导出；不支持重新校验，不改变主页面当前任务。";
+            summary.Text=$"{HistoryTime(task.CreatedUtc)} · {task.Name} · {task.State}{(task.Paused?"（暂停）":"")} · 完成 {task.RowsCommitted:N0}\n"+string.Join("  ",FileCategories.Skip(1).Take(8).Select(k=>$"{FileStatus(k)} {task.Counts.GetValueOrDefault(k):N0}"))+"\n目录：data/"+task.ResultDirectory+"\n导出TXT：每行账号----密码，无表头/状态/代理。仅查看、分类、翻页、导出；不支持重新校验，不改变主页面当前任务。";
             try{var data=await host.ApiAsync<DataFilePage>($"/files/{task.Id}/rows?page={asked}&size=100&category={filter}");if(IsDisposed||selected?.Id!=task.Id||asked!=page||filter!=FileCategories[Math.Max(0,category.SelectedIndex)]||data is null)return;rows.Rows.Clear();foreach(var row in data.Rows)rows.Rows.Add(row.LineNumber,row.Preview,FileStatus(row.Status),row.ProxyAddress,row.Detail,row.ByteOffset,row.ByteLength);pageInfo.Text=$"第 {page}/{Math.Max(1,(data.Total+99)/100)}页 · {data.Total:N0}行";previous.Enabled=page>1;next.Enabled=page*100<data.Total;export.Enabled=task.State!="Running"&&task.RowsCommitted>0;}
             catch{if(!IsDisposed){rows.Rows.Clear();summary.Text+="\n无法读取原行：原始TXT需保留原位且未修改。";}}
         }
@@ -57,10 +57,10 @@ internal sealed partial class LauncherForm
         }
         private async Task ExportAsync()
         {
-            if(selected is null||selected.State=="Running")return;using var picker=new SaveFileDialog{Filter="TXT|*.txt",FileName="history-"+selected.Name};if(picker.ShowDialog(this)!=DialogResult.OK)return;
+            if(selected is null||selected.State=="Running")return;using var picker=new SaveFileDialog{Filter="TXT|*.txt",FileName="历史-账号密码-"+Path.GetFileNameWithoutExtension(selected.Name)+".txt",DefaultExt="txt",AddExtension=true};if(picker.ShowDialog(this)!=DialogResult.OK)return;
             if(items.Any(x=>string.Equals(Path.GetFullPath(picker.FileName),Path.GetFullPath(x.SourcePath),StringComparison.OrdinalIgnoreCase))){summary.Text="不能覆盖原始TXT。";return;}
-            export.Enabled=false;try{var job=await host.ApiAsync<FileExportView>($"/files/{selected.Id}/exports?category={FileCategories[Math.Max(0,category.SelectedIndex)]}",HttpMethod.Post);while(job?.State=="Running"){await Task.Delay(300);job=await host.ApiAsync<FileExportView>("/file-exports/"+job.Id);}if(job?.State!="Completed")throw new IOException();var ticket=await host.ApiAsync<System.Text.Json.JsonElement>("/file-exports/"+job.Id+"/download-ticket",HttpMethod.Post);using var response=await host.http.GetAsync(host.baseUrl+ticket.GetProperty("url").GetString(),HttpCompletionOption.ResponseHeadersRead);response.EnsureSuccessStatusCode();await using var input=await response.Content.ReadAsStreamAsync();await using var output=File.Create(picker.FileName);await input.CopyToAsync(output);if(!IsDisposed)summary.Text+="\n导出完成。";}
-            catch{if(!IsDisposed)summary.Text+="\n导出未完成，请检查源TXT、后台或目标权限。";}finally{if(!IsDisposed)export.Enabled=true;}
+            export.Enabled=false;try{var job=await host.ApiAsync<FileExportView>($"/files/{selected.Id}/exports?category={FileCategories[Math.Max(0,category.SelectedIndex)]}&format=accountPassword",HttpMethod.Post);while(job?.State=="Running"){await Task.Delay(300);job=await host.ApiAsync<FileExportView>("/file-exports/"+job.Id);}if(job?.State!="Completed")throw new IOException(job?.Error??"导出未完成");var ticket=await host.ApiAsync<System.Text.Json.JsonElement>("/file-exports/"+job.Id+"/download-ticket",HttpMethod.Post);using var response=await host.http.GetAsync(host.baseUrl+ticket.GetProperty("url").GetString(),HttpCompletionOption.ResponseHeadersRead);response.EnsureSuccessStatusCode();await using var input=await response.Content.ReadAsStreamAsync();await using var output=File.Create(picker.FileName);await input.CopyToAsync(output);if(!IsDisposed)summary.Text+="\n导出完成。";}
+            catch(Exception error){if(!IsDisposed)summary.Text+="\n导出未完成："+(error is IOException?error.Message:"请检查源TXT、后台或目标权限。");}finally{if(!IsDisposed)export.Enabled=true;}
         }
         internal object Contract(string? screenshot)
         {
@@ -71,7 +71,7 @@ internal sealed partial class LauncherForm
             {
                 LoadAsync().GetAwaiter().GetResult();ViewAsync().GetAwaiter().GetResult();
                 if(screenshot is not null){Opacity=0;ShowInTaskbar=false;Show();Application.DoEvents();using var bitmap=new Bitmap(Width,Height);DrawToBitmap(bitmap,new Rectangle(0,0,Width,Height));bitmap.Save(screenshot,System.Drawing.Imaging.ImageFormat.Png);Hide();}
-                return new{historyUiVersion=2,batchSize=1000,clearButtonMounted=host.clearDataButton.Parent is not null,clearConfirmation=true,readOnly=true,startDisabled=true,category=category.SelectedIndex,page,gridRows=rows.Rows.Count,firstStatus=rows.Rows.Count>0?rows.Rows[0].Cells[2].Value:null,locked=task.Counts["Locked"].ToString(),context=summary.Text,headerOnly=host.historyList.Parent is null,independentPage=host.currentDataFile?.Id=="active-main",viewAndDeleteButtons=view.Parent is not null&&delete.Parent is not null,calls};
+                return new{historyUiVersion=2,batchSize=1000,clearButtonMounted=host.clearDataButton.Parent is not null,clearConfirmation=true,readOnly=true,startDisabled=true,category=category.SelectedIndex,page,gridRows=rows.Rows.Count,exportButtonText=export.Text,exportInTopToolbar=export.Parent==view.Parent,exportFormat="accountPassword",firstStatus=rows.Rows.Count>0?rows.Rows[0].Cells[2].Value:null,locked=task.Counts["Locked"].ToString(),context=summary.Text,headerOnly=host.historyList.Parent is null,independentPage=host.currentDataFile?.Id=="active-main",viewAndDeleteButtons=view.Parent is not null&&delete.Parent is not null,calls};
             }
             finally{host.contractApi=null;}
         }
