@@ -320,3 +320,7 @@ EXE：D:\c#gsa\artifacts\web-protocol-win-x64\NodeController.exe
 EXE_SHA256：5e5e97a701fba2dc816ca90bd2a91b62d953333fc21832ab649f4730fa40684b
 ZIP：D:\c#gsa\artifacts\NodeController-server-win-x64.zip
 ZIP_SHA256：406ce28a36c38aef3deaa5b2ea89b606b9f7566f389a74c991e5b4688c1f53d8
+
+## 2026-12-02 工作区整理与本地Git
+
+删除5284个生成文件（6.85GiB），合并散落证据到verification-evidence.zip。保留当前web-protocol成品、同四角色及一个必要回滚点、源码/测试代码、SDK/依赖缓存、原始输入和原路径历史。197个保留文件指纹一致；当前EXE/业务源码未变。旧skip-option程序仍在运行，未强制关闭；其目录待用户关闭后再清理。README和CURRENT_PROJECT改为简短当前入口，历史保留于本日志。仅本地Git，无远程操作。

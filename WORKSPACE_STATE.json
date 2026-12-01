@@ -2,9 +2,9 @@
   "active_object": "D:\\c#gsa",
   "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
   "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
-  "current_task": "P1-A.WEB_HTTP_PROTOCOL_NO_DEVICE",
-  "last_confirmed_result": "WebReviewRequest now only Record/ProxyAddress/Stages/Primary; no device context. Primary completion starts cooldown before Web;102/102unit81/81API, actual1s cooldown overlaps1.3s Web with no extra wait/use. Same100-row actualEXE WebVersion2,7TwoFactor and history/resume pass. Baseline device-coupled/reflection exit2 -> modified no device exit0 -> rollback exit2, exact hashes; same4roles.",
-  "next_executable_action": "Implement only independent authorized Web-page HTTP review via IWebReviewVerifier; per-call cookie/session not Device.State. Default still no HTTP; two recorded local IO blockers remain before production delivery.",
+  "current_task": "P1-A.WORKSPACE_CLEANUP_LOCAL_GIT",
+  "last_confirmed_result": "Removed 5284 generated files/6.85GiB; no business source/EXE change.197 retained runtime/source fingerprints match; original inputs metadata unchanged. Running old skip-option GUI/backend protected, no force stop. Same4roles/latest rollback dependencies retained and compact rollback EXE/engine/archive verified. Loose evidence consolidated.",
+  "next_executable_action": "When user has closed old skip-option GUI/backend, run scripts/Organize-Workspace.ps1 -Apply again to remove its obsolete binary while preserving data. Otherwise continue from current web-protocol source; no real Web HTTP implementation or two IO blocker fixes implied.",
   "input_paths": [
     "D:\\c#gsa\\src\\Node.Engine\\Verification\\DevicePool.cs",
     "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.Simulation.cs",
@@ -12,7 +12,7 @@
     "D:\\c#gsa\\src\\Node.Host\\LauncherForm.Files.cs",
     "D:\\c#gsa\\src\\Node.Host\\wwwroot\\file-io.js"
   ],
-  "acceptance_event": "Protocol request cannot carry device context; primary cooldown overlaps Web with no additional device uses; local API/history/resume and exact rollback/four-role reconstruction verified.",
+  "acceptance_event": "Generated test copies/obsolete binaries removed safely; original input/runtime paths preserved; latest release/four roles reopened; current source and cleanup instructions committed to local Git with clean working tree.",
   "runtime_activation": "Own preview33892 stopped; all probe subprocesses exited normally; user native windows untouched",
   "modified_exe_sha256": "5e5e97a701fba2dc816ca90bd2a91b62d953333fc21832ab649f4730fa40684b",
   "roles": [
@@ -844,5 +844,41 @@
     "unit": 102,
     "api": 81,
     "knownIoIssuesNotFixed": true
+  },
+  "workspace_cleanup": {
+    "report": "D:\\c#gsa\\artifacts\\WORKSPACE_CLEANUP.json",
+    "removedFiles": 5284,
+    "removedBytes": 7350519276,
+    "keptRelease": "D:\\c#gsa\\artifacts\\web-protocol-win-x64",
+    "protected": [
+      {
+        "path": "D:\\c#gsa\\artifacts\\device-cooldown-win-x64",
+        "reason": "User history/settings/original files left at original paths"
+      },
+      {
+        "path": "D:\\c#gsa\\artifacts\\device-pool-win-x64",
+        "reason": "User history/settings/original files left at original paths"
+      },
+      {
+        "path": "D:\\c#gsa\\artifacts\\history-controls-win-x64",
+        "reason": "User history/settings/original files left at original paths"
+      },
+      {
+        "path": "D:\\c#gsa\\artifacts\\history-export-win-x64",
+        "reason": "User history/settings/original files left at original paths"
+      },
+      {
+        "path": "D:\\c#gsa\\artifacts\\skip-option-win-x64",
+        "reason": "Running old version retained, not force stopped",
+        "processIds": [
+          40024,
+          23716
+        ]
+      }
+    ],
+    "runtimeFingerprintsChecked": 197,
+    "originalInputsUntouched": true,
+    "businessSourceUnchanged": true,
+    "remoteGitUsed": false
   }
 }

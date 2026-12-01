@@ -1,84 +1,72 @@
 param([switch]$Apply)
-$ErrorActionPreference = 'Stop'
-$root = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
-$artifacts = [IO.Path]::GetFullPath((Join-Path $root 'artifacts'))
-$keep = 'history-export-win-x64'
-$archive = Join-Path $artifacts 'archive'
-$reportPath = Join-Path $artifacts 'WORKSPACE_CLEANUP.json'
-$records = [Collections.Generic.List[object]]::new()
-function Assert-Scoped([string]$Path) {
-    $absolute = [IO.Path]::GetFullPath($Path)
-    if (-not $absolute.StartsWith($artifacts + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw "Outside artifacts: $absolute" }
-    $item = Get-Item -LiteralPath $absolute -Force
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked target refused: $absolute" }
-    if ($item.PSIsContainer) {
-        $links = Get-ChildItem -LiteralPath $absolute -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }
-        if ($links) { throw "Linked child refused: $absolute" }
-    }
-    return $absolute
+$ErrorActionPreference='Stop'
+$root=[IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
+$artifacts=[IO.Path]::GetFullPath((Join-Path $root 'artifacts'))
+$state=Get-Content -LiteralPath (Join-Path $root 'WORKSPACE_STATE.json') -Raw | ConvertFrom-Json
+$current=[IO.Path]::GetFullPath($state.web_review_contract.exe)
+$keep=Split-Path $current -Parent
+if((Split-Path $keep -Parent) -ne $artifacts){throw 'Current release must be one directory below artifacts'}
+if((Get-FileHash -LiteralPath $current -Algorithm SHA256).Hash -ne $state.modified_exe_sha256){throw 'Current EXE hash does not match confirmed state'}
+$records=[Collections.Generic.List[object]]::new();$protected=[Collections.Generic.List[object]]::new()
+function Assert-Scoped([string]$Path){
+ $absolute=[IO.Path]::GetFullPath($Path)
+ if(!$absolute.StartsWith($artifacts+'\',[StringComparison]::OrdinalIgnoreCase)){throw "Outside artifacts: $absolute"}
+ $item=Get-Item -LiteralPath $absolute -Force
+ if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Link refused: $absolute"}
+ if($item.PSIsContainer){foreach($child in Get-ChildItem -LiteralPath $absolute -Recurse -Force){if($child.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Linked child refused: $($child.FullName)"}}}
+ return $absolute
 }
-function Remove-Generated([string]$Path, [string]$Reason) {
-    $absolute = Assert-Scoped $Path
-    $item = Get-Item -LiteralPath $absolute -Force
-    $files = if ($item.PSIsContainer) { @(Get-ChildItem -LiteralPath $absolute -Recurse -File -Force) } else { @($item) }
-    $bytes = ($files | Measure-Object -Property Length -Sum).Sum
-    $records.Add([pscustomobject]@{path=$absolute;bytes=[long]$bytes;files=$files.Count;reason=$Reason})
-    if ($Apply) { Remove-Item -LiteralPath $absolute -Recurse -Force }
+function Running-In([string]$Path){
+ if(!$script:processCacheAt -or ((Get-Date)-$script:processCacheAt).TotalSeconds -ge 1){$script:processCache=@(Get-CimInstance Win32_Process | Where-Object {$_.ExecutablePath});$script:processCacheAt=Get-Date}
+ @($script:processCache | Where-Object {$_.ExecutablePath.Equals($Path,[StringComparison]::OrdinalIgnoreCase) -or $_.ExecutablePath.StartsWith($Path+'\',[StringComparison]::OrdinalIgnoreCase)})
 }
-# Only known generated fixtures/build names, never arbitrary user directories.
-$prefix = '^(average-speed-|control-delta-|format-check-|no-blank-|package-smoke-|progress-fixture-|real-timeout-|export-check-|remaining-|speed-file-|sqlite-default-path-|start-flow-|ttl-debug-history-|workspace-data-)'
-$exact = @('api-fixture-data','api-portable-fixture-data','categories-web-preview','concurrency-fixture-data','dashboard-fixture-data','data-task-fixture','data-task-web-preview','feature-fixture-data','file-benchmark','file-io-fixture-data','file-web-preview','isolated-package','mock-benchmark','mock-fixture','no-blank-web-preview','progress-web-preview','proxy-pool-ui','random-window','server-ready-fixture-data','single-table-fixture','single-table-web-preview','speed-file-web-preview','stream-performance','test-data','tls-fixture','ttl-debug-web-preview','ui-file-preview','ui-final-preview','ui-native-preview','web-preview')
-$targets = @(Get-ChildItem -LiteralPath $artifacts -Directory | Where-Object { $_.Name -ne $keep -and ($_.Name -match $prefix -or $_.Name -in $exact -or $_.Name -match '-win-x64(?:-.*)?$') })
-$running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($artifacts + '\', [StringComparison]::OrdinalIgnoreCase) })
-foreach ($directory in $targets) {
-    foreach ($process in $running) {
-        if ($process.ExecutablePath.StartsWith($directory.FullName + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "Running process $($process.ProcessId) protects $($directory.FullName)" }
-    }
-    $null = Assert-Scoped $directory.FullName
+function Remove-Generated([string]$Path,[string]$Reason){
+ $absolute=Assert-Scoped $Path
+ $running=@(Running-In $absolute)
+ if($running.Count){$protected.Add([pscustomobject]@{path=$absolute;reason='Running program retained; never force stopped';processIds=@($running.ProcessId)});return}
+ $item=Get-Item -LiteralPath $absolute -Force
+ $files=if($item.PSIsContainer){@(Get-ChildItem -LiteralPath $absolute -Recurse -File -Force)}else{@($item)}
+ $bytes=($files|Measure-Object Length -Sum).Sum
+ $records.Add([pscustomobject]@{path=$absolute;bytes=[long]$bytes;files=$files.Count;reason=$Reason})
+ if($Apply){Remove-Item -LiteralPath $absolute -Recurse -Force}
 }
-if ($Apply) {
-    New-Item -ItemType Directory -Path $archive -Force | Out-Null
-    # Consolidate historical evidence, not source or runtime settings. Only small
-    # files from generated fixtures enter this archive; huge inputs are reproducible.
-    $zip = Join-Path $archive 'historical-evidence.zip'
-    if (Test-Path -LiteralPath $zip) { throw "Evidence archive exists; review before rerun: $zip" }
-    Add-Type -AssemblyName System.IO.Compression
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $stream = [IO.File]::Open($zip,[IO.FileMode]::CreateNew)
-    $z = [IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create,$false)
-    $topKeep = @('NodeController-server-win-x64.zip','TASK_HISTORY_RESULT.json','TASK_HISTORY_COMMANDS.json','HISTORY_STORAGE_DESIGN.txt','FINAL_ROLE_REOPEN.json','history-page-preview.png','WORKSPACE_CLEANUP.json')
-    $topFiles = @(Get-ChildItem -LiteralPath $artifacts -File | Where-Object { $_.Name -notin $topKeep })
-    $smallEvidence = @($targets | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -File -Recurse | Where-Object { $_.Length -lt 2097152 -and ($_.Name -match '(RESULT|DATASET|samples|metrics|report)' -or $_.Extension -in '.log','.png') -and $_.FullName -notmatch '\\settings\\|\.sqlite' } })
-    try {
-        foreach ($file in @($topFiles) + @($smallEvidence)) {
-            $name = $file.FullName.Substring($artifacts.Length+1).Replace('\','/')
-            $entry = $z.CreateEntry($name,[IO.Compression.CompressionLevel]::Optimal)
-            $output = $entry.Open(); $input = [IO.File]::OpenRead($file.FullName)
-            try { $input.CopyTo($output) } finally { $input.Dispose(); $output.Dispose() }
-        }
-    } finally { $z.Dispose(); $stream.Dispose() }
-    $check = [IO.Compression.ZipFile]::OpenRead($zip)
-    try { if ($check.Entries.Count -ne ($topFiles.Count+$smallEvidence.Count)) { throw 'Archive entry mismatch' };foreach($entry in $check.Entries){$s=$entry.Open();try{$s.CopyTo([IO.Stream]::Null)}finally{$s.Dispose()}} } finally { $check.Dispose() }
-    foreach ($file in $topFiles) { Remove-Generated $file.FullName 'Consolidated historical evidence ZIP (reopened)' }
+$releases=@(Get-ChildItem -LiteralPath $artifacts -Directory | Where-Object {$_.Name -match '-win-x64(?:-.*)?$'})
+# References from retained user histories protect source paths in generated-looking folders.
+$references=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$dataRoots=@($releases|ForEach-Object {Join-Path $_.FullName 'data'})+@(Join-Path $artifacts 'archive/preserved-runtime-data')
+foreach($data in $dataRoots){if(Test-Path -LiteralPath $data){foreach($file in Get-ChildItem -LiteralPath $data -Recurse -File -Filter job.json){try{$saved=Get-Content -LiteralPath $file.FullName -Raw|ConvertFrom-Json;$source=$saved.sourcePath;if($source){$full=[IO.Path]::GetFullPath($source);if($full.StartsWith($artifacts+'\',[StringComparison]::OrdinalIgnoreCase)){$relative=$full.Substring($artifacts.Length+1);$null=$references.Add(($relative -split '[\\/]')[0])}}}catch{throw "Cannot safely inspect retained history: $($file.FullName)"}}}}
+$prefix='^(account-resume-|account-skip-|control-delta-|delivery-io-review-|delivery-standalone-|device-cooldown-|device-pool-check-|export-check-|multicore-|package-smoke-|skip-option-1g-|success-db-profile-|ui-copy-|ui-trim-|web-review-probe-|web-protocol-contract$)'
+$exact=@('__pycache__','api-fixture-data','api-portable-fixture-data','multicore-harness','evidence')
+$targets=@(Get-ChildItem -LiteralPath $artifacts -Directory|Where-Object {$_.FullName -ne $keep -and $_.Name -notin @('archive','transaction','cli-home') -and ($_.Name -match $prefix -or $_.Name -in $exact -or $_.Name -match '-win-x64(?:-.*)?$')})
+$archive=Join-Path $artifacts 'archive';$bundle=Join-Path $archive 'verification-evidence.zip'
+$topKeep=@('NodeController-server-win-x64.zip','FINAL_ROLE_REOPEN.json','WEB_PROTOCOL_RESULT.json','SKIP_OPTION_1G_PERFORMANCE.json','DELIVERY_AUDIT.json','DELIVERY_AUDIT.txt','WORKSPACE_CLEANUP.json')
+$topFiles=@(Get-ChildItem -LiteralPath $artifacts -File|Where-Object {$_.Name -notin $topKeep -and $_.Name -notmatch '^(workspace-cleanup\.|cleanup\.)'})
+$evidence=Join-Path $artifacts 'evidence';$evidenceFiles=@();if(Test-Path -LiteralPath $evidence){$null=Assert-Scoped $evidence;$evidenceFiles=@(Get-ChildItem -LiteralPath $evidence -Recurse -File)}
+# Reopen archived evidence before removing loose logs; no runtime/source TXT enters it.
+if($Apply -and ($topFiles.Count+$evidenceFiles.Count -gt 0)){
+ New-Item -ItemType Directory -Path $archive -Force|Out-Null
+ Add-Type -AssemblyName System.IO.Compression;Add-Type -AssemblyName System.IO.Compression.FileSystem
+ $zip=[IO.Compression.ZipFile]::Open($bundle,[IO.Compression.ZipArchiveMode]::Update)
+ try{foreach($file in @($topFiles)+@($evidenceFiles)){$null=Assert-Scoped $file.FullName;$name=$file.FullName.Substring($artifacts.Length+1).Replace('\','/');$entry=$zip.GetEntry($name);if($entry){$entry.Delete()};$entry=$zip.CreateEntry($name,[IO.Compression.CompressionLevel]::Optimal);$output=$entry.Open();$input=[IO.File]::OpenRead($file.FullName);try{$input.CopyTo($output)}finally{$input.Dispose();$output.Dispose()}}}finally{$zip.Dispose()}
+ $zip=[IO.Compression.ZipFile]::OpenRead($bundle)
+ try{foreach($file in @($topFiles)+@($evidenceFiles)){$name=$file.FullName.Substring($artifacts.Length+1).Replace('\','/');$entry=$zip.GetEntry($name);if(!$entry -or $entry.Length -ne $file.Length){throw 'Evidence archive mismatch'};$stream=$entry.Open();$hash=[Security.Cryptography.SHA256]::Create();try{$digest=([BitConverter]::ToString($hash.ComputeHash($stream))).Replace('-','');if($digest -ne (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash){throw 'Evidence archive hash mismatch'}}finally{$hash.Dispose();$stream.Dispose()}}}finally{$zip.Dispose()}
 }
-foreach ($directory in $targets) {
-    # Old release runtime data might contain real settings/history. Preserve it
-    # separately rather than treating it as disposable fixture data.
-    $data = Join-Path $directory.FullName 'data'
-    if ($directory.Name -match '-win-x64(?:-.*)?$' -and (Test-Path -LiteralPath $data)) {
-        $destination = Join-Path (Join-Path $archive 'preserved-runtime-data') $directory.Name
-        if ($Apply) {
-            $null = Assert-Scoped $data
-            if (-not ([IO.Path]::GetFullPath($destination)).StartsWith($archive+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Bad archive destination' }
-            New-Item -ItemType Directory -Path $destination -Force | Out-Null
-            Move-Item -LiteralPath $data -Destination (Join-Path $destination 'data')
-        }
-    }
-    Remove-Generated $directory.FullName 'Obsolete build or synthetic test workspace; source generators/reports retained'
+foreach($file in $topFiles){Remove-Generated $file.FullName 'Loose generated evidence consolidated into verified ZIP'}
+foreach($directory in $targets){
+ $running=@(Running-In $directory.FullName)
+ if($running.Count){$protected.Add([pscustomobject]@{path=$directory.FullName;reason='Running old version retained, not force stopped';processIds=@($running.ProcessId)});continue}
+ if($directory.Name -match '-win-x64(?:-.*)?$'){
+  $null=Assert-Scoped $directory.FullName
+  # Remove binaries only; never move/delete old runtime data or unknown original inputs.
+  foreach($name in @('NodeController.exe','README.txt','SHA256SUMS.txt')){$p=Join-Path $directory.FullName $name;if(Test-Path -LiteralPath $p){Remove-Generated $p 'Obsolete release binary/document; original data and paths preserved'}}
+  if(@(Get-ChildItem -LiteralPath $directory.FullName -Force).Count -eq 0){Remove-Generated $directory.FullName 'Empty obsolete build directory'}else{$protected.Add([pscustomobject]@{path=$directory.FullName;reason='User history/settings/original files left at original paths'})}
+ }elseif($references.Contains($directory.Name)){$protected.Add([pscustomobject]@{path=$directory.FullName;reason='Source referenced by retained user history'})}
+ else{Remove-Generated $directory.FullName 'Generated test workspace, benchmark input copy or preview cache'}
 }
-$transaction = Join-Path $artifacts 'transaction'
-Get-ChildItem -LiteralPath $transaction -Directory | Where-Object { $_.Name -match '^(patch-build-|patch-reopen-|task-history-patch-)' } | ForEach-Object { Remove-Generated $_.FullName 'Disposable binary-patch reconstruction workspace' }
-Get-ChildItem -LiteralPath $transaction -File | Where-Object { $_.Name -match '^rollback-.*\.(exe|zip|html|cs)$' } | ForEach-Object { Remove-Generated $_.FullName 'Disposable rollback test copy; baseline dependencies preserved' }
-$result = [ordered]@{applied=[bool]$Apply;root=$root;keptRelease=(Join-Path $artifacts $keep);keptRuntime='All current release data left untouched; old release data preserved under archive/preserved-runtime-data';removedFiles=($records | Measure-Object files -Sum).Sum;removedBytes=($records | Measure-Object bytes -Sum).Sum;records=$records}
-if ($Apply) { [IO.File]::WriteAllText($reportPath,($result | ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false)) }
-[pscustomobject]$result | Select-Object applied,keptRelease,removedFiles,removedBytes | ConvertTo-Json
+$transaction=Join-Path $artifacts 'transaction';$rollback=Join-Path $transaction 'ROLLBACK.sh'
+$transactionKeep=@('MODIFIED_FILE.zip','DIFF_FILE.patch','VERIFICATION.txt','ROLLBACK.sh','ORIGINAL_ARCHIVE.zip')+@([regex]::Matches((Get-Content -LiteralPath $rollback -Raw),'BASELINE_[A-Z_]+\.(exe|dll)')|ForEach-Object {$_.Value}|Sort-Object -Unique)
+foreach($dir in Get-ChildItem -LiteralPath $transaction -Directory){if($dir.Name -match '(^BASELINE_|-patch-|^patch-)'){Remove-Generated $dir.FullName 'Disposable source snapshot or binary-patch reconstruction workspace'}}
+foreach($file in Get-ChildItem -LiteralPath $transaction -File){if($file.Name -notin $transactionKeep){Remove-Generated $file.FullName 'Old baselines, duplicate ledgers and disposable rollback copies; latest rollback dependencies retained'}}
+$result=[ordered]@{applied=[bool]$Apply;root=$root;keptRelease=$keep;currentExeSha256=(Get-FileHash -LiteralPath $current -Algorithm SHA256).Hash.ToLowerInvariant();removedFiles=($records|Measure-Object files -Sum).Sum;removedBytes=($records|Measure-Object bytes -Sum).Sum;protected=$protected.ToArray();records=$records.ToArray();evidenceArchive=$bundle;transactionKeptFiles=$transactionKeep;sourceAndTests='src/tests/fixtures/scripts/Git/SDK retained';originalInputs='test-inputs and all external source paths untouched';runtimeData='All retained history/settings/original files remain at original paths; no moves'}
+if($Apply){[IO.File]::WriteAllText((Join-Path $artifacts 'WORKSPACE_CLEANUP.json'),($result|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))}
+[pscustomobject]$result|Select-Object applied,keptRelease,removedFiles,removedBytes,protected|ConvertTo-Json -Depth 5
