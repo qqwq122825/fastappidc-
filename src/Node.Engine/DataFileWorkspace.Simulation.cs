@@ -115,14 +115,11 @@ public sealed partial class DataFileWorkspace
     }
     private static bool PreparationCanRetry(Exception error)
     {
-        for(Exception? current=error;current is not null;current=current.InnerException)
-            if(current is HttpRequestException {StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden})return false;
-        for(Exception? current=error;current is not null;current=current.InnerException)
-            if(current.Message.Contains("Anisette",StringComparison.OrdinalIgnoreCase)&&
-               current.Message.Contains("所有注入服务器均不可用",StringComparison.Ordinal))return true;
-        for(Exception? current=error;current is not null;current=current.InnerException)
-            if(current is RequestStageTimeoutException or TimeoutException or IOException or SocketException or HttpRequestException)return true;
-        return false;
+        // No ordinary device/header preparation failure may cancel the shared task.
+        // The surrounding catch filter already excludes an explicit task/EOF cancellation;
+        // HTTP 401/403/429, provider payload errors and transport failures therefore stay
+        // worker-local and retry with the existing jittered backoff.
+        return error is not (OutOfMemoryException or AccessViolationException);
     }
     private static readonly VerificationEvidence AccountAlreadySucceeded=new(null,"ACCOUNT_ALREADY_SUCCEEDED","未执行","该账号已验证成功，已跳过");
     private readonly record struct MockLine(long Row, long Offset, long Length, long Span, int Status, byte Reason = 0, int ProxyIndex = -1, int DeviceIndex = 0,int DeviceUsed=0,int DeviceLimit=0,VerificationEvidence? Evidence=null,AccountKey? AccountKey=null,double VerificationElapsedMs=0,int TimeoutCount=0,int SrpComputeMicroseconds=0);

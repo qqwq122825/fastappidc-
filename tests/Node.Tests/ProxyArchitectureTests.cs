@@ -26,7 +26,7 @@ internal static class ProxyArchitectureTests
   yield return ("No ready devices keeps preparing until stop without consuming account rows",CancelPreparation);
   yield return ("All Anisette providers unavailable keeps retrying until user stops",UnavailableProviderRetries);
   yield return ("Debug task records exact timed-out step, budget and actual entry IP:port",DebugTask);
-  yield return ("Explicit access-denied preparation is not retried through other IPs",AccessDenied);
+  yield return ("HTTP403 preparation remains worker-local and retries until user stops",AccessDenied);
  }
  static void Check(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
  static void Set(object value,string property,object data){var p=value.GetType().GetProperty(property)??throw new Exception("missing setting "+property);p.SetValue(value,data);}
@@ -140,7 +140,7 @@ internal static class ProxyArchitectureTests
  static async Task AccessDenied()
  {
   var reg=new Registrar((r,n,t)=>Task.FromException(new InvalidOperationException("Anisette denied",new HttpRequestException("fixture",null,HttpStatusCode.Forbidden))));var (lab,ready)=await Workspace(reg,new Verifier(),1);
-  using(lab){var task=lab.StartSimulation("self",ready.Id,Options(1));var done=await Done(lab,task.Id);Check(done.State=="Failed"&&reg.Calls==1&&done.RowsCommitted==0,"access denial must not trigger IP-cycling retry");}
+  using(lab){var task=lab.StartSimulation("self",ready.Id,Options(1));await Task.Delay(250);var live=lab.Get("self",task.Id);Check(live.State=="Running"&&live.RowsCommitted==0,$"HTTP403 stopped task: state={live.State} error={live.Error}");await Until(()=>reg.Calls>=2,5);lab.Cancel("self",task.Id);var done=await Done(lab,task.Id);Check(done.State=="Cancelled"&&reg.Calls>=2,"HTTP403 did not keep retrying until explicit stop");}
  }
  sealed class Handler(Func<HttpRequestMessage,HttpResponseMessage> respond):HttpMessageHandler{protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage m,CancellationToken t)=>Task.FromResult(respond(m));}
  sealed class Socks:IAsyncDisposable
