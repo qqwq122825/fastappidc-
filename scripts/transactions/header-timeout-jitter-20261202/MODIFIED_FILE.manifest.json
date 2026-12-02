@@ -2,11 +2,11 @@
   "role": "MODIFIED_FILE",
   "canonicalRoot": "D:/c#gsa",
   "baselineCommit": "765edf2c8f2f9b36c9bc10e62b8d5895e12b153c",
-  "mechanism": "Workers own preparation; only provisioned devices enter the pool; transport timeouts use the stage budget; and Anisette/header failures during account replacement remain inside the bounded row retry loop instead of cancelling the entire task.",
+  "mechanism": "Workers own preparation; only provisioned devices enter the pool; transient replacement failures stay in bounded row retries; exhausted retry leases are replaced; and live category totals advance with RowsFinished while disk/table persistence remains ordered.",
   "files": [
     {
       "path": "src/Node.Contracts/Models.cs",
-      "sha256": "b51766dacfc3b0ae23f0cc248a742f97874ef24a4de5138e45ce9c271cfe3cff",
+      "sha256": "6c879647983b6cae2407c0dd9e7799fa0bc209d312a36cb24dc22c3d56b8d318",
       "bytes": 5205
     },
     {
@@ -31,8 +31,8 @@
     },
     {
       "path": "src/Node.Engine/DataFileWorkspace.Simulation.cs",
-      "sha256": "5afbec398eeae329b7ad6f2cce517712930f43d89d76dadb12d7b34e8553d5aa",
-      "bytes": 67899
+      "sha256": "6acd2d56180763541c533dd10052a34984ac2359d9562986d87941c3da15d9a6",
+      "bytes": 68487
     },
     {
       "path": "src/Node.Engine/Verification/RequestStageRunner.cs",
@@ -45,9 +45,14 @@
       "bytes": 15002
     },
     {
+      "path": "tests/Node.Tests/DevicePoolTests.cs",
+      "sha256": "33d5e9811698b5a119dbcef2b4400ed4fb50369a67ac1660d2d5283fefe68397",
+      "bytes": 19992
+    },
+    {
       "path": "tests/Node.Tests/ProxyArchitectureTests.cs",
-      "sha256": "61764d284202e5e0e530b40c87b0d973e1140d9a6e70d650de4ec804d16adce3",
-      "bytes": 17161
+      "sha256": "f80a551c3c354b1341bdbe72fd6756ccfde05309424581c92f4019f0cbeefa53",
+      "bytes": 18069
     },
     {
       "path": "tests/Node.Tests/RequestStageTests.cs",

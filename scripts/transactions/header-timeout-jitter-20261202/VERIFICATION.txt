@@ -27,23 +27,23 @@ MODIFIED_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.T
 MODIFIED_STDOUT_1=PASS Wrapped transport failures retain the actionable inner reason
 MODIFIED_STDOUT_2=PASS Task concurrency100 starts100 device registrations without a secondary gate
 MODIFIED_STDOUT_3=PASS Task concurrency100 starts100 public-header requests without a secondary gate
-MODIFIED_STDOUT_FINAL=RESULT total=143 passed=143 failed=0
+MODIFIED_STDOUT_FINAL=RESULT total=144 passed=144 failed=0
 MODIFIED_STDERR=
 MODIFIED_EXIT=0
 MODIFIED_BEHAVIOR=task workers still directly own registration/public-header work without any independent cap; transport may use the full stage budget and retry waves are staggered.
 
 PACKAGE
-EXE=D:\c#gsa\dist\NodeController.device-pool-r7.exe
-SHA256=60E569E817FEE47EDAC647975FD7B5586793F14B867F05DD7BF6A69E95107F37
-BYTES=65542449
-BUILD_ID=20261202-worker-owned-preparation-r7
-INSTALL_NOTE=standard D:\c#gsa\dist\NodeController.device-pool.exe remained byte-identical because PID29552 launcher and PID9124 service were running and locking it; r7 was written side-by-side without killing the live task.
+EXE=D:\c#gsa\dist\NodeController.device-pool.exe
+SHA256=F5FF32973248023F2A38D4C730841F8B49629A4560702E313E77354A1DBCDC75
+BYTES=65542773
+BUILD_ID=20261202-worker-owned-preparation-r8
+INSTALL_NOTE=no NodeController process was running; r8 replaced the canonical EXE and all r6/r7/r8 side-by-side copies were removed.
 
 ROLLBACK_COMMAND=ROLLBACK.sh TARGET_REPOSITORY_COPY
-ROLLBACK_STDOUT=ROLLBACK_OK /tmp/gsa-r7-rollback-check-d0b7ff491dec4ffe9873df143cccba2a; BASELINE_MATCH_EXIT=0
+ROLLBACK_STDOUT=ROLLBACK_OK /tmp/gsa-r8-rollback-check-329ba8b4cb6443398c4f8d436d08e0ab; BASELINE_MATCH_EXIT=0
 ROLLBACK_STDERR=
 ROLLBACK_EXIT=0
-ROLLBACK_BEHAVIOR=all ten changed source/test files in the separate worktree matched baseline commit765edf2 after reverse-applying DIFF_FILE.patch.gz.
+ROLLBACK_BEHAVIOR=all eleven changed source/test files in the separate worktree matched baseline commit765edf2 after reverse-applying DIFF_FILE.patch.gz.
 
 DEVICE_POOL_FLOW_CHECK
 BASELINE_COMMAND=inspect AppleDeviceRegistrar Reserve/ReturnSlot and DevicePool.RentAsync/Lease.DisposeAsync at commit31e8e08
@@ -54,7 +54,7 @@ BASELINE_BEHAVIOR=failed/cancelled registration could leave a local incomplete s
 MODIFIED_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.Tests\Node.Tests.csproj -c Release
 MODIFIED_STDOUT_1=PASS Stopping during fresh registration releases permits without inventing ready devices
 MODIFIED_STDOUT_2=PASS Header failure preserves a healthy provisioned device for reuse
-MODIFIED_STDOUT_FINAL=RESULT total=143 passed=143 failed=0
+MODIFIED_STDOUT_FINAL=RESULT total=144 passed=144 failed=0
 MODIFIED_STDERR=
 MODIFIED_EXIT=0
 MODIFIED_BEHAVIOR=worker-local unregistered identity is deleted on registration failure/cancellation; after provisioning and headers succeed it becomes a leased DevicePool entry; on task stop DisposeAsync returns a still-valid device to idle, while a registered identity with only header failure remains reusable.
@@ -69,8 +69,36 @@ BASELINE_EXIT=0
 BASELINE_BEHAVIOR=the verifier correctly requested ReplaceIpAndDevice, but the replacement device/header operation ran inside a catch body; its wrapped transient failure escaped the row retry loop and cancelled the whole task.
 MODIFIED_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.Tests\Node.Tests.csproj -c Release
 MODIFIED_STDOUT_1=PASS Replacement Anisette failure retries the row instead of stopping the task
-MODIFIED_STDOUT_FINAL=RESULT total=143 passed=143 failed=0
+MODIFIED_STDOUT_FINAL=RESULT total=144 passed=144 failed=0
 MODIFIED_STDERR=
 MODIFIED_EXIT=0
 MODIFIED_BEHAVIOR=recovery now drops the failed route/device and continues; next attempt acquires a new SOCKS5 route and prepares the replacement inside the bounded account retry try/catch. A transient wrapped Anisette/HTTP/IO failure consumes one configured retry but cannot fail the entire task.
+
+
+LIVE_CATEGORY_CHECK
+BASELINE_COMMAND=observe running task78b71529d9154a3a9747a03a32865644 in r7 UI
+BASELINE_STDOUT=RowsFinished=2365 RowsCommitted=313 ResultsAwaitingCommit=2052 categorySum=313
+BASELINE_STDERR=
+BASELINE_EXIT=0
+BASELINE_BEHAVIOR=the completed total advanced for every returned worker, but category totals were overwritten every500ms from only the ordered durable prefix, so they jumped in batches.
+MODIFIED_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.Tests\Node.Tests.csproj -c Release
+MODIFIED_STDOUT=PASS Out-of-order completions publish immediately while ordered persistence catches up
+MODIFIED_ASSERTION=while RowsCommitted=0 and RowsFinished>=2, PasswordCorrect and sum(Counts) equal RowsFinished.
+MODIFIED_STDOUT_FINAL=RESULT total=144 passed=144 failed=0
+MODIFIED_STDERR=
+MODIFIED_EXIT=0
+MODIFIED_BEHAVIOR=while running, every returned result increments its live category before publishing RowsFinished; the category sum now equals completed immediately. rows.bin/category indexes and the table remain a separate ordered durable prefix for safe export/restart.
+
+EXHAUSTED_RETRY_DEVICE_CHECK
+BASELINE_COMMAND=read task-diagnostics.json for task78b71529d9154a3a9747a03a32865644
+BASELINE_STDOUT=state=Failed elapsedMs=152659 rowsFinished=3823 rowsCommitted=2316 deviceUsesStarted=4801 exceptionType=InvalidOperationException exceptionMessage=Device unavailable.
+BASELINE_STDERR=
+BASELINE_EXIT=0
+BASELINE_BEHAVIOR=an account retry could consume a device's15th use, then wait on that exhausted lease and let Device unavailable escape, stopping the entire task.
+MODIFIED_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.Tests\Node.Tests.csproj -c Release
+MODIFIED_STDOUT_1=PASS Retry replaces an exhausted device instead of failing the whole task
+MODIFIED_STDOUT_FINAL=RESULT total=144 passed=144 failed=0
+MODIFIED_STDERR=
+MODIFIED_EXIT=0
+MODIFIED_BEHAVIOR=before a retry waits, an invalid or exhausted lease is returned/retired and a replacement is prepared inside the bounded retry attempt; the account continues and the task does not fail.
 

@@ -22,6 +22,7 @@ internal static class ProxyArchitectureTests
   yield return ("Cached17 recover header preparation while3 missing devices cannot stop their work",Cached17);
   yield return ("Preparation timeout at accountRetry0 changes route and keeps preparing",PreparationRetry);
   yield return ("Replacement Anisette failure retries the row instead of stopping the task",ReplacementHeaderRetry);
+  yield return ("Retry replaces an exhausted device instead of failing the whole task",ExhaustedDeviceRetry);
   yield return ("No ready devices keeps preparing until stop without consuming account rows",CancelPreparation);
   yield return ("Debug task records exact timed-out step, budget and actual entry IP:port",DebugTask);
   yield return ("Explicit access-denied preparation is not retried through other IPs",AccessDenied);
@@ -114,6 +115,11 @@ internal static class ProxyArchitectureTests
   var reg=new Registrar((r,n,t)=>n==2?Task.FromException(new InvalidOperationException("Anisette 公共头获取失败（所有注入服务器均不可用）。",new HttpRequestException("fixture connection reset",new IOException("fixture transport")))):Task.CompletedTask);
   var verify=new RecoveringVerifier();var (lab,ready)=await Workspace(reg,verify,1);
   using(lab){var options=Options(1) with{UseProxyFlow=true,ProxyRetryCount=3};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address},new(){Address=third.Address}]).Id);Check(result.State=="Completed"&&result.RowsCommitted==1&&result.Counts["PasswordCorrect"]==1,$"replacement failure stopped task: state={result.State} error={result.Error}");Check(reg.Calls==3&&verify.Calls==2,$"expected initial+failed+recovered device and two account attempts; registrations={reg.Calls} verifications={verify.Calls}");}
+ }
+ static async Task ExhaustedDeviceRetry()
+ {
+  await using var first=new Socks();await using var second=new Socks();var reg=new Registrar((r,n,t)=>Task.CompletedTask);var verify=new RecoveringVerifier();var (lab,ready)=await Workspace(reg,verify,1);
+  using(lab){var options=Options(1) with{UseProxyFlow=true,ProxyRetryCount=3,DeviceMaxUses=1};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address}]).Id);Check(result.State=="Completed"&&result.RowsCommitted==1&&result.Counts["PasswordCorrect"]==1,$"exhausted retry stopped task: state={result.State} error={result.Error}");Check(reg.Calls==2&&verify.Calls==2,$"exhausted device was not replaced exactly once: registrations={reg.Calls} verifications={verify.Calls}");}
  }
  static async Task CancelPreparation()
  {

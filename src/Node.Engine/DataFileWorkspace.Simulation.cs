@@ -206,7 +206,7 @@ public sealed partial class DataFileWorkspace
             if(trace is not null)await trace.Writer.WriteAsync(new(observed.LineNumber,observed.Attempt,DateTimeOffset.UtcNow,observed.Stage,observed.ProxyAddress,observed.Outcome+": "+observed.Detail,false,observed.DurationMs)
                 {FailureKind=observed.Outcome,TimeoutSeconds=observed.TimeoutSeconds});
         };
-        var counts = Categories.Select(_=>0L).ToArray(); long handshakeAttempts = 0, handshakes = 0, devicePreparationFailures=0; long waitTicks = 0, waits = 0; var scheduledMin = int.MaxValue; var scheduledMax = 0; var inFlight = 0; var peak = 0; var reorderPeak = 0; var sha = "";
+        var counts = Categories.Select(_=>0L).ToArray();var liveCounts=Categories.Select(_=>0L).ToArray(); long handshakeAttempts = 0, handshakes = 0, devicePreparationFailures=0; long waitTicks = 0, waits = 0; var scheduledMin = int.MaxValue; var scheduledMax = 0; var inFlight = 0; var peak = 0; var reorderPeak = 0; var sha = "";
         var heapPeak = GC.GetTotalMemory(false); long wsPeak = 0; double cpuPeak = 0, lastCpu = initialCpu; long lastSample = 0;
         FileStream? records = null;FileStream? deviceIndex=null;FileStream? durationIndex=null;FileStream? srpComputeIndex=null;VerificationEvidenceStore? evidenceStore=null; var categoryStreams = new List<FileStream>(); var lastCommit = 0L; var gateReleased = false;
         var rate=new CompletionRateWindow();using var rateStop=CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -293,7 +293,7 @@ public sealed partial class DataFileWorkspace
             {
                 var returned=state=="Running"?Math.Max(rows,Interlocked.Read(ref finishedRows)):rows;
                 job.View = job.View with { State = state,Paused=state=="Running"&&job.PauseSignal is not null, Error = error, BytesRead = committed, RowsCommitted = rows,RowsFinished=returned,ResultsAwaitingCommit=Math.Max(0,returned-rows), AccountSuccessRebuildFromRow=accountSuccess?.RebuildFromRow(rows)??rows+1, RowsRead=Math.Max(rows,Interlocked.Read(ref producedRows)), TotalRows = state == "Completed" ? rows : job.View.TotalRows,
-                    Counts = Categories.Select((c, i) => (c, i)).ToDictionary(p => p.c, p => counts[p.i]), Sha256 = state == "Completed" ? sha : "",
+                    Counts = Categories.Select((c, i) => (c, i)).ToDictionary(p => p.c, p => state=="Running"?Volatile.Read(ref liveCounts[p.i]):counts[p.i]), Sha256 = state == "Completed" ? sha : "",
                     ElapsedMs = (long)elapsed,ChecksumScope="FullSource", ReadMs = Interlocked.Read(ref readTicks) * 1000d / Stopwatch.Frequency,
                     ScanMs = Interlocked.Read(ref scanTicks) * 1000d / Stopwatch.Frequency, CommitMs = commitTicks * 1000d / Stopwatch.Frequency,
                     CurrentRowsPerSecond = state=="Running"?rate.Current:0,CurrentSpeedSampleMs=rate.SampleAtMs,CurrentSpeedWindowMs=rate.WindowMs,CurrentSpeedSampleRows=baseRows+rate.SampleRows, RowsPerSecond = baseElapsed+elapsed > 0 ? returned * 1000 / (baseElapsed+elapsed) : 0, MiBPerSecond = baseElapsed+elapsed > 0 ? committed / 1048576d * 1000 / (baseElapsed+elapsed) : 0,
@@ -562,6 +562,9 @@ public sealed partial class DataFileWorkspace
                                     await WaitForResumeAsync(job,token);stage="AccountVerification";begin=Stopwatch.GetTimestamp();
                                     token.ThrowIfCancellationRequested();
                                     if(accountSuccess is not null&&item.AccountKey is { } finalKey&&accountSuccess.FindSuccess(finalKey) is var finalLine&&finalLine>0){result=Skip(item);break;}
+                                    // A retry can consume the device's last permitted use. Replace
+                                    // that exhausted/invalid lease before waiting on it again.
+                                    if(held is not null&&!held.CanUse)await ReleaseDevice();
                                     if(held is not null&&attempt>0)await held.WaitUntilReadyAsync(token);
                                     await WaitForResumeAsync(job,token);
                                     // Pauses/cooldowns may outlive a route. In-flight work may finish,
@@ -686,6 +689,7 @@ public sealed partial class DataFileWorkspace
                 await foreach (var result in output.Reader.ReadAllAsync())
                 {
                     var returned=Interlocked.Increment(ref finishedRows);
+                    Interlocked.Increment(ref liveCounts[result.Status]);
                     var issue=result.Status is 10 or 11
                         ?Categories[result.Status]+"："+(result.Evidence?.Reason??MockDetail(result.Reason))
                         :"";
@@ -693,6 +697,7 @@ public sealed partial class DataFileWorkspace
                     {
                         RowsFinished=returned,
                         ResultsAwaitingCommit=Math.Max(0,returned-rows),
+                        Counts=Categories.Select((c,i)=>(c,i)).ToDictionary(p=>p.c,p=>Volatile.Read(ref liveCounts[p.i])),
                         LatestIssueRow=issue.Length==0?job.View.LatestIssueRow:result.Row,
                         LatestIssue=issue.Length==0?job.View.LatestIssue:issue
                     };
