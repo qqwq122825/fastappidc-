@@ -2,18 +2,18 @@
   "role": "MODIFIED_FILE",
   "canonicalRoot": "D:/c#gsa",
   "baselineCommit": "765edf2c8f2f9b36c9bc10e62b8d5895e12b153c",
-  "modifiedCommit": "46d270cda308b5fe8d07f933892974b3e2503cc0",
-  "mechanism": "Worker-owned preparation and verified SPD classification; new devices use Sonoma 14.4.1 MacBookPro15,1/16,1 profiles; proxy API settings now save without supplier/domain/port/path validation, and test/extraction performs the actual HTTP(S) request. Existing provisioned identities remain byte-stable.",
+  "modifiedCommit": "63fa36290a7912c00a9a51002435adf328fd858d",
+  "mechanism": "Worker-owned preparation and verified SPD classification; Sonoma14.4.1 MacBook-only identities; unrestricted proxy API save/test flow; transient Anisette all-provider outages including HTTP429 now remain worker-local with jittered retry until service recovery or explicit user stop, while HTTP401/403 remain terminal access denial.",
   "files": [
     {
       "path": "scripts/transactions/header-timeout-jitter-20261202/DIFF_FILE.patch.gz",
-      "sha256": "9faca2e1bd10a11d84d707efb843cb5659542776bb033eb4cfe352d59861bc96",
-      "bytes": 59964
+      "sha256": "ce30bceede4481f3eb58430865058da112813824296f4d2101725d8e36ea3d42",
+      "bytes": 99555
     },
     {
       "path": "scripts/transactions/header-timeout-jitter-20261202/MODIFIED_FILE.manifest.json",
-      "sha256": "76360a284a56fa7ee505ded56c2c9d82aa50cb27b5a3926cdf8f8a55e9197c1d",
-      "bytes": 4165
+      "sha256": "7da181b949e7c630b7f3509c85764a678a0aba292d0bd89c57f95b6d013ae2f5",
+      "bytes": 5643
     },
     {
       "path": "scripts/transactions/header-timeout-jitter-20261202/ROLLBACK.sh",
@@ -22,8 +22,8 @@
     },
     {
       "path": "scripts/transactions/header-timeout-jitter-20261202/VERIFICATION.txt",
-      "sha256": "323e86da676eb32257e9e76a62002fc7851dee08213f335f0427c3561eb2bb27",
-      "bytes": 15395
+      "sha256": "86aa37f27d20fab6b9818c5cb7bdc450d10af78c1047cdb3b610572449efecb8",
+      "bytes": 18713
     },
     {
       "path": "src/Node.Contracts/FileModels.cs",
@@ -32,8 +32,8 @@
     },
     {
       "path": "src/Node.Contracts/Models.cs",
-      "sha256": "90d8084edfdc775bd1fa0ae3aa23127139a9784aa95f6a8cbcd406a77187e204",
-      "bytes": 5204
+      "sha256": "f2361025d3b872d7f2e9709b140aedee37aa9e4c558b8d3a78f09dc5afa3bd25",
+      "bytes": 5196
     },
     {
       "path": "src/Node.Engine/Apple/AppleAnisette.cs",
@@ -72,8 +72,8 @@
     },
     {
       "path": "src/Node.Engine/DataFileWorkspace.Simulation.cs",
-      "sha256": "79e7cd0019680f28640b414c35131e8b857fbb4dddd164df677d57f6df399200",
-      "bytes": 68506
+      "sha256": "322d5647b266617357e7ba0db44bd66b1cd9244f1adf7fc6293780472b023817",
+      "bytes": 68754
     },
     {
       "path": "src/Node.Engine/Verification/RequestStageRunner.cs",
@@ -132,8 +132,8 @@
     },
     {
       "path": "tests/Node.Tests/ProxyArchitectureTests.cs",
-      "sha256": "f80a551c3c354b1341bdbe72fd6756ccfde05309424581c92f4019f0cbeefa53",
-      "bytes": 18069
+      "sha256": "3b7b696a6b7e792f28f8f1666612b743be1b8b09d295dcd019b71993e8048c1f",
+      "bytes": 18961
     },
     {
       "path": "tests/Node.Tests/RequestStageTests.cs",

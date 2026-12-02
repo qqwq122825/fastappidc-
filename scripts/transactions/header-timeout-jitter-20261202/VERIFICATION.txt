@@ -232,3 +232,34 @@ ROLLBACK_EXIT=0
 ROLLBACK_PROBE_STDOUT=REJECT 当前提取 API 仅支持已指定供应商的 /iplist 接口；节点地址请用手动导入。
 ROLLBACK_PROBE_EXIT=3
 ROLLBACK_BEHAVIOR=A separate copy of modified commit46d270c reverse-applied DIFF_FILE.patch.gz and the identical arbitrary endpoint was rejected by the original fixed-provider rule. The canonical source and installed r11 EXE remained modified.
+
+ANISETTE_RETRY_R12
+DATE_LOCAL=2026-12-02
+TARGET=D:\c#gsa\src\Node.Engine\DataFileWorkspace.Simulation.cs
+BASELINE_COMMIT=a68aaf48cfdefc514b67da2ba982df50accfd347
+BASELINE_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.Tests\Node.Tests.csproj -c Release --no-build
+BASELINE_STDOUT=FAIL All Anisette providers unavailable keeps retrying until user stops: temporary provider outage stopped task: state=Failed error=任务状态异常：Anisette provisioning 失败（所有注入服务器均不可用）。; RESULT total=148 passed=147 failed=1
+BASELINE_STDERR=
+BASELINE_EXIT=1
+BASELINE_BEHAVIOR=An all-provider Anisette wrapper whose last cause was InvalidDataException was not classified retryable, escaped the worker, cancelled the shared failure token and stopped the whole task after one registration attempt.
+CHANGED_SYMBOLS=DataFileWorkspace.PreparationCanRetry; HealthInfo.CurrentBuild
+MODIFIED_COMMIT=63fa36290a7912c00a9a51002435adf328fd858d
+MODIFIED_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.Tests\Node.Tests.csproj -c Release --no-build
+MODIFIED_STDOUT=PASS All Anisette providers unavailable keeps retrying until user stops (1217ms); PASS Explicit access-denied preparation is not retried through other IPs; RESULT total=148 passed=148 failed=0
+MODIFIED_STDERR=
+MODIFIED_EXIT=0
+MODIFIED_BEHAVIOR=Anisette all-provider-unavailable and HTTP429 are worker-local retryable preparation failures. Each worker releases/evicts its failed route, waits with 0.75..6.25s jittered bounded backoff, obtains another SOCKS5 route and retries without claiming an account or stopping sibling workers. Retry continues until recovery or explicit user stop. HTTP401/403 remain terminal access-denial errors.
+PACKAGE_EXE=D:\c#gsa\dist\NodeController.device-pool.exe
+PACKAGE_SOURCE=D:\c#gsa\artifacts\anisette-retry-r12-win-x64-20261202\NodeController.exe
+PACKAGE_SHA256=FE4F5DC821BF90A2DD1600D3C112ED2CDE1D0A4DADEB50AD642236E3A1A28236
+PACKAGE_BYTES=65546602
+PACKAGE_BUILD_ID=20261202-anisette-retry-r12
+PACKAGE_STDOUT=STANDALONE_SMOKE=PASS; PACKAGE=PASS
+PACKAGE_EXIT=0
+ROLLBACK_COMMAND=D:\c#gsa\scripts\transactions\header-timeout-jitter-20261202\ROLLBACK.sh TEMP_MODIFIED_WORKTREE
+ROLLBACK_STDOUT=ROLLBACK_OK /tmp/gsa-r12-rollback-ca727abb4c0548a796cf1a075d246c29
+ROLLBACK_STDERR=
+ROLLBACK_EXIT=0
+ROLLBACK_PROBE_STDOUT=TERMINAL
+ROLLBACK_PROBE_EXIT=3
+ROLLBACK_BEHAVIOR=The same all-provider-unavailable wrapper returned TERMINAL after the separate modified copy was rolled back; canonical source and installed r12 EXE remained modified.
