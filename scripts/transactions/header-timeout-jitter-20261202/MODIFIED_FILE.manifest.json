@@ -1,30 +1,52 @@
 {
   "role": "MODIFIED_FILE",
   "canonicalRoot": "D:/c#gsa",
-  "baselineCommit": "765edf2c8f2f9b36c9bc10e62b8d5895e12b153c",
-  "modifiedCommit": "22d9d7f9d5357a56922ffa106c22c629b7e525d0",
-  "mechanism": "Async worker-owned end-to-end preparation/verification with multicore ThreadPool CPU work; Sonoma14.4.1 MacBook-only identities; unrestricted proxy API; every ordinary worker preparation exception including HTTP401/403/429 remains worker-local with proxy rotation and jittered retry until recovery or explicit stop. Shared-task cancellation is reserved for explicit user/system cancellation and catastrophic runtime failures.",
-  "files": [
+  "pristineBaselineCommit": "765edf2c8f2f9b36c9bc10e62b8d5895e12b153c",
+  "behaviorBaselineCommit": "318acce",
+  "modifiedCommit": "31191e27e472eba0dbb8cf03a0e8d9c76ca90025",
+  "buildId": "20261202-large-total-continuity-r14",
+  "mechanism": "Background preflight count and validation are independent but the validation view inherits and continuously mirrors the greatest preflight row count; StartRow selects the first physical account (0=>1), partial totals remain marked +, and transient backend polling failures retry without stopping the task.",
+  "changedBranch": "DataFileWorkspace.StartSimulation -> Job.PreflightSource -> RunSimulationAsync.PublishPreflightProgress; native/web partial-total rendering; LauncherForm long-operation timeout and activity retry",
+  "acceptance": {
+    "baseline": "PRELOADED=500000 STARTED=0 PRESERVED=False",
+    "modified": "PRELOADED=500000 STARTED=700000 PRESERVED=True",
+    "rollback": "PRELOADED=500000 STARTED=0 PRESERVED=False",
+    "tests": "148/148",
+    "package": "PASS",
+    "standaloneSmoke": "PASS"
+  },
+  "artifacts": [
     {
-      "path": "scripts/transactions/header-timeout-jitter-20261202/DIFF_FILE.patch.gz",
-      "sha256": "87b49e340a154ff1f4662fd6ffd4783766b933bdcac3b2304d149c0c76025f74",
-      "bytes": 142754
+      "role": "MODIFIED_FILE",
+      "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\MODIFIED_FILE.manifest.json",
+      "sha256": null,
+      "bytes": null
     },
     {
-      "path": "scripts/transactions/header-timeout-jitter-20261202/MODIFIED_FILE.manifest.json",
-      "sha256": "9a725d719e6206d1be2d033c8827ffdc29b6b3ccfb2532121be962e99ae2e9f4",
-      "bytes": 5674
+      "role": "DIFF_FILE",
+      "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\DIFF_FILE.patch.gz",
+      "sha256": "25657f1ffe09f9acc3f368b2f4023b88eb5a9202b76a91d77cb5a9739a81485c",
+      "bytes": 196365
     },
     {
-      "path": "scripts/transactions/header-timeout-jitter-20261202/ROLLBACK.sh",
+      "role": "VERIFICATION",
+      "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\VERIFICATION.txt",
+      "sha256": "46b86661eafa9a07866135025d8e4041bfac41d72cd80f27f59a1bbb83c2073a",
+      "bytes": 28467
+    },
+    {
+      "role": "ROLLBACK",
+      "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\ROLLBACK.sh",
       "sha256": "349f79fdf9ebe8236b64a4c2b52be7126e77f19a2dbc5132cb4e1a36254fe348",
       "bytes": 506
-    },
-    {
-      "path": "scripts/transactions/header-timeout-jitter-20261202/VERIFICATION.txt",
-      "sha256": "b7d61868e1a2b7c256a4c24d0c6eafb0fed6ff1e5b7a49bfafbe127840a7280e",
-      "bytes": 21291
-    },
+    }
+  ],
+  "package": {
+    "path": "D:\\c#gsa\\dist\\NodeController.device-pool.exe",
+    "sha256": "940fc32525c3f5302d2a14eab16d7a547224f4880507f993f8ed492c52332726",
+    "bytes": 65546844
+  },
+  "sourceFiles": [
     {
       "path": "src/Node.Contracts/FileModels.cs",
       "sha256": "d3f9d6c55f99db2d40672dbd256c6524072b55654b80d53ed20043a93d011a30",
@@ -32,8 +54,8 @@
     },
     {
       "path": "src/Node.Contracts/Models.cs",
-      "sha256": "15404077ca5fc8357b177b0ead08cea49d558f46dc0d3b2f21e8805f8cdc1f26",
-      "bytes": 5201
+      "sha256": "04c46bd72e764a0f327e5cd5e1eef2e9f7b41fd11a6835ff509f5753c8d17a10",
+      "bytes": 5204
     },
     {
       "path": "src/Node.Engine/Apple/AppleAnisette.cs",
@@ -72,8 +94,13 @@
     },
     {
       "path": "src/Node.Engine/DataFileWorkspace.Simulation.cs",
-      "sha256": "08cfb5c476b8e5fa324a09b52c17218639150f6670da31414b9771cb8b983179",
-      "bytes": 68380
+      "sha256": "f9aa13d431558e338af641ef27e954c6a6111bdf5e65dd43200747794a030571",
+      "bytes": 69218
+    },
+    {
+      "path": "src/Node.Engine/DataFileWorkspace.cs",
+      "sha256": "8d528b98fa1f695aefe2fc0a2cd220fefd5309e809072ab3a2e857648290e773",
+      "bytes": 29647
     },
     {
       "path": "src/Node.Engine/Verification/RequestStageRunner.cs",
@@ -86,9 +113,14 @@
       "bytes": 16940
     },
     {
+      "path": "src/Node.Host/LauncherForm.Results.cs",
+      "sha256": "ff9139af9c96194e74e0eba6d1d8c88d2b4b1ffec9d4165cf33c879444069e67",
+      "bytes": 17178
+    },
+    {
       "path": "src/Node.Host/LauncherForm.cs",
-      "sha256": "a6ab258b13a155a0f58827f9e52756c296519512ef8bb790af3cf373ef2ef8c2",
-      "bytes": 27206
+      "sha256": "4f61feebb633e3a7e2121ec335d73d71f5cb38a1e3a750345e1c4afc87e7d9fa",
+      "bytes": 27480
     },
     {
       "path": "src/Node.Host/ProxyApiSettingsStore.cs",
@@ -102,8 +134,8 @@
     },
     {
       "path": "src/Node.Host/wwwroot/index.html",
-      "sha256": "5a806bdfc338052bbcef8a1adafcd2c3d1ee9faf664eac27e1c505461fcef23d",
-      "bytes": 23981
+      "sha256": "de8263be11462255d88b3f6d2c39dec0b0e627a7517bb69a4f24986b8ab6d891",
+      "bytes": 23997
     },
     {
       "path": "src/Node.Probes/ProxyPoolService.cs",
@@ -127,8 +159,8 @@
     },
     {
       "path": "tests/Node.Tests/Program.cs",
-      "sha256": "0aab294b87c8c84b8b5ce35f3c2351e4855d8d2db330229d509f3908f1c1c8fe",
-      "bytes": 89521
+      "sha256": "a021da5c7dfbaaf7413c40b9639f95c67dec4ed933902f0284da2cc320f9fec1",
+      "bytes": 90349
     },
     {
       "path": "tests/Node.Tests/ProxyArchitectureTests.cs",

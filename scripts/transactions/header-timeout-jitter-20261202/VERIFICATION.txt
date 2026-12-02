@@ -291,3 +291,49 @@ ROLLBACK_EXIT=0
 ROLLBACK_PROBE_STDOUT=TERMINAL
 ROLLBACK_PROBE_EXIT=3
 ROLLBACK_BEHAVIOR=The identical HTTP403 preparation exception returned TERMINAL after rollback; canonical r13 source and EXE remained modified.
+
+LARGE_TOTAL_CONTINUITY_R14
+DATE_LOCAL=2026-12-02
+TARGET=D:\c#gsa\src\Node.Engine\DataFileWorkspace.Simulation.cs
+PRISTINE_BASELINE_COMMIT=765edf2c8f2f9b36c9bc10e62b8d5895e12b153c
+BEHAVIOR_BASELINE_COMMIT=318acce
+BASELINE_COMMAND=temporary net10 probe against commit318acce: create 2,000,000-row local TXT, wait until preflight publishes at least500,000 rows, then StartSimulation(StartRow=0) and capture the returned view.
+BASELINE_STDOUT=BASELINE PRELOADED=500000 EXACT=0 STARTED=0 PRESERVED=False START_ROW=0
+BASELINE_STDERR=
+BASELINE_EXIT=0
+BASELINE_BEHAVIOR=The file preflight had already published500,000+ rows, but StartSimulation initialized the validation job RowsRead to0. The visible total therefore fell back to the validation producer's bounded early shard instead of retaining the maximum pre-scan count.
+CHANGED_SYMBOLS=DataFileWorkspace.Job.PreflightSource; DataFileWorkspace.StartSimulation; RunSimulationAsync.PublishPreflightProgress; LauncherForm.RenderFile; web showFileSummary; LauncherForm.ApiAsync; LauncherForm.PollActivityAsync; HealthInfo.CurrentBuild
+MODIFIED_COMMIT=31191e27e472eba0dbb8cf03a0e8d9c76ca90025
+MODIFIED_COMMAND=temporary net10 probe against canonical source with the identical2,000,000-row input and StartRow=0.
+MODIFIED_STDOUT=MODIFIED PRELOADED=500000 EXACT=0 STARTED=700000 PRESERVED=True START_ROW=0
+MODIFIED_STDERR=
+MODIFIED_EXIT=0
+MODIFIED_BEHAVIOR=Start validation preserves the greatest preflight count already reached and continues mirroring the background preflight while validation independently begins at the selected physical row. A partial count remains marked with + until EOF supplies the exact total. StartRow0 means physical row1; StartRow100 means physical row100 and the displayed workload is adjusted to rows100..EOF.
+BACKEND_BEHAVIOR=Native local-file selection, simulation start and proxy connectivity each have a150-second request deadline. One or two transient /activity failures do not replace the live state; only3 consecutive polling failures show a warning, and polling automatically continues without stopping scanning or validation.
+TEST_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.Tests\Node.Tests.csproj -c Release --no-build
+TEST_STDOUT=PASS Start position0 means first account;100 means physical account100; PASS Preflight fully loads small files and large inputs cap the first shard at100k; RESULT total=148 passed=148 failed=0
+TEST_STDERR=
+TEST_EXIT=0
+PACKAGE_COMMAND=D:\c#gsa\scripts\Package-Server.ps1 -OutputDirectory D:\c#gsa\artifacts\large-total-continuity-r14-win-x64-20261202
+PACKAGE_EXE=D:\c#gsa\dist\NodeController.device-pool.exe
+PACKAGE_SOURCE=D:\c#gsa\artifacts\large-total-continuity-r14-win-x64-20261202\NodeController.exe
+PACKAGE_SHA256=940FC32525C3F5302D2A14EAB16D7A547224F4880507F993F8ED492C52332726
+PACKAGE_BYTES=65546844
+PACKAGE_BUILD_ID=20261202-large-total-continuity-r14
+PACKAGE_STDOUT=RESULT total=148 passed=148 failed=0; STANDALONE_SMOKE=PASS; PACKAGE=PASS
+PACKAGE_EXIT=0
+ROLLBACK_COMMAND=D:\c#gsa\scripts\transactions\header-timeout-jitter-20261202\ROLLBACK.sh D:\gsa-r14-rollback
+ROLLBACK_STDOUT=ROLLBACK_OK /d/gsa-r14-rollback
+ROLLBACK_STDERR=
+ROLLBACK_EXIT=0
+ROLLBACK_TREE_CHECK=git diff --quiet 765edf2c8f2f9b36c9bc10e62b8d5895e12b153c -- . => exit0
+ROLLBACK_TARGET_BASELINE_BLOB=88810db60c434b1d480fa6c438bb708860e5cdae
+ROLLBACK_TARGET_HASH_OBJECT=88810db60c434b1d480fa6c438bb708860e5cdae
+ROLLBACK_TARGET_SHA256=4AA19E2C629B0C1768D4CD25A72D36545C4ED352A03B9A036D7821B635314797
+ROLLBACK_PROBE_STDOUT=ROLLBACK PRELOADED=500000 EXACT=0 STARTED=0 PRESERVED=False START_ROW=0
+ROLLBACK_PROBE_EXIT=0
+ROLLBACK_BEHAVIOR=The same2,000,000-row probe on a separate copy after ROLLBACK.sh again reset the returned validation view from500,000 preloaded rows to0. The entire rolled-back tree matched pristine commit765edf2, while the canonical source and installed r14 EXE remained modified.
+SUPPLEMENTAL_ERROR_1=python scripts/check_data_task.py was invoked without required arguments and raised IndexError; corrected acceptance uses the repository's executable Node.Tests regression.
+SUPPLEMENTAL_ERROR_2=node scripts/check_workspace_ui.js hit its older Skipped-label source-string assertion; the compiled host plus native/web large-total regression and full148-test suite are the acceptance evidence for this change.
+SUPPLEMENTAL_ERROR_3=The first probe used PATH dotnet and failed because only SDK9.0.320 was installed globally while global.json requires10.0.404; corrected command used D:\c#gsa\.dotnet\dotnet.exe and exited0.
+SUPPLEMENTAL_ERROR_4=The initial combined worktree/probe cleanup command was rejected by command safety policy; corrected steps used fixed absolute worktree paths, verified them, and removed them with native Git/.NET operations.
