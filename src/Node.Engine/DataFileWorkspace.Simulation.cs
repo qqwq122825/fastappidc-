@@ -531,7 +531,10 @@ public sealed partial class DataFileWorkspace
                             if(workerProxy is not null){job.LivePool!.Evict(workerProxy);workerProxy.Dispose();workerProxy=null;workerProxyAddress="";}
                             lock(sync)job.View=job.View with{LatestIssue="设备/公共头准备重试中："+RequestStageRunner.SafeReason(error)};
                             if(trace is not null)await trace.Writer.WriteAsync(new(0,prepareAttempt+1,DateTimeOffset.UtcNow,"设备准备/退避重试",address,RequestStageRunner.SafeReason(error),true,0){FailureKind=error.GetType().Name,TimeoutSeconds=options.ProxyTimeoutSeconds});
-                            try{await Task.Delay((int)Math.Min(5000L,500L*(prepareAttempt+1L)),preparingToken);}
+                            // Workers remain fully independent and uncapped, but failed
+                            // preparation retries must not form one synchronized wave.
+                            var retryDelay=(int)Math.Min(5000L,500L*(prepareAttempt+1L))+Random.Shared.Next(250,1251);
+                            try{await Task.Delay(retryDelay,preparingToken);}
                             catch(OperationCanceledException)when(!token.IsCancellationRequested&&preparationStop.IsCancellationRequested){return;}
                         }
                     }

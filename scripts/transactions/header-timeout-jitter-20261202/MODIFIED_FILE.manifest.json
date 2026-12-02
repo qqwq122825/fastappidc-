@@ -1,0 +1,48 @@
+{
+  "role": "MODIFIED_FILE",
+  "canonicalRoot": "D:/c#gsa",
+  "baselineCommit": "765edf2c8f2f9b36c9bc10e62b8d5895e12b153c",
+  "mechanism": "Transport connect ceilings are above the user stage budget, failed preparation retries are jittered, and wrapped transport reasons are exposed without adding any secondary concurrency gate.",
+  "files": [
+    {
+      "path": "src/Node.Contracts/Models.cs",
+      "sha256": "50846df6e14e0aeca287c964922f992249332f1e633be7e708b77e003ddc7b68",
+      "bytes": 5205
+    },
+    {
+      "path": "src/Node.Engine/Apple/AppleAnisette.cs",
+      "sha256": "1ab0697a077a54b38326f5b9cb48eb8d0deaaf80082a6b45bbe65a5ae2500f41",
+      "bytes": 18643
+    },
+    {
+      "path": "src/Node.Engine/Apple/AppleGsaVerifier.cs",
+      "sha256": "a8aa0c7e8fe964a7f3d6ccadf5fc31caa2ef0e7cdc9068f8028dedbe25fecfeb",
+      "bytes": 14361
+    },
+    {
+      "path": "src/Node.Engine/Apple/AppleIdmsaVerifier.cs",
+      "sha256": "938e71ca1eae727036cbaa086d7b068927e596288cf0c17183ec74488117dd22",
+      "bytes": 16254
+    },
+    {
+      "path": "src/Node.Engine/DataFileWorkspace.Simulation.cs",
+      "sha256": "0709a47c84dfae1c318779a22a9e20694af1ea420e598e13e1cf657372bdc777",
+      "bytes": 67497
+    },
+    {
+      "path": "src/Node.Engine/Verification/RequestStageRunner.cs",
+      "sha256": "cce18cbaeb2ac9f5e53afe0a5f4a1998617ea08c6c00f9a63c4f8a031eff30de",
+      "bytes": 4176
+    },
+    {
+      "path": "tests/Node.Tests/ProxyArchitectureTests.cs",
+      "sha256": "f159e5d3f829f0397e2f57f0d88a720a7521974abd61d9fc103c7e249ee39518",
+      "bytes": 15476
+    },
+    {
+      "path": "tests/Node.Tests/RequestStageTests.cs",
+      "sha256": "5b945bcfdbd3c55d160db1af3634765b3a09faf09192f245df0973077ea099d0",
+      "bytes": 7966
+    }
+  ]
+}

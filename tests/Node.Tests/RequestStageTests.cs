@@ -15,6 +15,11 @@ internal static class RequestStageTests
             var runner=new RequestStageRunner(TimeSpan.FromMilliseconds(40));try{await runner.RunAsync("验证/第二步",ct=>Task.Delay(500,ct),default);throw new Exception("missing timeout");}catch(RequestStageTimeoutException error){Check(error.Stage=="验证/第二步"&&error.Message.Contains("0.04秒"),"safe stage and configured budget");}
             using var stop=new CancellationTokenSource(10);try{await runner.RunAsync("注册/取消",ct=>Task.Delay(500,ct),stop.Token);throw new Exception("missing cancellation");}catch(OperationCanceledException){}
         });
+        yield return ("Wrapped transport failures retain the actionable inner reason",()=>
+        {
+            var reason=RequestStageRunner.SafeReason(new InvalidOperationException("outer operation failed",new HttpRequestException("proxy connect failed",new IOException("connection reset"))));
+            Check(reason.Contains("outer operation failed")&&reason.Contains("HTTP/")&&reason.Contains("网络/文件IO失败"),reason);return Task.CompletedTask;
+        });
         yield return ("Registration and verification use fresh request stages, not one task budget",async()=>
         {
             var (lab,ready)=Workspace(new Registrar(3,420),new Verifier(3,420));using(lab){var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=1,ProxyTimeoutSeconds=1}).Id);Check(done.State=="Completed"&&done.Counts["PasswordCorrect"]==1&&done.ElapsedMs>2000&&done.RequestStageTimeoutSeconds==1,"six sub-second requests complete even when total exceeds1s");}

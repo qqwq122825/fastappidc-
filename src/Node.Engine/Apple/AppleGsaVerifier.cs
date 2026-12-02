@@ -119,7 +119,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier
         catch (Exception error) { return Failure(error); }
 
         var route = AppleProxyRoute.Parse(request.ProxyAddress);
-        using var http = AppleHttp.Create(route, settings.ExtraCaPem, TimeSpan.FromSeconds(10), headers.UserAgent);
+        using var http = AppleHttp.Create(route, settings.ExtraCaPem, TimeSpan.FromSeconds(30), headers.UserAgent);
         var srp = new AppleSrpClient(credentials.Account, credentials.Password, paddedPublicKey: false);
         AccountVerificationResult Timed(AccountVerificationResult result)=>result with{SrpComputeMicroseconds=srp.ComputeMicroseconds};
         var cpd = headers.Cpd();

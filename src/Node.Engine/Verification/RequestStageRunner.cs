@@ -35,6 +35,7 @@ public sealed class RequestStageRunner(TimeSpan timeout)
         OperationCanceledException=>"请求取消或超出阶段预算",
         SocketException socket=>"Socket/"+socket.SocketErrorCode,
         HttpRequestException http=>"HTTP/"+http.HttpRequestError+(http.StatusCode is { } status?"/"+(int)status:"")+(http.InnerException is null?"":" -> "+SafeReason(http.InnerException)),
+        InvalidOperationException invalid when invalid.InnerException is not null=>invalid.Message+" -> "+SafeReason(invalid.InnerException),
         InvalidDataException=>"响应数据或SOCKS协议格式无效",
         IOException io=>"网络/文件IO失败"+(io.InnerException is null?"":" -> "+SafeReason(io.InnerException)),
         _=>error.GetType().Name

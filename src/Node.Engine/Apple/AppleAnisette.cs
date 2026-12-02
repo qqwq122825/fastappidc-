@@ -47,8 +47,11 @@ public sealed class AppleAnisetteClient
     {
         this.settings = settings;
         store = stateStore ?? new AppleDeviceStateStore(settings.DeviceDirectory);
-        apple = appleClient ?? AppleHttp.Create(null, settings.ExtraCaPem, TimeSpan.FromSeconds(10));
-        provider = providerClient ?? AppleHttp.Create(null, null, TimeSpan.FromSeconds(10));
+        // The per-stage RequestStageRunner is authoritative. Keep the transport
+        // ceiling above the configured stage budget instead of cutting requests
+        // off at the old fixed ten seconds.
+        apple = appleClient ?? AppleHttp.Create(null, settings.ExtraCaPem, TimeSpan.FromSeconds(30));
+        provider = providerClient ?? AppleHttp.Create(null, null, TimeSpan.FromSeconds(30));
     }
 
     public AppleDeviceStateStore Store => store;
@@ -204,7 +207,7 @@ public sealed class AppleAnisetteClient
 
     private async Task<(string Start, string Finish)> LookupAsync(AppleDeviceProfile profile, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token)
     {
-        using var routed = route is null ? null : AppleHttp.Create(route, settings.ExtraCaPem, TimeSpan.FromSeconds(10));
+        using var routed = route is null ? null : AppleHttp.Create(route, settings.ExtraCaPem, TimeSpan.FromSeconds(30));
         var client = routed ?? apple;
         using var request = new HttpRequestMessage(HttpMethod.Get, settings.GsaLookup);
         AddProvisioningHeaders(request, profile, identity);
@@ -227,7 +230,7 @@ public sealed class AppleAnisetteClient
 
     private async Task<PlDict> PostPlistAsync(Uri url, PlDict fields, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token)
     {
-        using var routed = route is null ? null : AppleHttp.Create(route, settings.ExtraCaPem, TimeSpan.FromSeconds(10));
+        using var routed = route is null ? null : AppleHttp.Create(route, settings.ExtraCaPem, TimeSpan.FromSeconds(30));
         var client = routed ?? apple;
         var body = Plist.WriteXml(new PlDict().Add("Header", new PlDict()).Add("Request", fields));
         using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new ByteArrayContent(body) };
@@ -245,7 +248,7 @@ public sealed class AppleAnisetteClient
 
     private async Task<ApplePublicHeaders> RequestHeadersAsync(string origin, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token)
     {
-        using var routed = route is null ? null : AppleHttp.Create(route, null, TimeSpan.FromSeconds(10));
+        using var routed = route is null ? null : AppleHttp.Create(route, null, TimeSpan.FromSeconds(30));
         var client = routed ?? provider;
         var body = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, string?>
         {

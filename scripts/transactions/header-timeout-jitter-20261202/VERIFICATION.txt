@@ -1,0 +1,46 @@
+HEADER_TIMEOUT_JITTER_VERIFICATION
+DATE=2026-12-02 Asia/Shanghai
+CANONICAL_REPOSITORY=D:\c#gsa
+BASELINE_COMMIT=765edf2c8f2f9b36c9bc10e62b8d5895e12b153c
+
+GOAL
+Keep task concurrency as the only preparation concurrency while preventing the old fixed ten-second transport ceiling and synchronized retries from leaving every worker in public-header preparation.
+
+CHANGED_MECHANISM
+Apple transport ConnectTimeout changed from10s to30s so FileSimulationRequest.ProxyTimeoutSeconds/RequestStageRunner remains the authoritative per-request budget.
+Preparation retry keeps one loop per task worker and adds 250..1250ms jitter after the existing bounded backoff; it adds no semaphore, queue, or concurrency cap.
+Wrapped InvalidOperationException now includes its safe inner HTTP/IO reason instead of only the generic exception type.
+
+BASELINE_COMMAND=read task-diagnostics.json for task 665f7832d570432db35bdc2591d74038
+BASELINE_STDOUT=rowsFinished=0 rowsCommitted=0 proxyHandshakeAttempts=2673 proxyHandshakeSucceeded=1894 publicHeaderCount=4162 publicHeaderAverageMs=9582.640876501682 publicHeaderMaxMs=10028.092 elapsedMs=55985
+BASELINE_STDERR=
+BASELINE_EXIT=0
+BASELINE_BEHAVIOR=988 task workers did start and made4162 public-header attempts, but the old fixed10s transport connect ceiling ended them before the configured20s stage budget; no account was claimed.
+
+REAL_PROBE_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project C:\Users\Administrator\AppData\Local\Temp\node-real-header-probe-r4\probe.csproj -c Release
+REAL_PROBE_STDOUT=IMPORT outcome=Imported nodes=200 | HEADER success elapsedMs=4040 node=146.190.52.23:10037 md=40
+REAL_PROBE_STDERR=
+REAL_PROBE_EXIT=0
+REAL_PROBE_BEHAVIOR=one live SOCKS5 route completed the real public-header request under the20s stage budget.
+
+MODIFIED_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.Tests\Node.Tests.csproj -c Release
+MODIFIED_STDOUT_1=PASS Wrapped transport failures retain the actionable inner reason
+MODIFIED_STDOUT_2=PASS Task concurrency100 starts100 device registrations without a secondary gate
+MODIFIED_STDOUT_3=PASS Task concurrency100 starts100 public-header requests without a secondary gate
+MODIFIED_STDOUT_FINAL=RESULT total=142 passed=142 failed=0
+MODIFIED_STDERR=
+MODIFIED_EXIT=0
+MODIFIED_BEHAVIOR=task workers still directly own registration/public-header work without any independent cap; transport may use the full stage budget and retry waves are staggered.
+
+PACKAGE
+EXE=D:\c#gsa\dist\NodeController.device-pool-r5.exe
+SHA256=F2E266B4F92FE3F00EA7CA31804A5038166CEC1D58F118EDB27496CA9874B510
+BYTES=65542421
+BUILD_ID=20261202-worker-owned-preparation-r5
+INSTALL_NOTE=standard D:\c#gsa\dist\NodeController.device-pool.exe remained byte-identical because PID29552 launcher and PID9124 service were running and locking it; r5 was written side-by-side without killing the live task.
+
+ROLLBACK_COMMAND=ROLLBACK.sh TARGET_REPOSITORY_COPY
+ROLLBACK_STDOUT=PENDING
+ROLLBACK_STDERR=PENDING
+ROLLBACK_EXIT=PENDING
+ROLLBACK_BEHAVIOR=PENDING

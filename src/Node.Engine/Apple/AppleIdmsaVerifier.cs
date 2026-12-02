@@ -35,7 +35,7 @@ public sealed class AppleIdmsaVerifier(AppleVerificationSettings settings) : IWe
             AllowAutoRedirect = false,
             CookieContainer = cookies,
             UseCookies = true,
-            ConnectTimeout = TimeSpan.FromSeconds(10),
+            ConnectTimeout = TimeSpan.FromSeconds(30),
             PooledConnectionLifetime = TimeSpan.FromMinutes(2)
         };
         using var client = new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };

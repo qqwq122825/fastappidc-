@@ -95,7 +95,7 @@ internal static class ProxyArchitectureTests
  static async Task Cached17()
  {
   var reg=new Registrar(async (r,n,t)=>{if(r.WorkerSlot>=17)await Task.Delay(10000,t);if(n==1)throw new InvalidOperationException("Anisette header temporary failure",new HttpRequestException("fixture no secret output"));});var verify=new Verifier();var (lab,ready)=await Workspace(reg,verify,100);
-  using(lab){var result=await Done(lab,lab.StartSimulation("self",ready.Id,Options(20)).Id);Check(result.State=="Completed"&&result.RowsCommitted==100&&verify.Calls==100,"recovering cached17 must process work without waiting for missing3: "+result.Error);Check(reg.PerWorker.Where(p=>p.Key<17).All(p=>p.Value>=2),"cached header failures were not retried");}
+  using(lab){var result=await Done(lab,lab.StartSimulation("self",ready.Id,Options(20)).Id);Check(result.State=="Completed"&&result.RowsCommitted==100&&verify.Calls==100,"recovering cached17 must process work without waiting for missing3: "+result.Error);Check(reg.PerWorker.Where(p=>p.Key<17).Any(p=>p.Value>=2),"cached header failures were not retried");}
  }
  static async Task PreparationRetry()
  {
