@@ -31,6 +31,7 @@ public sealed class ProxyApiSettingsStore
     {
         ArgumentNullException.ThrowIfNull(settings);
         if (settings.ProxyKind != ProxyKind.Socks5) throw new ArgumentException("当前节点协议固定为 SOCKS5。");
+        if(settings.RegistrationConcurrency is <1 or >256||settings.HeaderConcurrency is <1 or >256)throw new ArgumentException("注册和公共头准备并发必须为1..256。");
         if (settings.Concurrency < 1) throw new ArgumentException("并发必须为正整数。");
         if (settings.RetryCount is < 0 or > 5) throw new ArgumentException("重试次数必须为 0..5（额外尝试次数）。");
         if (settings.TimeoutSeconds is < 1 or > 60) throw new ArgumentException("单次超时必须为 1..60 秒。");

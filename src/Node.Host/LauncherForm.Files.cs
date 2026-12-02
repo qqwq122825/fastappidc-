@@ -15,6 +15,8 @@ internal sealed partial class LauncherForm
     private Button fileSimulate => testButton;
     private readonly CheckBox mockProxyFlow = new() { Text = "连接代理（SOCKS5）", AutoSize = true, Checked = true };
     private readonly Label proxyPoolInfo = new() { Text = "IP池：每批请求1000个入口，首批即用；并发平均分配到入口，同一IP可同时多路使用。", AutoSize = true, MaximumSize = new Size(285,0), ForeColor=Color.SlateGray };
+    private readonly NumericUpDown registrationConcurrency=new(){Minimum=1,Maximum=256,Value=16,Width=120};
+    private readonly NumericUpDown headerConcurrency=new(){Minimum=1,Maximum=256,Value=64,Width=120};
     private readonly NumericUpDown mockConcurrency = new() { Minimum = 1, Maximum = 8192, Value = 2000, Width = 120, AccessibleName = "并发数" };
     private readonly NumericUpDown startRow=new(){Minimum=0,Maximum=int.MaxValue,Value=0,Width=120,AccessibleName="从第几个开始（0=第1个）"};
     private readonly CheckBox publicHeadersThroughProxy=new(){Text="公共头走代理",AutoSize=true,Checked=true};
@@ -48,8 +50,8 @@ internal sealed partial class LauncherForm
         add(new Label { Text = "数据文件", AutoSize = true, ForeColor = Color.SlateGray }, 20);
         add(openDataFile, 7); add(dataDropZone, 6); add(dataFileInfo, 5);
         add(new Label { Text = "从第几个开始（0=第1个）", AutoSize = true }, 10);add(startRow,5);add(new Label{Text="填100即从第100个账号开始。",AutoSize=true,MaximumSize=new Size(285,0),ForeColor=Color.SlateGray},3);
-        add(new Label { Text = "并发数", AutoSize = true }, 14); add(mockConcurrency, 5);
-        add(new Label { Text = "错误重试（额外次数）", AutoSize = true }, 8);add(retryCount,5);
+        add(new Label { Text = "并发数", AutoSize = true }, 14); add(mockConcurrency, 5);add(new Label{Text="设备注册并发（独立）",AutoSize=true},8);add(registrationConcurrency,5);add(new Label{Text="公共头请求并发（独立）",AutoSize=true},8);add(headerConcurrency,5);add(new Label{Text="设备准备失败会退避重试；已就绪线程无需等池满。",AutoSize=true,MaximumSize=new Size(278,0)},5);
+        add(new Label { Text = "账号请求重试（额外次数）", AutoSize = true }, 8);add(retryCount,5);
         add(new Label { Text = "每阶段超时 / 秒", AutoSize = true }, 8);add(timeoutSeconds,5);
         add(publicHeadersThroughProxy,10);add(new Label{Text="公共头使用次数",AutoSize=true},5);add(publicHeaderReuse,5);add(new Label{Text="设备次数",AutoSize=true},10);add(deviceMaxUses,5);add(new Label{Text="设备冷却 / 秒（0关闭）",AutoSize=true},10);add(deviceCooldownSeconds,5);add(skipAfterAccountSuccess,10);add(debugMode,10);add(openDiagnostics,8);
         openDiagnostics.Click+=(_,_)=>OpenTaskDiagnostics();
@@ -76,7 +78,7 @@ internal sealed partial class LauncherForm
             operationResult.Text = "正在提取首批IP；返回后立即共享给全部并发，不等待等量IP…";
             var requestedConcurrency=(int)mockConcurrency.Value;
             currentDataFile = await ApiAsync<DataFileView>("/files/" + currentDataFile.Id + "/simulate", HttpMethod.Post,
-                new FileSimulationRequest { StartRow=(long)startRow.Value,PublicHeadersThroughProxy=publicHeadersThroughProxy.Checked,PublicHeaderReuse=(int)publicHeaderReuse.Value,Concurrency = requestedConcurrency, UseProxyFlow = true, ValidateRowFormat=false,SkipAfterAccountSuccess=skipAfterAccountSuccess.Checked,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 });
+                new FileSimulationRequest { RegistrationConcurrency=(int)registrationConcurrency.Value,HeaderConcurrency=(int)headerConcurrency.Value,KeepPreparingDevices=true,StartRow=(long)startRow.Value,PublicHeadersThroughProxy=publicHeadersThroughProxy.Checked,PublicHeaderReuse=(int)publicHeaderReuse.Value,Concurrency = requestedConcurrency, UseProxyFlow = true, ValidateRowFormat=false,SkipAfterAccountSuccess=skipAfterAccountSuccess.Checked,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 });
             if(currentDataFile is not null)operationResult.Text=FilePhaseText(currentDataFile)+(currentDataFile.Concurrency<requestedConcurrency?$" · 已按账号数将并发 {requestedConcurrency} 降为 {currentDataFile.Concurrency}":"");
             dataPage = 1; fileRowsStamp = ""; await PollDataFileAsync();
         }

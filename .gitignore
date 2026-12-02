@@ -23,3 +23,9 @@ Thumbs.db
 *.p12
 *.key
 *.binlog
+
+# Local release packages and generated stress-test inputs.
+/dist/
+/dist-fixed/
+/test-inputs/
+/*.exe

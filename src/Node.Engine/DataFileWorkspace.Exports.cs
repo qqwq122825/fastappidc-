@@ -46,7 +46,7 @@ public sealed partial class DataFileWorkspace
                 _=>category+"-"+file.Name
             };
             var view = new FileExportView { Id = id, FileId = fileId,Format=format, Name = name, Category = category, State = "Running",
-                TotalRows = format=="accountPasswordBundle"?bundleCategories.Sum(item=>file.Counts.GetValueOrDefault(item)):category == "all" ? file.RowsCommitted : file.Counts.GetValueOrDefault(category), ExpectedBytes = format=="original"&&file.State == "Completed" && category == "all" ? file.TotalBytes : 0 };
+                TotalRows = format=="accountPasswordBundle"?bundleCategories.Sum(item=>file.Counts.GetValueOrDefault(item)):category == "all" ? file.RowsCommitted : file.Counts.GetValueOrDefault(category), ExpectedBytes = format=="original"&&file.State == "Completed" && category == "all" && file.StartRow<=1 ? file.TotalBytes : 0 };
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
             lock (sync) { exports[owner + ":" + id] = (view, cancel); Store(Path.Combine(folder, "export.json"), view); }
             _ = Task.Run(() => BuildExport(owner, view, cancel.Token)); return view;
@@ -70,6 +70,7 @@ public sealed partial class DataFileWorkspace
     public string ExportDownloadPath(string owner, string id)
     {
         var view = GetExport(owner, id); if (view.State != "Completed") throw new InvalidOperationException();
+        Find(owner,view.FileId); // A deleted task cannot authorize orphaned cache downloads.
         return Path.Combine(ExportFolder(owner, id), view.Name.EndsWith(".zip",StringComparison.OrdinalIgnoreCase)?"result.zip":"result.txt");
     }
     private async Task BuildExport(string owner, FileExportView initial, CancellationToken token)

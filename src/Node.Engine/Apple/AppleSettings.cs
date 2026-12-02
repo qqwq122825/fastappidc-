@@ -172,6 +172,33 @@ public sealed class AppleDeviceStateStore
         }
     }
 
+    public IReadOnlyList<(string Slot,bool Provisioned)> InventorySlots()
+    {
+        lock(sync)
+        {
+            var result=new List<(string,bool)>();
+            foreach(var path in Directory.EnumerateDirectories(root,"slot-*",SearchOption.TopDirectoryOnly))
+            {
+                var name=Path.GetFileName(path);
+                if(!int.TryParse(name.AsSpan(5),NumberStyles.None,CultureInfo.InvariantCulture,out var number)||number<0)continue;
+                if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)continue;
+                var ready=false;var identity=Path.Combine(path,"anisette-v3.json");
+                try
+                {
+                    if(File.Exists(identity)&&File.Exists(Path.Combine(path,"device-profile.json")))
+                    {
+                        using var doc=JsonDocument.Parse(ReadAllText(identity));var data=doc.RootElement;
+                        ready=data.TryGetProperty("identifier",out var id)&&id.ValueKind==JsonValueKind.String&&TryDecodeIdentifier(id.GetString()??"",out _)&&
+                            data.TryGetProperty("adi_pb",out var adi)&&adi.ValueKind==JsonValueKind.String&&adi.GetString() is {Length:>0 and <=8192} value&&Convert.FromBase64String(value).Length>0;
+                    }
+                }
+                catch(Exception error)when(error is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidDataException){ }
+                result.Add((name,ready));
+            }
+            return result.OrderBy(item=>int.Parse(item.Item1.AsSpan(5),CultureInfo.InvariantCulture)).ToArray();
+        }
+    }
+
     private string SlotDirectory(string slot)
     {
         if (slot.Length is 0 or > 32 || slot.Any(ch => !char.IsLetterOrDigit(ch) && ch is not '-' and not '_'))

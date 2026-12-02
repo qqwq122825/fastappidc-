@@ -74,7 +74,7 @@ var tests = new List<(string Name, Func<Task> Run)>
         True(File.Exists(lab.HistoryDatabasePath),"db auto-created");True(File.ReadAllBytes(lab.HistoryDatabasePath).AsSpan(0,16).SequenceEqual(Encoding.ASCII.GetBytes("SQLite format 3\0")),"realSQLite header");var ready=lab.StartLocal("self",input,true);
         var simple=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=2,DelayMs=1,ValidateRowFormat=false}).Id);Equal(0L,simple.DebugAttemptsWritten,"normal mode no attempt log");Equal(0L,lab.DebugTrace("self",simple.Id).Total,"no hidden debug records");True(!Directory.EnumerateFiles(store,"attempts.jsonl",SearchOption.AllDirectories).Any(),"no debug file in normal mode");
         await using var socks=new MiniSocksServer();var closed=new TcpListener(IPAddress.Loopback,0);closed.Start();var port=((IPEndPoint)closed.LocalEndpoint).Port;closed.Stop();
-        var debug=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=2,UseProxyFlow=true,DebugMode=true,ProxyRetryCount=1,DelayMs=30,SuccessPercent=100,ValidateRowFormat=false},[new(){Address=$"127.0.0.1:{port}"},new(){Address=socks.Address}]).Id);
+        var debug=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){KeepPreparingDevices=false,Concurrency=2,UseProxyFlow=true,DebugMode=true,ProxyRetryCount=1,DelayMs=30,SuccessPercent=100,ValidateRowFormat=false},[new(){Address=$"127.0.0.1:{port}"},new(){Address=socks.Address}]).Id);
         Equal("Completed",debug.State,"debug task done");Equal(4L,debug.Counts["PasswordCorrect"],"setup retry changed to good entry");Equal(1,debug.ProxyPoolEvicted,"bad entry evicted once");var trace=lab.DebugTrace("self",debug.Id,0,100);True(trace.Items.Any(x=>x.LineNumber==0&&x.WillRetry&&x.Stage is "TCPConnect" or "SOCKS5Handshake"),"failed setup proxy and retry decision retained");True(trace.Items.Any(x=>x.Stage=="MockResult"),"mock final stage retained");Equal(debug.DebugAttemptsWritten,trace.Total,"published log prefix");Equal(2,lab.DebugTrace("self",debug.Id,2,2).Items.Count,"indexed late log page");True(lab.Page("self",debug.Id,"all",1,100).Rows.All(x=>x.ProxyAddress==socks.Address),"all account rows keep the successfully bound worker proxy");
         var history=lab.History("self");True(history.Items.Any(x=>x.Id==debug.Id&&x.DebugMode&&x.RowsCommitted==4),"task summary saved inSQLite");Equal(0L,lab.History("other").Total,"history owner isolation");var order=history.Items.Select(x=>x.Id).ToArray();using var reopened=new DataFileWorkspace(store);True(reopened.History("self").Items.Select(x=>x.Id).SequenceEqual(order),"legacy import does not reorder existingSQLite history");Equal(4L,reopened.SelectHistory("self",debug.Id).RowsCommitted,"history reopened, no rerun");Equal(trace.Total,reopened.DebugTrace("self",debug.Id).Total,"debug index reopened");
         Console.WriteLine($"  SQLITE_DEBUG_FIXTURE db=SQLite3 rows=4 debugOff=0 debugOn={trace.Total} evicted=1 changedEntry=true");
@@ -324,9 +324,9 @@ var tests = new List<(string Name, Func<Task> Run)>
         stop.Cancel();listener.Stop();await accept;try{await Task.WhenAll(handlers);}catch(OperationCanceledException){}
         Equal("Completed",mock.State,"SOCKS mock completion");Equal(64L,mock.ProxyHandshakeAttempts,"one real TCP greeting per effective worker");Equal(64L,mock.ProxyHandshakeSucceeded,"all worker setup greetings successful");Equal(64,greetings,"server observed one setup greeting per worker");Equal(0,extraBytes,"setup probe sends no SOCKS CONNECT/destination bytes");Equal(128L,mock.Counts["PasswordCorrect"],"all rows use worker-bound route");True(mock.PeakInFlight<=64,"SOCKS concurrency bound");
         Console.WriteLine($"  SOCKS_GREETING_FIXTURE attempts={greetings} peak={mock.PeakInFlight} CONNECT=0 Google=0");
-        var failed=await WaitFile(lab,"self",lab.StartSimulation("self",parsed.Id,new(){UseProxyFlow=true,Concurrency=64,DelayMs=1,SuccessPercent=100},[new(){Address=$"127.0.0.1:{port}"}]).Id);
+        var failed=await WaitFile(lab,"self",lab.StartSimulation("self",parsed.Id,new(){KeepPreparingDevices=false,UseProxyFlow=true,Concurrency=64,DelayMs=1,SuccessPercent=100},[new(){Address=$"127.0.0.1:{port}"}]).Id);
         Equal("Failed",failed.State,"task does not generate/register/verify before SOCKS5 setup succeeds");Equal(0L,failed.RowsCommitted,"failed setup consumes no account rows");
-        var retried=await WaitFile(lab,"self",lab.StartSimulation("self",parsed.Id,new(){UseProxyFlow=true,Concurrency=64,DelayMs=1,ProxyRetryCount=1},[new(){Address=$"127.0.0.1:{port}"}]).Id);
+        var retried=await WaitFile(lab,"self",lab.StartSimulation("self",parsed.Id,new(){KeepPreparingDevices=false,UseProxyFlow=true,Concurrency=64,DelayMs=1,ProxyRetryCount=1},[new(){Address=$"127.0.0.1:{port}"}]).Id);
         Equal("Failed",retried.State,"retry cannot fall back to direct when no replacement proxy exists");True(retried.ProxyHandshakeAttempts<=128,"setup retries remain bounded");Equal(0L,retried.RowsCommitted,"no account runs through a failed or direct route");
         Throws<ArgumentException>(()=>lab.StartSimulation("self",parsed.Id,new(){ProxyRetryCount=6}));
     }),
@@ -501,6 +501,9 @@ tests.AddRange(AccountSkipTests.Cases());
 tests.AddRange(WebReviewTests.Cases());
 tests.AddRange(AppleProtocolTests.Cases());
 tests.AddRange(TimeoutRecoveryTests.Cases());
+tests.AddRange(BugfixRegressionTests.Cases());
+tests.AddRange(DeviceInventoryTests.Cases());
+tests.AddRange(ProxyArchitectureTests.Cases());
 Console.WriteLine("Node offline tests; scheduler peaks below are fixture observations, NOT Google/network acceptance.");
 foreach (var (name, run) in tests)
 {

@@ -11,6 +11,7 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
     private ApplePublicHeaders headers;
     private long stamp;
     private int uses;
+    private int generation=1;
 
     public AppleDeviceContext(string slot, AppleDeviceProfile profile, ApplePublicHeaders headers, long stamp,
         string proxyAddress, bool publicHeadersThroughProxy, int reuseLimit)
@@ -26,31 +27,32 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
     public int ReuseLimit { get; }
     public int Uses => Volatile.Read(ref uses);
 
-    public async Task<ApplePublicHeaders> GetAsync(AppleAnisetteClient anisette, TimeSpan lifetime, CancellationToken token)
+    public async Task<ApplePublicHeaders> GetAsync(AppleAnisetteClient anisette, TimeSpan lifetime, CancellationToken token,RequestStageRunner? stages=null)
     {
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             if (uses < ReuseLimit && Stopwatch.GetElapsedTime(stamp) < lifetime)
-            { uses++; return headers; }
+            { uses++; if(stages is not null)await stages.TraceAsync("公共头/缓存领取",$"use={uses}/{ReuseLimit}; generation={generation}; refreshed=false");return headers; }
             var identity = anisette.Store.LoadOrCreate(Slot);
             var route = PublicHeadersThroughProxy ? AppleProxyRoute.Parse(ProxyAddress) : null;
-            headers = await anisette.GetHeadersAsync(Slot, identity, route, token).ConfigureAwait(false);
-            stamp = Stopwatch.GetTimestamp(); uses = 1;
+            headers = await anisette.GetHeadersAsync(Slot, identity, route, token,stages).ConfigureAwait(false);
+            stamp = Stopwatch.GetTimestamp(); uses = 1;generation++;
+            if(stages is not null)await stages.TraceAsync("公共头/缓存领取",$"use=1/{ReuseLimit}; generation={generation}; refreshed=true");
             return headers;
         }
         finally { gate.Release(); }
     }
 
-    public async Task RebindProxyAsync(AppleAnisetteClient anisette,string proxyAddress,CancellationToken token)
+    public async Task RebindProxyAsync(AppleAnisetteClient anisette,string proxyAddress,CancellationToken token,RequestStageRunner? stages=null)
     {
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             var identity=anisette.Store.LoadOrCreate(Slot);
             var route=PublicHeadersThroughProxy?AppleProxyRoute.Parse(proxyAddress):null;
-            headers=await anisette.GetHeadersAsync(Slot,identity,route,token).ConfigureAwait(false);
-            ProxyAddress=proxyAddress;stamp=Stopwatch.GetTimestamp();uses=0;
+            headers=await anisette.GetHeadersAsync(Slot,identity,route,token,stages).ConfigureAwait(false);
+            ProxyAddress=proxyAddress;stamp=Stopwatch.GetTimestamp();uses=0;generation++;
         }
         finally{gate.Release();}
     }
@@ -61,10 +63,19 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
 public interface IAppleHeadersSource
 {
     Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device, CancellationToken token);
+    Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
+        =>stages.RunAsync("公共头/get_headers",ct=>GetAsync(device,ct),token);
 }
 
 public sealed class AppleHeadersSource(AppleAnisetteClient anisette, AppleVerificationSettings settings) : IAppleHeadersSource
 {
+    public async Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
+    {
+        if(device?.State is AppleDeviceContext context)return await context.GetAsync(anisette,settings.HeaderLifetime,token,stages).ConfigureAwait(false);
+        var slot=AppleDeviceStateStore.SlotName(-1);var identity=anisette.Store.LoadOrCreate(slot);
+        return await anisette.GetHeadersAsync(slot,identity,null,token,stages).ConfigureAwait(false);
+    }
+
     public async Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device, CancellationToken token)
     {
         if (device?.State is AppleDeviceContext context) return await context.GetAsync(anisette, settings.HeaderLifetime, token).ConfigureAwait(false);
@@ -101,7 +112,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier
         try
         {
             credentials = await stages.RunAsync("读取账号", ct => request.Record.ReadCredentialsAsync(ct).AsTask(), token).ConfigureAwait(false);
-            headers = await stages.RunAsync("Apple公共头", ct => headersSource.GetAsync(request.Device, ct), token).ConfigureAwait(false);
+            headers = await headersSource.GetAsync(request.Device,stages,token).ConfigureAwait(false);
         }
         catch (RequestStageTimeoutException) { throw; }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }

@@ -315,8 +315,10 @@ public sealed partial class DataFileWorkspace : IDisposable
         }
         if (total > 0 && total == view.RowsCommitted)
         {
+            records.Position = 0; records.ReadExactly(record);
+            rangeStart = BinaryPrimitives.ReadInt64LittleEndian(record);
             records.Position = (view.RowsCommitted - 1) * 32; records.ReadExactly(record);
-            rangeRows = total; rangeStart = 0; rangeLength = BinaryPrimitives.ReadInt64LittleEndian(record) + BinaryPrimitives.ReadInt64LittleEndian(record.AsSpan(16));
+            rangeRows = total; rangeLength = checked(BinaryPrimitives.ReadInt64LittleEndian(record) + BinaryPrimitives.ReadInt64LittleEndian(record.AsSpan(16)) - rangeStart);
             await CopyRange(); await output.FlushAsync(token); VerifySource(job); ExportCommitted(); return written;
         }
         for (long i = 0; i < total; i++)

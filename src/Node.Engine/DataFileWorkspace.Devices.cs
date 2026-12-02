@@ -7,6 +7,20 @@ public sealed partial class DataFileWorkspace
     private readonly IDeviceRegistrar registrar;
     private readonly IAccountVerifier verifier;
     private readonly Dictionary<string,DevicePool> devicePools=[];
+    public DevicePoolStatus DevicePoolState()
+    {
+        lock(sync)
+        {
+            var pools=devicePools.Values.Select(pool=>pool.Snapshot()).ToArray();var leased=pools.Sum(pool=>pool.Leased);
+            if(registrar is IDeviceInventorySource source)
+            {
+                var inventory=source.Inventory();
+                return new(){TotalDevices=inventory.Provisioned,IdleDevices=Math.Max(0,inventory.Provisioned-leased-inventory.InitialHeaders),LeasedDevices=leased+inventory.InitialHeaders,
+                    RegisteringDevices=inventory.Registering,PreparingHeaders=inventory.PreparingHeaders,IncompleteDevices=inventory.Incomplete,WaitingRegistration=inventory.WaitingRegistration,WaitingHeaders=inventory.WaitingHeaders};
+            }
+            return new(){TotalDevices=pools.Sum(pool=>pool.Idle+pool.Leased),IdleDevices=pools.Sum(pool=>pool.Idle),LeasedDevices=leased,RegisteringDevices=pools.Sum(pool=>pool.Registering)};
+        }
+    }
     private DevicePool DevicePoolFor(string owner,int concurrency,int cooldownSeconds)
     {
         lock(sync){if(!devicePools.TryGetValue(owner,out var pool))devicePools[owner]=pool=new(registrar);pool.Configure(concurrency,TimeSpan.FromSeconds(cooldownSeconds));return pool;}

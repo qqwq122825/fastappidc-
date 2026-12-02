@@ -185,6 +185,9 @@ public sealed record DataFilePage
 // Synthetic outcomes only. Optional proxy flow negotiates SOCKS5, never an account target.
 public sealed record FileSimulationRequest
 {
+    public bool KeepPreparingDevices {get;init;}=true;
+    public int RegistrationConcurrency {get;init;}=16;
+    public int HeaderConcurrency {get;init;}=64;
     // 0 means the first physical line; a positive value is one-based and inclusive.
     public long StartRow { get; init; }
     public bool PublicHeadersThroughProxy { get; init; }
@@ -255,6 +258,10 @@ public sealed record FileExportView
     public string Sha256 { get; init; } = "";
 }
 
-public sealed record ProxyAttemptTrace(long LineNumber,int Attempt,DateTimeOffset Utc,string Stage,string ProxyAddress,string Outcome,bool WillRetry,double DurationMs);
+public sealed record ProxyAttemptTrace(long LineNumber,int Attempt,DateTimeOffset Utc,string Stage,string ProxyAddress,string Outcome,bool WillRetry,double DurationMs)
+{
+    public string FailureKind {get;init;}="";
+    public double TimeoutSeconds {get;init;}
+}
 
 public sealed record DebugTracePage(long Total,int Offset,int Limit,List<ProxyAttemptTrace> Items);

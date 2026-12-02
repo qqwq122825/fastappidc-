@@ -134,6 +134,7 @@ public static class Backend
             }
             finally { lock (networkSync) { preparing = false; preparingClient = ""; } }
         });
+        app.MapGet("/devices/pool", () => Results.Json(fileWorkspace.DevicePoolState()));
         app.MapGet("/health", () => new HealthInfo
         { Pid = Environment.ProcessId, Version = "0.1.0", ProcessorCount = Environment.ProcessorCount });
         // Global display-only state: no owner, task inputs, credentials or task results are exposed.
@@ -192,6 +193,22 @@ public static class Backend
             catch (ArgumentException error) { return Results.Json(new { error = error.Message }, statusCode: 400); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
             { return Results.Json(new { error = "配置保存失败；没有提取 API 或发出检测请求。" }, statusCode: 503); }
+        });
+        app.MapPost("/proxy-api/connectivity", async (ProxyApiSettings settings,HttpContext context) =>
+        {
+            try{ProxyApiSettingsStore.Validate(settings,requireUrl:true);}
+            catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
+            lock(networkSync)
+            {
+                if(preparing||ActiveNetworkBusy()||fileWorkspace.ProxyFlowBusy)return Results.Conflict(new{error="任务正在使用代理，请先停止任务再进行单代理连接测试。"});
+                preparing=true;preparingClient=RequestClient(context);
+            }
+            using var stop=CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted,app.Lifetime.ApplicationStopping);
+            try{return Results.Json(await new ProxyConnectivityService().TestAsync(settings,stop.Token));}
+            catch(OperationCanceledException){return Results.Json(new{error="连接测试已取消。"},statusCode:499);}
+            catch(Exception error)when(error is HttpRequestException or IOException or InvalidOperationException)
+            {return Results.Json(new{error="连接测试失败："+GoogleProbeExecutor.DescribeFailure(error)},statusCode:503);}
+            finally{lock(networkSync){preparing=false;preparingClient="";}}
         });
         app.MapPost("/proxy-api/test", async (ProxyApiSettings settings, HttpContext context) =>
         {

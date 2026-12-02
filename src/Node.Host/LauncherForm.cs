@@ -32,7 +32,7 @@ internal sealed partial class LauncherForm : Form
     private readonly Dictionary<string, DataGridViewRow> nodeRows = new(StringComparer.Ordinal);
     private readonly System.Windows.Forms.Timer activityTimer = new() { Interval = 500 };
     private readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web);
-    private readonly HttpClient http = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(25) };
+    private readonly HttpClient http = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(150) };
     private Process? child;
     private string adminKey = "", baseUrl = "", lastRunId = "", lastStatusStamp = "";
     private bool busy, saving, testPending, localNetworkBusy, allowClose, activityPolling;
@@ -47,18 +47,19 @@ internal sealed partial class LauncherForm : Form
     public LauncherForm()
     {
         BuildDashboardLayout();
+        mockConcurrency.ValueChanged+=(_,_)=>{if(lastDevicePool is not null)ShowDevicePool(lastDevicePool);};
         settingsButton.Click += async (_, _) => await ShowSettingsAsync();
         openConsole.Click += (_, _) => OpenConsole();
         saveButton.Click += async (_, _) => { try { await SaveSettingsAsync(); } catch { } };
         testButton.Click += async (_, _) => await StartDataSimulationAsync();
-        activityTimer.Tick += async (_, _) => { await PollActivityAsync(); await PollDataFileAsync(); };
+        activityTimer.Tick += async (_, _) => { await PollDevicePoolAsync(); await PollActivityAsync(); await PollDataFileAsync(); };
         activityTimer.Start(); Shown += async (_, _) => { if(!contractPreview)await StartAsync(false); };
         FormClosing += OnFormClosing; FormClosed += (_, _) => { activityTimer.Dispose(); http.Dispose(); };
         UpdateButtons();
     }
 
     private ProxyApiSettings CurrentSettings() => new()
-    { SourceUrl = sourceUrl.Text.Trim(), ProxyKind = ProxyKind.Socks5, Concurrency = (int)mockConcurrency.Value,
+    { SourceUrl = sourceUrl.Text.Trim(), ProxyKind = ProxyKind.Socks5, Concurrency = (int)mockConcurrency.Value,RegistrationConcurrency=(int)registrationConcurrency.Value,HeaderConcurrency=(int)headerConcurrency.Value,
         RetryCount = (int)retryCount.Value, TimeoutSeconds = (int)timeoutSeconds.Value };
 
     private void UpdateButtons()
@@ -68,8 +69,9 @@ internal sealed partial class LauncherForm : Form
         var networkBusy = testPending || localNetworkBusy || lastActivity?.NetworkBusy == true;
         settingsButton.Enabled = !busy && !saving && !testPending;
         openConsole.Enabled = running && !busy;
-        saveButton.Enabled = running && !busy && !saving && !fileStarting;
-        testButton.Enabled = running && !busy && !saving && !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && currentDataFile is { State: not "Running" };
+        saveButton.Enabled = running && !busy && !saving && !fileStarting && !connectivityBusy;
+        proxyConnectivity.Enabled=running&&!busy&&!connectivityBusy&&!fileStarting&&currentDataFile?.State!="Running";
+        testButton.Enabled = running && !busy && !saving && !connectivityBusy && !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && currentDataFile is { State: not "Running" };
         sourceUrl.Enabled = concurrency.Enabled = !busy && !saving && !networkBusy;
         retryCount.Enabled = timeoutSeconds.Enabled = !busy && !saving && !networkBusy;
         debugMode.Enabled=historyList.Enabled=!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&currentDataFile?.State!="Running";
@@ -78,6 +80,7 @@ internal sealed partial class LauncherForm : Form
         clearDataButton.Enabled=running&&!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&!busy&&currentDataFile?.State!="Running";
         if(clearingData)openDataFile.Enabled=false;else openDataFile.Enabled=running&&!registeringFile&&currentDataFile?.State!="Running";
         cancelBatch.Enabled = running && !busy && (dataResultsView ? activeExportId.Length > 0 || (!fileExporting && currentDataFile?.State == "Running") : !testPending && localNetworkBusy);
+        registrationConcurrency.Enabled=headerConcurrency.Enabled=!fileStarting&&currentDataFile?.State!="Running";
         startRow.Enabled=publicHeadersThroughProxy.Enabled=publicHeaderReuse.Enabled=skipAfterAccountSuccess.Enabled=deviceCooldownSeconds.Enabled=deviceMaxUses.Enabled=!clearingData&&!fileStarting&&currentDataFile?.State!="Running";
         refreshBatch.Enabled = running && !busy;
     }
@@ -86,6 +89,7 @@ internal sealed partial class LauncherForm : Form
     private async Task<T?> ApiAsync<T>(string path, HttpMethod? method = null, object? body = null, CancellationToken token = default)
     {
         if(contractApi is not null)return (T?)contractApi(path,body);
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromSeconds(path=="/proxy-api/connectivity"?150:25));token=deadline.Token;
         using var request = new HttpRequestMessage(method ?? HttpMethod.Get, baseUrl.TrimEnd('/') + path);
         request.Headers.Add("X-Node-Token", adminKey); request.Headers.Add("X-Node-Client", "native");
         if (body is not null) request.Content = JsonContent.Create(body);
@@ -108,7 +112,8 @@ internal sealed partial class LauncherForm : Form
         var settings = await ApiAsync<ProxyApiSettings>("/proxy-api/settings");
         if (settings is null || IsDisposed || Disposing) return;
         sourceUrl.Text = settings.SourceUrl; proxyProtocol = settings.ProxyKind;
-        mockConcurrency.Value = Math.Clamp(settings.Concurrency == 20 ? 2000 : settings.Concurrency, 1, 8192);
+        mockConcurrency.Value = Math.Clamp(settings.Concurrency, 1, 8192);
+        registrationConcurrency.Value=settings.RegistrationConcurrency;headerConcurrency.Value=settings.HeaderConcurrency;
         retryCount.Value = Math.Clamp(settings.RetryCount, 0, 5); timeoutSeconds.Value = Math.Clamp(settings.TimeoutSeconds, 1, 60);
     }
 
@@ -338,10 +343,10 @@ internal sealed partial class LauncherForm : Form
                 baseUrl = ready.RootElement.GetProperty("url").GetString() ?? "";
                 if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var endpoint) || !IPAddress.TryParse(endpoint.Host, out var address) || !IPAddress.IsLoopback(address))
                     throw new InvalidOperationException("后端返回的控制地址不是本机回环地址。");
-                status.Text = $"服务运行中 · PID {child.Id} · {(external ? $"外部 HTTP :{externalPort}" : "仅本机")}";
+                status.Text = $"服务运行中 · {HealthInfo.CurrentBuild} · PID {child.Id} · {(external ? $"外部 HTTP :{externalPort}" : "仅本机")}";
                 _ = child.StandardOutput.ReadToEndAsync(); break;
             }
-            await LoadSettingsAsync(); operationResult.Text = "请选择TXT，点击开始验证。";
+            await LoadSettingsAsync(); await PollDevicePoolAsync(); operationResult.Text = "请选择TXT，点击开始验证。";
         }
         catch (Exception error)
         {

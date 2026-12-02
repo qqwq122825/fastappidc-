@@ -1,4 +1,5 @@
 using System.Net.WebSockets;
+using Node.Engine.Verification;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -38,6 +39,17 @@ public sealed class AppleAnisetteClient
     private readonly Dictionary<string, SemaphoreSlim> slotGates = new(StringComparer.Ordinal);
     private readonly object gateSync = new();
     private string? workingOrigin;
+    private SemaphoreSlim headerPermits=new(64,64);
+    private int headerActive,headerWaiting;
+    public int HeaderActive=>Volatile.Read(ref headerActive);
+    public int HeaderWaiting=>Volatile.Read(ref headerWaiting);
+    public void ConfigureHeaderConcurrency(int count)
+    {
+        if(count is <1 or >256)throw new ArgumentOutOfRangeException(nameof(count));
+        if(HeaderActive!=0||HeaderWaiting!=0)throw new InvalidOperationException("Header requests are still active.");
+        headerPermits.Dispose();headerPermits=new(count,count);
+    }
+
 
     public AppleAnisetteClient(AppleVerificationSettings settings, AppleDeviceStateStore? stateStore = null, HttpClient? appleClient = null, HttpClient? providerClient = null)
     {
@@ -55,26 +67,37 @@ public sealed class AppleAnisetteClient
 
     /// <summary>When route is supplied, Apple lookup/provisioning, the Anisette
     /// WebSocket and get_headers all use that exact proxy. No direct fallback.</summary>
-    public async Task<ApplePublicHeaders> GetHeadersAsync(string slot, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token)
+    public async Task<ApplePublicHeaders> GetHeadersAsync(string slot, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token, RequestStageRunner? stages=null, Action? provisioningCompleted=null)
     {
-        if (identity.AdiPb is null) await EnsureProvisionedAsync(slot, identity, route, token);
+        if (identity.AdiPb is null) await EnsureProvisionedAsync(slot, identity, route, token,stages);
+        provisioningCompleted?.Invoke();
         var origins = Origins();
         Exception? last = null;
         foreach (var origin in origins)
         {
             try
             {
-                var headers = await RequestHeadersAsync(origin, identity, route, token).ConfigureAwait(false);
-                workingOrigin = origin;
-                return headers;
+                if(stages is not null)await stages.TraceAsync("公共头/等待并发名额","只等待资源名额，尚未发送网络请求");
+                Interlocked.Increment(ref headerWaiting);
+                try{await headerPermits.WaitAsync(token).ConfigureAwait(false);}
+                finally{Interlocked.Decrement(ref headerWaiting);}
+                Interlocked.Increment(ref headerActive);
+                try
+                {
+                    if(stages is not null)await stages.TraceAsync("公共头/已取得并发名额","即将发送独立限时请求");
+                    var headers = await Stage(stages,"公共头/get_headers",ct=>RequestHeadersAsync(origin,identity,route,ct),token).ConfigureAwait(false);
+                    workingOrigin = origin;return headers;
+                }
+                finally{Interlocked.Decrement(ref headerActive);headerPermits.Release();}
             }
             catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
             { last = error; }
         }
+        if(last is RequestStageTimeoutException headerTimeout)throw headerTimeout;
         throw new InvalidOperationException("Anisette 公共头获取失败（所有注入服务器均不可用）。", last);
     }
 
-    private async Task EnsureProvisionedAsync(string slot, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token)
+    private async Task EnsureProvisionedAsync(string slot, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token,RequestStageRunner? stages)
     {
         SemaphoreSlim gate;
         lock (gateSync) { if (!slotGates.TryGetValue(slot, out gate!)) slotGates[slot] = gate = new(1, 1); }
@@ -89,7 +112,7 @@ public sealed class AppleAnisetteClient
             {
                 try
                 {
-                    await ProvisionAsync(origin, identity, route, token).ConfigureAwait(false);
+                    await ProvisionAsync(origin, identity, route, token,stages).ConfigureAwait(false);
                     store.Save(slot, identity);
                     workingOrigin = origin;
                     return;
@@ -97,6 +120,7 @@ public sealed class AppleAnisetteClient
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch (Exception error) { last = error; }
             }
+            if(last is RequestStageTimeoutException registrationTimeout)throw registrationTimeout;
             throw new InvalidOperationException("Anisette provisioning 失败（所有注入服务器均不可用）。", last);
         }
         finally { gate.Release(); }
@@ -118,19 +142,24 @@ public sealed class AppleAnisetteClient
         }
     }
 
-    private async Task ProvisionAsync(string origin, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token)
+    private static Task<T> Stage<T>(RequestStageRunner? stages,string name,Func<CancellationToken,Task<T>> request,CancellationToken token)
+        =>stages is null?request(token):stages.RunAsync(name,request,token);
+    private static Task Stage(RequestStageRunner? stages,string name,Func<CancellationToken,Task> request,CancellationToken token)
+        =>stages is null?request(token):stages.RunAsync(name,request,token);
+
+    private async Task ProvisionAsync(string origin, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token,RequestStageRunner? stages)
     {
-        var (start, finish) = await LookupAsync(identity.Profile, identity, route, token).ConfigureAwait(false);
+        var (start, finish) = await Stage(stages,"设备注册/lookup",ct=>LookupAsync(identity.Profile,identity,route,ct),token).ConfigureAwait(false);
         var scheme = origin.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? "wss" : "ws";
         var socketUri = new Uri(scheme + origin[origin.IndexOf("://", StringComparison.Ordinal)..] + "/v3/provisioning_session");
         using var socket = new ClientWebSocket();
         if (route is not null) socket.Options.Proxy = new System.Net.WebProxy(route.Uri) { Credentials = route.Credential };
-        await socket.ConnectAsync(socketUri, token).ConfigureAwait(false);
+        await Stage(stages,"设备注册/WebSocket连接",ct=>socket.ConnectAsync(socketUri,ct),token).ConfigureAwait(false);
         var buffer = new byte[65536];
         for (var step = 0; step < MaximumSteps; step++)
         {
             token.ThrowIfCancellationRequested();
-            using var payload = await ReceiveJsonAsync(socket, buffer, token).ConfigureAwait(false);
+            using var payload = await Stage(stages,"设备注册/WebSocket响应",ct=>ReceiveJsonAsync(socket,buffer,ct),token).ConfigureAwait(false);
             var result = payload.RootElement.TryGetProperty("result", out var resultProperty) ? resultProperty.GetString() : null;
             Dictionary<string, object?> reply;
             switch (result)
@@ -140,7 +169,7 @@ public sealed class AppleAnisetteClient
                     break;
                 case "GiveStartProvisioningData":
                 {
-                    var response = await PostPlistAsync(new Uri(start), new PlDict(), identity, route, token).ConfigureAwait(false);
+                    var response = await Stage(stages,"设备注册/startMachineProvisioning",ct=>PostPlistAsync(new Uri(start),new PlDict(),identity,route,ct),token).ConfigureAwait(false);
                     reply = new() { ["spim"] = JsonValue(response["spim"]) };
                     break;
                 }
@@ -148,7 +177,7 @@ public sealed class AppleAnisetteClient
                 {
                     var cpim = payload.RootElement.TryGetProperty("cpim", out var value) ? JsonValue(value) : null;
                     if (cpim is null) throw new InvalidDataException("Anisette 缺少 cpim。");
-                    var response = await PostPlistAsync(new Uri(finish), new PlDict().Add("cpim", new PlString(cpim)), identity, route, token).ConfigureAwait(false);
+                    var response = await Stage(stages,"设备注册/finishMachineProvisioning",ct=>PostPlistAsync(new Uri(finish),new PlDict().Add("cpim",new PlString(cpim)),identity,route,ct),token).ConfigureAwait(false);
                     reply = new() { ["ptm"] = JsonValue(response["ptm"]), ["tk"] = JsonValue(response["tk"]) };
                     break;
                 }
@@ -163,7 +192,7 @@ public sealed class AppleAnisetteClient
                     throw new InvalidDataException("Anisette 未知流程消息。");
             }
             var bytes = JsonSerializer.SerializeToUtf8Bytes(reply);
-            await socket.SendAsync(bytes, WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+            await Stage(stages,"设备注册/WebSocket发送",ct=>socket.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Text,true,ct),token).ConfigureAwait(false);
         }
         throw new InvalidDataException("Anisette provisioning 未在限定步数内完成。");
     }

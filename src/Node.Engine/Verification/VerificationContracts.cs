@@ -3,7 +3,7 @@ using System.Text;
 namespace Node.Engine.Verification;
 
 public sealed record DeviceRegistrationRequest(string Owner, string TaskId, int WorkerSlot,RequestStageRunner? Stages=null,
-    string ProxyAddress="", bool PublicHeadersThroughProxy=false, int PublicHeaderReuse=15);
+    string ProxyAddress="", bool PublicHeadersThroughProxy=false, int PublicHeaderReuse=15,Func<CancellationToken,Task<string>>? FreshProxy=null);
 public interface IProxyBoundDevice
 {
     string ProxyAddress { get; }
@@ -12,11 +12,27 @@ public interface IProxyBoundDevice
 }
 // State is owned by the implementation, never serialized into task/log records.
 public sealed record RegisteredDevice(string Id, DateTimeOffset CreatedUtc, object? State = null, string Model = "", string OsVersion = "");
+public sealed record DeviceInventorySnapshot(int Provisioned,int Incomplete,int Registering,int PreparingHeaders)
+{
+    public int WaitingRegistration {get;init;}
+    public int WaitingHeaders {get;init;}
+    public int InitialHeaders {get;init;}
+}
+public interface IDevicePreparationControl
+{
+    void ConfigurePreparation(int registrationConcurrency,int headerConcurrency);
+}
+public interface IDeviceInventorySource
+{
+    DeviceInventorySnapshot Inventory();
+}
 public interface IDeviceRegistrar
 {
     Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request, CancellationToken token);
     Task RetireAsync(RegisteredDevice device, CancellationToken token);
     Task RebindProxyAsync(RegisteredDevice device,string proxyAddress,CancellationToken token)=>Task.CompletedTask;
+    Task RebindProxyAsync(RegisteredDevice device,string proxyAddress,RequestStageRunner stages,CancellationToken token)
+        =>stages.RunAsync("公共头/重新绑定",ct=>RebindProxyAsync(device,proxyAddress,ct),token);
     Task DeleteAsync(RegisteredDevice device,CancellationToken token)=>RetireAsync(device,token);
     Task DiscardRegistrationAsync(DeviceRegistrationRequest request,CancellationToken token)=>Task.CompletedTask;
 }

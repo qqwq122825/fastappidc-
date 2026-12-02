@@ -41,6 +41,18 @@ internal static class Program
         {
             using var form = new LauncherForm(); Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(form.LayoutContract())); return;
         }
+        if(args.Contains("--proxy-connectivity-ui-contract",StringComparer.Ordinal))
+        {
+            var at=Array.IndexOf(args,"--screenshot");using var form=new LauncherForm();Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(form.ProxyConnectivityUiContract(at>=0&&at+1<args.Length?args[at+1]:null)));return;
+        }
+        if(args.Contains("--device-pool-ui-contract",StringComparer.Ordinal))
+        {
+            var data=Environment.GetEnvironmentVariable("NODE_DATA_DIR")??System.IO.Path.Combine(AppContext.BaseDirectory,"data");
+            var settings=Node.Engine.Apple.AppleVerificationSettings.FromEnvironment(data);
+            var registrar=new Node.Engine.Apple.AppleDeviceRegistrar(new Node.Engine.Apple.AppleAnisetteClient(settings));var inventory=registrar.Inventory();
+            var at=Array.IndexOf(args,"--screenshot");var concurrencyAt=Array.IndexOf(args,"--concurrency");var count=concurrencyAt>=0&&concurrencyAt+1<args.Length&&int.TryParse(args[concurrencyAt+1],out var parsed)?parsed:20;using var form=new LauncherForm();
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(form.DevicePoolUiContract(new(){TotalDevices=inventory.Provisioned,IdleDevices=inventory.Provisioned,IncompleteDevices=inventory.Incomplete},at>=0&&at+1<args.Length?args[at+1]:null,count)));return;
+        }
         using var instance = new Mutex(true, "Local\\NodeController.Launcher", out var firstInstance);
         if (!firstInstance)
         {

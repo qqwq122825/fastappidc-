@@ -3,83 +3,116 @@ using Node.Engine.Verification;
 
 namespace Node.Engine.Apple;
 
-/// <summary>Persistent per-slot device: one Anisette identity + provisioning + public headers.
-/// Registration does NOT touch Apple credentials and does not rent anything from Apple.</summary>
-public sealed class AppleDeviceRegistrar : IDeviceRegistrar
+/// <summary>Physical persistent slots are exclusive; a worker number is never a device identity.</summary>
+public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySource, IDevicePreparationControl
 {
     private readonly AppleAnisetteClient anisette;
-    private readonly object sync = new();
-    private readonly Dictionary<int, string> workerSlots = [];
-    private readonly Queue<string> reusableSlots = [];
-    private readonly HashSet<string> knownSlots = new(StringComparer.Ordinal);
-    private bool slotsLoaded;
-    private int nextSlot;
-
-    public AppleDeviceRegistrar(AppleAnisetteClient anisette)
-        => this.anisette = anisette ?? throw new ArgumentNullException(nameof(anisette));
-
-    private string ResolveSlot(int workerSlot)
+    private readonly object sync=new();
+    private readonly Dictionary<string,bool> known=new(StringComparer.Ordinal);
+    private readonly Queue<string> cached=new(),incomplete=new();
+    private readonly HashSet<string> owned=new(StringComparer.Ordinal);
+    private readonly HashSet<(string Owner,string Task,int Worker)> pending=[];
+    private int nextSlot,registering,preparingHeaders;
+    private bool loaded;
+    private SemaphoreSlim registrationPermits=new(16,16);
+    private int waitingRegistration;
+    public void ConfigurePreparation(int registrationConcurrency,int headerConcurrency)
     {
-        lock (sync)
+        if(registrationConcurrency is <1 or >256)throw new ArgumentOutOfRangeException(nameof(registrationConcurrency));
+        lock(sync)
         {
-            if (workerSlots.TryGetValue(workerSlot, out var assigned)) return assigned;
-            if (!slotsLoaded)
-            {
-                foreach (var slot in anisette.Store.ExistingSlots())
-                {
-                    reusableSlots.Enqueue(slot);
-                    knownSlots.Add(slot);
-                }
-                slotsLoaded = true;
-            }
-            string selected;
-            if (!reusableSlots.TryDequeue(out selected!))
-            {
-                do selected = AppleDeviceStateStore.SlotName(nextSlot++);
-                while (knownSlots.Contains(selected));
-                knownSlots.Add(selected);
-            }
-            workerSlots.Add(workerSlot, selected);
-            return selected;
+            if(pending.Count!=0)throw new InvalidOperationException("Device preparation is still active.");
+            registrationPermits.Dispose();registrationPermits=new(registrationConcurrency,registrationConcurrency);
+            anisette.ConfigureHeaderConcurrency(headerConcurrency);
         }
     }
-
-    public async Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request, CancellationToken token)
+    public AppleDeviceRegistrar(AppleAnisetteClient anisette)=>this.anisette=anisette??throw new ArgumentNullException(nameof(anisette));
+    private void LoadSlots()
     {
-        ArgumentNullException.ThrowIfNull(request);
-        var slot = ResolveSlot(request.WorkerSlot);
-        var identity = anisette.Store.LoadOrCreate(slot);
-        var route = request.PublicHeadersThroughProxy ? AppleProxyRoute.Parse(request.ProxyAddress) : null;
-        var headers = request.Stages is null
-            ? await anisette.GetHeadersAsync(slot, identity, route, token).ConfigureAwait(false)
-            : await request.Stages.RunAsync("设备注册/公共头",ct=>anisette.GetHeadersAsync(slot,identity,route,ct),token).ConfigureAwait(false);
-        return new RegisteredDevice(identity.DeviceId, DateTimeOffset.UtcNow,
-            new AppleDeviceContext(slot, identity.Profile, headers, Stopwatch.GetTimestamp(), request.ProxyAddress,
-                request.PublicHeadersThroughProxy, request.PublicHeaderReuse),
-            identity.Profile.Model, AppleDeviceProfile.OperatingSystemVersion);
+        if(loaded)return;
+        foreach(var item in anisette.Store.InventorySlots())
+        {known[item.Slot]=item.Provisioned;if(item.Provisioned)cached.Enqueue(item.Slot);else incomplete.Enqueue(item.Slot);}
+        loaded=true;
     }
-
-    public Task RetireAsync(RegisteredDevice device, CancellationToken token)
+    private string Reserve((string Owner,string Task,int Worker) key)
     {
-        // The slot identity is persisted on purpose: a healthy device is reused, not rotated.
-        token.ThrowIfCancellationRequested();
-        return Task.CompletedTask;
+        lock(sync)
+        {
+            LoadSlots();if(!pending.Add(key))throw new InvalidOperationException("Worker is already preparing a device.");
+            string? slot=null;
+            while(cached.TryDequeue(out var candidate))if(known.GetValueOrDefault(candidate)&&!owned.Contains(candidate)){slot=candidate;break;}
+            if(slot is null)while(incomplete.TryDequeue(out var candidate))if(known.ContainsKey(candidate)&&!owned.Contains(candidate)){slot=candidate;break;}
+            if(slot is null){do slot=AppleDeviceStateStore.SlotName(nextSlot++);while(known.ContainsKey(slot)||owned.Contains(slot));known[slot]=false;}
+            owned.Add(slot);return slot;
+        }
     }
-
-    public Task RebindProxyAsync(RegisteredDevice device,string proxyAddress,CancellationToken token)
-        =>device.State is AppleDeviceContext context?context.RebindProxyAsync(anisette,proxyAddress,token):Task.CompletedTask;
-
+    private void ReturnSlot(string slot)
+    {
+        lock(sync)
+        {
+            if(!owned.Remove(slot))return;
+            if(known.TryGetValue(slot,out var ready)){if(ready)cached.Enqueue(slot);else incomplete.Enqueue(slot);}
+        }
+    }
+    public DeviceInventorySnapshot Inventory()
+    {
+        lock(sync){LoadSlots();return new(known.Values.Count(value=>value),known.Values.Count(value=>!value),registering,anisette.HeaderActive){WaitingRegistration=waitingRegistration,WaitingHeaders=anisette.HeaderWaiting,InitialHeaders=preparingHeaders};}
+    }
+    public async Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request,CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(request);token.ThrowIfCancellationRequested();
+        var key=(request.Owner,request.TaskId,request.WorkerSlot);var slot=Reserve(key);var phase=0;var accepted=false;var registrationPermit=false;
+        try
+        {
+            var identity=anisette.Store.LoadOrCreate(slot);var newDevice=identity.AdiPb is null;
+            if(newDevice)
+            {
+                lock(sync){known[slot]=false;waitingRegistration++;phase=3;}
+                try{if(request.Stages is not null)await request.Stages.TraceAsync("设备注册/等待并发名额","只等待注册资源，不消耗账号行");await registrationPermits.WaitAsync(token).ConfigureAwait(false);registrationPermit=true;}
+                finally{lock(sync){waitingRegistration--;phase=0;}}
+                lock(sync){registering++;phase=1;}
+            }
+            else lock(sync){known[slot]=true;preparingHeaders++;phase=2;}
+            // A queued registration must obtain a fresh route only when it can actually run.
+            var address=request.FreshProxy is null?request.ProxyAddress:await request.FreshProxy(token).ConfigureAwait(false);
+            using var traceScope=request.Stages?.WithProxy(address);
+            void Provisioned()
+            {
+                lock(sync){known[slot]=true;if(phase==1){registering--;preparingHeaders++;phase=2;}}
+                if(registrationPermit){registrationPermit=false;registrationPermits.Release();}
+            }
+            var route=request.PublicHeadersThroughProxy?AppleProxyRoute.Parse(address):null;
+            var headers=await anisette.GetHeadersAsync(slot,identity,route,token,request.Stages,Provisioned).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();accepted=true;
+            return new RegisteredDevice(identity.DeviceId,DateTimeOffset.UtcNow,
+                new AppleDeviceContext(slot,identity.Profile,headers,Stopwatch.GetTimestamp(),address,request.PublicHeadersThroughProxy,request.PublicHeaderReuse),
+                identity.Profile.Model,AppleDeviceProfile.OperatingSystemVersion);
+        }
+        finally
+        {
+            lock(sync){if(phase==1)registering--;if(phase==2)preparingHeaders--;pending.Remove(key);}
+            // A failed header request must not erase a successfully provisioned identity.
+            if(registrationPermit)registrationPermits.Release();
+            if(!accepted)ReturnSlot(slot);
+        }
+    }
+    public Task RetireAsync(RegisteredDevice device,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();if(device.State is AppleDeviceContext context)ReturnSlot(context.Slot);return Task.CompletedTask;
+    }
+    public Task RebindProxyAsync(RegisteredDevice device,string address,CancellationToken token)
+        =>device.State is AppleDeviceContext context?context.RebindProxyAsync(anisette,address,token):Task.CompletedTask;
+    public Task RebindProxyAsync(RegisteredDevice device,string address,RequestStageRunner stages,CancellationToken token)
+        =>device.State is AppleDeviceContext context?context.RebindProxyAsync(anisette,address,token,stages):Task.CompletedTask;
     public Task DeleteAsync(RegisteredDevice device,CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
-        if(device.State is AppleDeviceContext context)anisette.Store.Delete(context.Slot);
+        token.ThrowIfCancellationRequested();if(device.State is AppleDeviceContext context)
+        {
+            lock(sync){anisette.Store.Delete(context.Slot);known.Remove(context.Slot);owned.Remove(context.Slot);}
+        }
         return Task.CompletedTask;
     }
-
+    // RegisterAsync owns its own reservation/cleanup. Never delete a slot by worker index.
     public Task DiscardRegistrationAsync(DeviceRegistrationRequest request,CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        anisette.Store.Delete(ResolveSlot(request.WorkerSlot));
-        return Task.CompletedTask;
-    }
+    {token.ThrowIfCancellationRequested();return Task.CompletedTask;}
 }

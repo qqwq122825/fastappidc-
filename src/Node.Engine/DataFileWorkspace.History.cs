@@ -76,9 +76,31 @@ public sealed partial class DataFileWorkspace
             var folder=Path.GetFullPath(job.Folder);
             if(!folder.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&!folder.StartsWith(tasksRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("目录不匹配。");
             if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)throw new IOException("任务目录为链接，未删除。");
-            var retired=folder+".delete-"+Guid.NewGuid().ToString("N");Directory.Move(folder,retired);
-            try{history.Delete(owner,id);}catch{Directory.Move(retired,folder);throw;}
-            jobs.Remove(owner+":"+id);var pointer=Path.Combine(OwnerRoot(owner),"current.json");if(File.Exists(pointer)&&Load<string>(pointer)==id)File.Delete(pointer);Directory.Delete(retired,true);
+            // Discover persisted exports too: a restart empties the in-memory dictionary.
+            var exportRoot=Path.Combine(OwnerRoot(owner),"exports");var related=new List<(string Id,string Folder)>();
+            if(Directory.Exists(exportRoot))
+            {
+                if((File.GetAttributes(exportRoot)&FileAttributes.ReparsePoint)!=0)throw new IOException("导出目录为链接，未删除。");
+                foreach(var path in Directory.EnumerateDirectories(exportRoot))
+                {
+                    var exportId=Path.GetFileName(path);if(!Guid.TryParseExact(exportId,"N",out _))continue;
+                    if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("导出目录为链接，未删除。");
+                    var manifest=Path.Combine(path,"export.json");
+                    if(File.Exists(manifest)&&Load<FileExportView>(manifest).FileId==id)related.Add((exportId,path));
+                }
+            }
+            var moved=new List<(string Original,string Retired)>();var suffix=".delete-"+Guid.NewGuid().ToString("N");
+            try
+            {
+                foreach(var path in related.Select(item=>item.Folder).Prepend(folder))
+                {var retired=path+suffix;Directory.Move(path,retired);moved.Add((path,retired));}
+                history.Delete(owner,id);
+            }
+            catch{foreach(var item in moved.AsEnumerable().Reverse())Directory.Move(item.Retired,item.Original);throw;}
+            foreach(var export in exports.Where(item=>item.Key.StartsWith(owner+":",StringComparison.Ordinal)&&item.Value.View.FileId==id).ToArray())
+            {export.Value.Cancel.Dispose();exports.Remove(export.Key);}
+            jobs.Remove(owner+":"+id);var pointer=Path.Combine(OwnerRoot(owner),"current.json");if(File.Exists(pointer)&&Load<string>(pointer)==id)File.Delete(pointer);
+            foreach(var item in moved)Directory.Delete(item.Retired,true);
             return new{deleted=true,id,originalSourcePreserved=true};
         }
     }

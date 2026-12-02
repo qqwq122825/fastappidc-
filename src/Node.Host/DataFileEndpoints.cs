@@ -11,13 +11,30 @@ internal static class DataFileEndpoints
     {
         var tickets = new Dictionary<string, (string Owner, string Id, string Category, DateTime Expires)>();
         var ticketSync = new object();
-        // Serialize file requests with cleanup, including chunks/downloads and
-        // the provider-extraction window before the simulation becomes busy.
-        var fileRequestGate=new SemaphoreSlim(1,1);
+        var exportTickets = new Dictionary<string, (string Owner, string Id, string FileId, DateTime Expires)>();
+        // Keep preparation/upload mutations serialized, but never hold the control
+        // gate while streaming. Cleanup fails fast while a download owns its files.
+        var fileRequestGate=new SemaphoreSlim(1,1);var activeDownloads=0;
         app.Use(async (c,next)=>
         {
-            if(!c.Request.Path.StartsWithSegments("/files")&&!c.Request.Path.StartsWithSegments("/file-exports")&&!c.Request.Path.StartsWithSegments("/file-download")&&!c.Request.Path.StartsWithSegments("/file-export-download")){await next(c);return;}
-            await fileRequestGate.WaitAsync(c.RequestAborted);try{await next(c);}finally{fileRequestGate.Release();}
+            var download=c.Request.Path.StartsWithSegments("/file-download")||c.Request.Path.StartsWithSegments("/file-export-download");
+            if(!c.Request.Path.StartsWithSegments("/files")&&!c.Request.Path.StartsWithSegments("/file-exports")&&!download){await next(c);return;}
+            await fileRequestGate.WaitAsync(c.RequestAborted);
+            if(download)
+            {
+                activeDownloads++;fileRequestGate.Release();
+                try{await next(c);}
+                finally{await fileRequestGate.WaitAsync();try{activeDownloads--;}finally{fileRequestGate.Release();}}
+                return;
+            }
+            try
+            {
+                var path=c.Request.Path.Value?.TrimEnd('/')??"";
+                if(activeDownloads>0&&(path.Equals("/files/clear",StringComparison.OrdinalIgnoreCase)||path.EndsWith("/delete",StringComparison.OrdinalIgnoreCase)))
+                {c.Response.StatusCode=409;await c.Response.WriteAsJsonAsync(new{error="仍有下载进行中，请结束下载后再清理或删除。"});return;}
+                await next(c);
+            }
+            finally{fileRequestGate.Release();}
         });
         static string Owner(HttpContext c) => (string)c.Items["owner"]!;
         static IResult Safe(Func<IResult> action)
@@ -60,7 +77,7 @@ internal static class DataFileEndpoints
                 if (lab.IsBusy) return Results.Conflict();
                 // Check file ownership and cheap parameters before any provider call.
                 if(lab.Get(Owner(c), id).ValidationStarted)return Results.Conflict(new{error="历史/已启动任务不支持重新校验，请重新选择TXT。"});
-                if (request.StartRow<0 || request.DeviceCooldownSeconds is <0 or >3600 || request.DeviceMaxUses<1 || request.PublicHeaderReuse<1 || request.ProxyTtlSeconds is <1 or >3600 || request.Concurrency is < 1 or > 8192 || request.MinDelayMs < 1 || request.MaxDelayMs < request.MinDelayMs || request.MaxDelayMs > 60000 || request.ProxyTimeoutSeconds is < 1 or > 60 || request.DelayMs is < 0 or > 60000 || request.SuccessPercent is < 0 or > 100 || request.ProxyRetryCount is < 0 or > 5) return Results.BadRequest();
+                if (request.RegistrationConcurrency is <1 or >256 || request.HeaderConcurrency is <1 or >256 || request.StartRow<0 || request.DeviceCooldownSeconds is <0 or >3600 || request.DeviceMaxUses<1 || request.PublicHeaderReuse<1 || request.ProxyTtlSeconds is <1 or >3600 || request.Concurrency is < 1 or > 8192 || request.MinDelayMs < 1 || request.MaxDelayMs < request.MinDelayMs || request.MaxDelayMs > 60000 || request.ProxyTimeoutSeconds is < 1 or > 60 || request.DelayMs is < 0 or > 60000 || request.SuccessPercent is < 0 or > 100 || request.ProxyRetryCount is < 0 or > 5) return Results.BadRequest();
                 var started = await startProxyFlow(c, id, request);
                 return Results.Json(started);
             }
@@ -80,7 +97,16 @@ internal static class DataFileEndpoints
             var owner=Owner(c);var view=lab.Get(owner,id);
             return view.State=="Running"?Safe(()=>Results.Json(lab.Pause(owner,id,false))):Results.Conflict(new{error="历史任务只读；请重新选择TXT并填写开始行号。"});
         });
-        app.MapPost("/files/history/{id}/delete",(string id,ClearDataRequest request,HttpContext c)=>request.Confirm?Safe(()=>Results.Json(lab.DeleteHistory(Owner(c),id))):Results.BadRequest(new{error="需要确认删除任务结果；原始TXT保留。"}));
+        app.MapPost("/files/history/{id}/delete",(string id,ClearDataRequest request,HttpContext c)=>request.Confirm?Safe(()=>
+        {
+            var owner=Owner(c);var result=lab.DeleteHistory(owner,id);
+            lock(ticketSync)
+            {
+                foreach(var key in tickets.Where(item=>item.Value.Owner==owner&&item.Value.Id==id).Select(item=>item.Key).ToArray())tickets.Remove(key);
+                foreach(var key in exportTickets.Where(item=>item.Value.Owner==owner&&item.Value.FileId==id).Select(item=>item.Key).ToArray())exportTickets.Remove(key);
+            }
+            return Results.Json(result);
+        }):Results.BadRequest(new{error="需要确认删除任务结果；原始TXT保留。"}));
         app.MapGet("/files/{id}/rows", (string id, HttpContext c) => Safe(() =>
         {
             var page = long.TryParse(c.Request.Query["page"], out var p) ? p : 1;
@@ -102,7 +128,6 @@ internal static class DataFileEndpoints
             }
             return Results.Json(new { url = "/file-download/" + token, expiresSeconds = 120 });
         }));
-        var exportTickets = new Dictionary<string, (string Owner, string Id, DateTime Expires)>();
         app.MapPost("/files/clear",(ClearDataRequest request,HttpContext c)=>
         {
             if(!(bool)c.Items["admin"]!)return Results.StatusCode(403);
@@ -115,18 +140,18 @@ internal static class DataFileEndpoints
         app.MapPost("/file-exports/{id}/cancel", (string id, HttpContext c) => Safe(() => Results.Json(lab.CancelExport(Owner(c), id))));
         app.MapPost("/file-exports/{id}/download-ticket", (string id, HttpContext c) => Safe(() =>
         {
-            lab.ExportDownloadPath(Owner(c), id); var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+            lab.ExportDownloadPath(Owner(c), id); var view=lab.GetExport(Owner(c),id);var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
             lock (ticketSync)
             {
                 foreach (var old in exportTickets.Where(p => p.Value.Expires < DateTime.UtcNow).Select(p => p.Key).ToList()) exportTickets.Remove(old);
                 if (exportTickets.Count >= 128) throw new InvalidOperationException();
-                exportTickets[token] = (Owner(c), id, DateTime.UtcNow.AddMinutes(2));
+                exportTickets[token] = (Owner(c), id, view.FileId, DateTime.UtcNow.AddMinutes(2));
             }
             return Results.Json(new { url = "/file-export-download/" + token, expiresSeconds = 120 });
         }));
         app.MapGet("/file-export-download/{token}", async (string token, HttpContext c) =>
         {
-            (string Owner, string Id, DateTime Expires) ticket;
+            (string Owner, string Id, string FileId, DateTime Expires) ticket;
             lock (ticketSync) { if (!exportTickets.Remove(token, out ticket) || ticket.Expires < DateTime.UtcNow) { c.Response.StatusCode = 401; return; } }
             try
             {
