@@ -78,7 +78,7 @@ public sealed record CpuResult
 
 public sealed record HealthInfo
 {
-    public const string CurrentBuild="20261202-unrestricted-proxy-api-r11";
+    public const string CurrentBuild="20261202-anisette-retry-r12";
     public string BuildId {get;init;}=CurrentBuild;
     public int Pid { get; init; }
     public string Version { get; init; } = "0.1.0";

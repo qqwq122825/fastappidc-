@@ -24,6 +24,7 @@ internal static class ProxyArchitectureTests
   yield return ("Replacement Anisette failure retries the row instead of stopping the task",ReplacementHeaderRetry);
   yield return ("Retry replaces an exhausted device instead of failing the whole task",ExhaustedDeviceRetry);
   yield return ("No ready devices keeps preparing until stop without consuming account rows",CancelPreparation);
+  yield return ("All Anisette providers unavailable keeps retrying until user stops",UnavailableProviderRetries);
   yield return ("Debug task records exact timed-out step, budget and actual entry IP:port",DebugTask);
   yield return ("Explicit access-denied preparation is not retried through other IPs",AccessDenied);
  }
@@ -125,6 +126,11 @@ internal static class ProxyArchitectureTests
  {
   var reg=new Registrar((r,n,t)=>Task.FromException(new RequestStageTimeoutException("设备注册/fixture",TimeSpan.FromSeconds(1),new OperationCanceledException())));var (lab,ready)=await Workspace(reg,new Verifier(),1);
   using(lab){var task=lab.StartSimulation("self",ready.Id,Options(1));await Until(()=>reg.Calls>=3);Check(lab.Get("self",task.Id).State=="Running"&&lab.Get("self",task.Id).RowsCommitted==0,"persistent preparation ended or consumed account");lab.Cancel("self",task.Id);var done=await Done(lab,task.Id);Check(done.State=="Cancelled"&&done.DeviceLeased==0&&done.DeviceRegistering==0,"stop did not release preparation");}
+ }
+ static async Task UnavailableProviderRetries()
+ {
+  var reg=new Registrar((r,n,t)=>Task.FromException(new InvalidOperationException("Anisette provisioning 失败（所有注入服务器均不可用）。",new InvalidDataException("fixture provider response"))));var (lab,ready)=await Workspace(reg,new Verifier(),1);
+  using(lab){var task=lab.StartSimulation("self",ready.Id,Options(1));await Task.Delay(250);var live=lab.Get("self",task.Id);Check(live.State=="Running"&&live.RowsCommitted==0,$"temporary provider outage stopped task: state={live.State} error={live.Error}");await Until(()=>reg.Calls>=2,5);lab.Cancel("self",task.Id);var done=await Done(lab,task.Id);Check(done.State=="Cancelled"&&reg.Calls>=2,"provider outage did not keep retrying until explicit stop");}
  }
  static async Task DebugTask()
  {

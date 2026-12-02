@@ -116,7 +116,10 @@ public sealed partial class DataFileWorkspace
     private static bool PreparationCanRetry(Exception error)
     {
         for(Exception? current=error;current is not null;current=current.InnerException)
-            if(current is HttpRequestException {StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests})return false;
+            if(current is HttpRequestException {StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden})return false;
+        for(Exception? current=error;current is not null;current=current.InnerException)
+            if(current.Message.Contains("Anisette",StringComparison.OrdinalIgnoreCase)&&
+               current.Message.Contains("所有注入服务器均不可用",StringComparison.Ordinal))return true;
         for(Exception? current=error;current is not null;current=current.InnerException)
             if(current is RequestStageTimeoutException or TimeoutException or IOException or SocketException or HttpRequestException)return true;
         return false;
