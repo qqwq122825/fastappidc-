@@ -96,20 +96,16 @@ UKqK1drk/NAJBzewdXUh
 }
 public sealed record AppleDeviceProfile(string Model, string ClientInfo, string UserAgent)
 {
-    private const string OperatingSystem = "Mac OS X;10.13.6;17G65";
-    public const string OperatingSystemVersion = "macOS 10.13.6 (17G65)";
+    private const string OperatingSystem = "Mac OS X;14.4.1;23E224";
+    public const string OperatingSystemVersion = "macOS 14.4.1 (23E224)";
     private const string Kit = "<com.apple.AuthKit/1 (com.apple.akd/1.0)>";
-    public const string DefaultUserAgent = "akd/1.0 CFNetwork/902.2 Darwin/17.7.0";
+    public const string DefaultUserAgent = "akd/1.0 CFNetwork/1494.0.7 Darwin/23.4.0";
 
-    // 2013-2017 Macs that genuinely shipped/run 10.13.6: Apple rejects older-looking profiles.
+    // Match fastappid3's Sonoma profile but only allocate MacBook identities.
+    // Existing provisioned profiles are parsed as-is and are never rewritten.
     private static readonly string[] Models =
     [
-        "MacBookPro11,1", "MacBookPro11,2", "MacBookPro11,3", "MacBookPro11,4", "MacBookPro11,5",
-        "MacBookPro12,1", "MacBookPro13,1", "MacBookPro13,2", "MacBookPro13,3",
-        "MacBookPro14,1", "MacBookPro14,2", "MacBookPro14,3",
-        "MacBookAir6,1", "MacBookAir6,2", "MacBookAir7,1", "MacBookAir7,2",
-        "iMac14,1", "iMac14,2", "iMac14,3", "iMac14,4", "iMac15,1", "iMac16,1", "iMac16,2", "iMac17,1",
-        "Macmini7,1", "MacPro6,1"
+        "MacBookPro15,1", "MacBookPro16,1"
     ];
 
     public static AppleDeviceProfile Create()

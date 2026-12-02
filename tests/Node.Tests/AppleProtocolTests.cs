@@ -107,6 +107,23 @@ internal static class AppleProtocolTests
             return Task.CompletedTask;
         });
 
+        yield return ("New Apple identities use macOS14.4.1 and MacBook-only coherent profiles", () =>
+        {
+            var allowed=new HashSet<string>(StringComparer.Ordinal){"MacBookPro15,1","MacBookPro16,1"};
+            for(var i=0;i<100;i++)
+            {
+                var profile=AppleDeviceProfile.Create();
+                Check(allowed.Contains(profile.Model),"non-MacBook model "+profile.Model);
+                Check(profile.ClientInfo==$"<{profile.Model}> <Mac OS X;14.4.1;23E224> <com.apple.AuthKit/1 (com.apple.akd/1.0)>","client info mismatch");
+                Check(profile.UserAgent=="akd/1.0 CFNetwork/1494.0.7 Darwin/23.4.0","user agent mismatch");
+                Check(AppleDeviceProfile.OperatingSystemVersion=="macOS 14.4.1 (23E224)","display version mismatch");
+            }
+            var existing=new AppleDeviceProfile("iMac17,1","<iMac17,1> <Mac OS X;10.13.6;17G65> <com.apple.AuthKit/1 (com.apple.akd/1.0)>","akd/1.0 CFNetwork/902.2 Darwin/17.7.0");
+            var parsed=AppleDeviceProfile.Parse(JsonSerializer.Serialize(existing));
+            Check(parsed==existing,"existing provisioned identity was rewritten");
+            return Task.CompletedTask;
+        });
+
         yield return ("Device public headers reuse exactly15 times then refresh bound route", async () =>
         {
             var root=Path.Combine(Path.GetTempPath(),"apple-header-reuse-"+Guid.NewGuid().ToString("N"));
@@ -276,8 +293,8 @@ internal static class AppleProtocolTests
     {
         public Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device, CancellationToken token)
             => Task.FromResult(new ApplePublicHeaders("md", "mdm", "17106176", "lu", "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
-                "<MacBookPro11,1> <Mac OS X;10.13.6;17G65> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
-                "akd/1.0 CFNetwork/902.2 Darwin/17.7.0", "en_US", "US"));
+                "<MacBookPro15,1> <Mac OS X;14.4.1;23E224> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
+                "akd/1.0 CFNetwork/1494.0.7 Darwin/23.4.0", "en_US", "US"));
     }
 
     private sealed class FixedReviewer(WebReviewResult result) : IWebReviewVerifier
