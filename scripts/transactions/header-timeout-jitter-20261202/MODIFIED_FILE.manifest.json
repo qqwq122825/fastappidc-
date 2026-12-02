@@ -2,11 +2,11 @@
   "role": "MODIFIED_FILE",
   "canonicalRoot": "D:/c#gsa",
   "baselineCommit": "765edf2c8f2f9b36c9bc10e62b8d5895e12b153c",
-  "mechanism": "Each task worker creates/provisions/gets headers before claiming an account. Only a provisioned identity can enter the device pool; cancelled or failed unregistered slots are removed. Transport timeout/jitter fixes remain without secondary concurrency gates.",
+  "mechanism": "Workers own preparation; only provisioned devices enter the pool; transport timeouts use the stage budget; and Anisette/header failures during account replacement remain inside the bounded row retry loop instead of cancelling the entire task.",
   "files": [
     {
       "path": "src/Node.Contracts/Models.cs",
-      "sha256": "09209f64c23555e46074447330ad845712d2a0cb7e6703ef44f7968562514043",
+      "sha256": "b51766dacfc3b0ae23f0cc248a742f97874ef24a4de5138e45ce9c271cfe3cff",
       "bytes": 5205
     },
     {
@@ -31,8 +31,8 @@
     },
     {
       "path": "src/Node.Engine/DataFileWorkspace.Simulation.cs",
-      "sha256": "0709a47c84dfae1c318779a22a9e20694af1ea420e598e13e1cf657372bdc777",
-      "bytes": 67497
+      "sha256": "5afbec398eeae329b7ad6f2cce517712930f43d89d76dadb12d7b34e8553d5aa",
+      "bytes": 67899
     },
     {
       "path": "src/Node.Engine/Verification/RequestStageRunner.cs",
@@ -46,8 +46,8 @@
     },
     {
       "path": "tests/Node.Tests/ProxyArchitectureTests.cs",
-      "sha256": "f159e5d3f829f0397e2f57f0d88a720a7521974abd61d9fc103c7e249ee39518",
-      "bytes": 15476
+      "sha256": "61764d284202e5e0e530b40c87b0d973e1140d9a6e70d650de4ec804d16adce3",
+      "bytes": 17161
     },
     {
       "path": "tests/Node.Tests/RequestStageTests.cs",

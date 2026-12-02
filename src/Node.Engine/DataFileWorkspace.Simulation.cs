@@ -569,6 +569,10 @@ public sealed partial class DataFileWorkspace
                                     if(options.UseProxyFlow&&(workerProxy is null||!workerProxy.Valid))
                                         await RotateProxyAsync(false,item.Row,attempt+1,"LeaseExpired",evict:false);
                                     lease=workerProxy;attemptProxyAddress=lease?.Value.Address??"";
+                                    // Replacement preparation belongs to this account attempt.
+                                    // A transient Anisette/header failure is therefore handled by
+                                    // the same bounded retry loop instead of aborting the whole task.
+                                    if(held is null){stage="DevicePreparation";await RegisterReplacementDevice(item.Row,attempt+1);}
                                     if(options.UseProxyFlow)item=item with{ProxyIndex=lease!.Value.CatalogId};
                                     if(trace is not null&&options.UseProxyFlow)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,stage,attemptProxyAddress,"Connected",false,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);
                                     if(held is not null){item=item with{DeviceIndex=deviceCatalogId,DeviceUsed=held.BeginUse(),DeviceLimit=options.DeviceMaxUses};Interlocked.Increment(ref job.DeviceUses);}
@@ -598,7 +602,9 @@ public sealed partial class DataFileWorkspace
                                         if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,"AccountVerification",lease?.Value.Address??"",verification.Evidence?.BusinessCode??"Timeout",retry,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);
                                         if(retry)
                                         {
-                                            await RotateProxyAsync(recovery==RecoveryAction.ReplaceIpAndDevice,item.Row,attempt+1,recovery==RecoveryAction.ReplaceIpAndDevice?"TimeoutReplaceIpAndDevice":"TimeoutReplaceIp");
+                                            var deleteDevice=recovery==RecoveryAction.ReplaceIpAndDevice;
+                                            InvalidateWorkerRoute(deleteDevice);
+                                            if(deleteDevice)await ReleaseDevice();
                                             continue;
                                         }
                                         InvalidateWorkerRoute(recovery==RecoveryAction.ReplaceIpAndDevice);
@@ -606,16 +612,16 @@ public sealed partial class DataFileWorkspace
                                     else if(recovery==RecoveryAction.ReplaceDevice)
                                     {
                                         held?.Delete();
-                                        if(attempt<options.ProxyRetryCount){await ReleaseDevice();await RegisterReplacementDevice(item.Row,attempt+1);continue;}
+                                        if(attempt<options.ProxyRetryCount){await ReleaseDevice();continue;}
                                     }
                                     Interlocked.Add(ref waitTicks,Stopwatch.GetTimestamp()-begin);Interlocked.Increment(ref waits);
                                     if(verification.Outcome==AccountOutcome.PasswordCorrect&&accountSuccess is not null&&item.AccountKey is { } successfulKey)await accountSuccess.MarkSucceededAsync(successfulKey,item.Row,token);
                                     await WaitForResumeAsync(job,token);var outcome=Array.IndexOf(Categories,verification.Outcome.ToString());if(outcome<4)throw new InvalidOperationException("Verifier returned invalid outcome.");result=item with{Status=outcome,Reason=(byte)(outcome==11?8:0),Evidence=verification.Evidence};
                                     if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,"MockResult",attemptProxyAddress,Categories[outcome],false,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);break;
                                 }
-                                catch(Exception error)when(error is SocketException or IOException or InvalidDataException or OperationCanceledException or RequestStageTimeoutException)
+                                catch(Exception error)when(!token.IsCancellationRequested&&(PreparationCanRetry(error)||error is InvalidDataException or OperationCanceledException))
                                 {
-                                    var timedOut=error is RequestStageTimeoutException or OperationCanceledException || error is SocketException { SocketErrorCode: SocketError.TimedOut };if(timedOut)item=item with{TimeoutCount=item.TimeoutCount+1};
+                                    var timedOut=PreparationCanRetry(error)||error is RequestStageTimeoutException or OperationCanceledException || error is SocketException { SocketErrorCode: SocketError.TimedOut };if(timedOut)item=item with{TimeoutCount=item.TimeoutCount+1};
                                     var retry=!token.IsCancellationRequested&&attempt<options.ProxyRetryCount;var code=error is SocketException socket?"Socket:"+socket.SocketErrorCode:error is OperationCanceledException?(token.IsCancellationRequested?"Cancelled":"Timeout"):"SOCKS5/IO";
                                     if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,stage,attemptProxyAddress,code,retry,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);
                                     token.ThrowIfCancellationRequested();
@@ -623,7 +629,7 @@ public sealed partial class DataFileWorkspace
                                     if(replaceIp)
                                     {
                                         var deleteDevice=error is RequestStageTimeoutException timeoutStage&&(timeoutStage.Stage.Contains("设备",StringComparison.Ordinal)||timeoutStage.Stage.Contains("公共头",StringComparison.Ordinal)||timeoutStage.Stage.Contains("Anisette",StringComparison.OrdinalIgnoreCase));
-                                        if(retry)await RotateProxyAsync(deleteDevice,item.Row,attempt+1,deleteDevice?"StageTimeoutReplaceIpAndDevice":"ProxyFaultReplaceIp");
+                                        if(retry){InvalidateWorkerRoute(deleteDevice);if(deleteDevice)await ReleaseDevice();}
                                         else InvalidateWorkerRoute(deleteDevice);
                                     }
                                     if(retry)continue;
