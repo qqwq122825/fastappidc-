@@ -2,8 +2,8 @@
   "role": "MODIFIED_FILE",
   "canonicalRoot": "D:/c#gsa",
   "baselineCommit": "765edf2c8f2f9b36c9bc10e62b8d5895e12b153c",
-  "modifiedCommit": "5e07413",
-  "mechanism": "Worker-owned device/header preparation plus latest verified SPD classification. After M2, decrypt SPD with K=SHA256(S), S_minimal, or S_padded_256; authmode=1 ut=1/2 => PasswordCorrect, ut=4 + phone.type=2fa => 2FA facts/challenge. Web review is default-off and runs only when explicitly selected.",
+  "modifiedCommit": "d1d28c6",
+  "mechanism": "Worker-owned preparation and verified SPD classification, plus new-device Sonoma 14.4.1 profiles restricted to MacBookPro15,1 or MacBookPro16,1. Existing provisioned identities remain byte-stable and are not rewritten.",
   "files": [
     {
       "path": "src/Node.Contracts/FileModels.cs",
@@ -12,8 +12,8 @@
     },
     {
       "path": "src/Node.Contracts/Models.cs",
-      "sha256": "cbac67b9dee422b30e07d93266af8c14570a8c7bbf0bdfdf94f1b24d7c2f9dfc",
-      "bytes": 5192
+      "sha256": "36918f4052a86525ab1a414a0e6ae8c4bf0e7121b11ec67eee0021d943b909d9",
+      "bytes": 5197
     },
     {
       "path": "src/Node.Engine/Apple/AppleAnisette.cs",
@@ -34,6 +34,11 @@
       "path": "src/Node.Engine/Apple/AppleIdmsaVerifier.cs",
       "sha256": "938e71ca1eae727036cbaa086d7b068927e596288cf0c17183ec74488117dd22",
       "bytes": 16254
+    },
+    {
+      "path": "src/Node.Engine/Apple/AppleSettings.cs",
+      "sha256": "8e1e0befd49d488c8a15e87c6018551f4189936d33026e41a2033bd0e433941f",
+      "bytes": 14962
     },
     {
       "path": "src/Node.Engine/Apple/AppleSpdInspector.cs",
@@ -77,8 +82,8 @@
     },
     {
       "path": "tests/Node.Tests/AppleProtocolTests.cs",
-      "sha256": "3f83189791f8a1868ec4229c79ae9249ee1e8967d2c01a0f9748a93a8cd6f494",
-      "bytes": 28838
+      "sha256": "8fdfaca4ce774be845c3964df685942aaec58c836810284958ecc103fb1f1f33",
+      "bytes": 30051
     },
     {
       "path": "tests/Node.Tests/DeviceInventoryTests.cs",

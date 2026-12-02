@@ -153,3 +153,42 @@ ROLLBACK_EXIT=0
 ROLLBACK_SOURCE_STDOUT=ROLLBACK_BASELINE=765edf2c8f2f9b36c9bc10e62b8d5895e12b153c; SPD_INSPECTOR_EXISTS=False; GSA_READS_SPD=False; WEB_REQUIRES_OPT_IN=False; AUTO_WEB_TRIGGER=True
 ROLLBACK_BEHAVIOR=the separate modified worktree reverse-applied DIFF_FILE.patch.gz, matched baseline commit765edf2 for every source/test file, passed all141 baseline tests, and again showed the original no-SPD/automatic-Web behavior. The canonical working tree remained at commit5e07413 and the verified temporary worktree was removed.
 
+
+MACOS14_MACBOOK_ONLY_CHECK
+REFERENCE_SOURCE=D:\fastappid3\simple.py lines730-758 @ aea7250
+REFERENCE_PROFILE=Mac OS X;14.4.1;23E224 | akd/1.0 CFNetwork/1494.0.7 Darwin/23.4.0 | MacBookPro15,1/MacBookPro16,1/Macmini9,1
+USER_OVERRIDE=exclude every non-MacBook model; newly allocated C# identities use only MacBookPro15,1 or MacBookPro16,1.
+BASELINE_COMMAND=inspect commit4395b45 AppleSettings.cs with OS14/only-MacBook/non-MacBook boolean checks
+BASELINE_STDOUT=BASELINE_COMMIT=4395b45; OS14=False; ONLY_NEW_MACBOOKS=False; HAS_NON_MACBOOK=True
+BASELINE_STDERR=
+BASELINE_EXIT=0
+BASELINE_BEHAVIOR=new identities used macOS10.13.6/17G65 and randomly included MacBook Pro/Air, iMac, Mac mini and Mac Pro models.
+MODIFIED_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.Tests\Node.Tests.csproj -c Release --no-build
+MODIFIED_STDOUT_1=PASS New Apple identities use macOS14.4.1 and MacBook-only coherent profiles
+MODIFIED_STDOUT_FINAL=RESULT total=147 passed=147 failed=0
+MODIFIED_STDERR=
+MODIFIED_EXIT=0
+MODIFIED_SOURCE_STDOUT=MODIFIED_COMMIT=d1d28c6; OS14=True; ONLY_NEW_MACBOOKS=True; HAS_NON_MACBOOK=False
+MODIFIED_BEHAVIOR=AppleDeviceProfile.Create emits only MacBookPro15,1 or MacBookPro16,1 with coherent Sonoma14.4.1/23E224, CFNetwork1494.0.7 and Darwin23.4.0 strings. AppleDeviceProfile.Parse still returns an already-provisioned stored profile unchanged so a registered identity is never silently mutated.
+
+PACKAGE_R10
+EXE=D:\c#gsa\dist\NodeController.device-pool.exe
+SHA256=E0326618F19C94A9CFDFF12B7BC76295D2D99E4E3C55D1CDBD99983AF52702C1
+BYTES=65546612
+BUILD_ID=20261202-macos14-macbook-r10
+PUBLISH_SOURCE=D:\c#gsa\artifacts\macos14-macbook-r10-win-x64-20261202\NodeController.exe
+PACKAGE_STDOUT=STANDALONE_SMOKE=PASS (EXE-only fresh directory, unavailable DOTNET_ROOT, health + embedded HTML + graceful shutdown); PACKAGE=PASS
+PACKAGE_EXIT=0
+INSTALL_FIRST_COMMAND=Copy-Item published r10 -> D:\c#gsa\dist\NodeController.device-pool.exe
+INSTALL_FIRST_STDERR=The process cannot access the file because it is being used by another process.
+INSTALL_FIRST_EXIT=1
+INSTALL_CORRECTION=found old idle r9 UI PID31908 and service PID30860; latest task b29f3cdb852949db822053e73279ec87 was Completed with one row. CloseMainWindow returned true but both processes remained after15 seconds, so the two confirmed-idle old processes were stopped and the single canonical EXE was replaced successfully. No side-by-side dist EXE was created.
+
+ROLLBACK_R10
+ROLLBACK_COMMAND=D:\c#gsa\scripts\transactions\header-timeout-jitter-20261202\ROLLBACK.sh C:\Users\Administrator\AppData\Local\Temp\gsa-macos14-r10-rollback-8dcdcd1d0f464d669b07823e1f78402f
+ROLLBACK_STDOUT=ROLLBACK_OK /tmp/gsa-macos14-r10-rollback-8dcdcd1d0f464d669b07823e1f78402f; BASELINE_MATCH_EXIT=0; RESULT total=141 passed=141 failed=0; ROLLBACK_TEST_EXIT=0
+ROLLBACK_STDERR=
+ROLLBACK_EXIT=0
+ROLLBACK_SOURCE_STDOUT=ROLLBACK_BASELINE=765edf2c8f2f9b36c9bc10e62b8d5895e12b153c; OS14=False; ONLY_NEW_MACBOOKS=False; HAS_NON_MACBOOK=True
+ROLLBACK_BEHAVIOR=the separate modified worktree restored the original macOS10.13.6 multi-model generator, matched baseline source bytes and passed all141 baseline tests. The canonical r10 tree and EXE stayed modified; the temporary rollback worktree was removed.
+
