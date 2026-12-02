@@ -115,11 +115,11 @@ public sealed class ProxyPoolService : IDisposable
 
     public static Uri ValidateSource(string value)
     {
-        // Only the provider requested by the user is enabled. Never embed a real account/query in source.
+        // Accept any HTTP(S) extraction endpoint. Credentials belong in the provider query string,
+        // never in URI user-info where they can be exposed by generic URL handling.
         if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) ||
-            uri.Scheme is not ("http" or "https") || uri.Host != "usapi.udealproxy.com" || uri.Port != 7777 ||
-            uri.AbsolutePath != "/iplist" || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0)
-            throw new ArgumentException("当前提取 API 仅支持已指定供应商的 /iplist 接口；节点地址请用手动导入。");
+            uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0)
+            throw new ArgumentException("代理 API 必须是有效的 HTTP(S) URL；带账号的节点地址请用手动导入。");
         return uri;
     }
 

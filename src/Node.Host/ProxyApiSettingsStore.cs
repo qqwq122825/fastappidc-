@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Node.Contracts;
-using Node.Probes;
 
 namespace Node.Host;
 
@@ -40,7 +39,8 @@ public sealed class ProxyApiSettingsStore
             if (requireUrl) throw new ArgumentException("请先填写代理提取 API 地址。");
             return;
         }
-        ProxyPoolService.ValidateSource(settings.SourceUrl);
+        // Saving is intentionally syntax-agnostic. The test/extraction path performs the
+        // real HTTP request and reports the provider response instead of rejecting a new API format here.
     }
 
     public ProxyApiSettings Load(string owner)

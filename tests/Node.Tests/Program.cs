@@ -716,8 +716,7 @@ static async Task PoolInvalidSources()
     using var service = new ProxyPoolService(handler);
     foreach (var source in new[]
     {
-        "http://127.0.0.1:7777/iplist?num=10", "http://example.com:7777/iplist?num=10",
-        "http://alice:secret@usapi.udealproxy.com:7777/iplist?num=10", "http://usapi.udealproxy.com:7777/other?num=10",
+        "not-an-absolute-url", "http://alice:secret@usapi.udealproxy.com:7777/iplist?num=10",
         "http://usapi.udealproxy.com:7777/iplist?num=10#fragment", "file:///iplist"
     }) await ThrowsAsync<ArgumentException>(() => service.ImportAsync(new ProxyPoolImportRequest { SourceUrl = source }));
     Equal(0, handler.Calls, "invalid sources issue zero GET requests");
@@ -726,7 +725,7 @@ static async Task PoolInvalidSources()
 static async Task PoolApiFixture()
 {
     const string secret = "fixture-secret-NEVER-LOG";
-    const string source = "http://usapi.udealproxy.com:7777/iplist?num=10&token=" + secret + "&format=txt";
+    const string source = "https://tenant.proxy.example:9443/custom/extract?num=10&token=" + secret + "&format=txt";
     using var handler = new StubHandler((message, _) =>
     {
         Equal(HttpMethod.Get, message.Method, "API uses GET");
