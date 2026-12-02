@@ -35,7 +35,7 @@ internal sealed partial class LauncherForm : Form
     private readonly HttpClient http = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(150) };
     private Process? child;
     private string adminKey = "", baseUrl = "", lastRunId = "", lastStatusStamp = "";
-    private bool busy, saving, testPending, localNetworkBusy, allowClose, activityPolling;
+    private bool busy, saving, testPending, localNetworkBusy, allowClose, activityPolling;private int activityFailures;
     private bool contractPreview;
     private bool externalEnabled;
     private int externalPort = 8080;
@@ -88,7 +88,9 @@ internal sealed partial class LauncherForm : Form
     private async Task<T?> ApiAsync<T>(string path, HttpMethod? method = null, object? body = null, CancellationToken token = default)
     {
         if(contractApi is not null)return (T?)contractApi(path,body);
-        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromSeconds(path=="/proxy-api/connectivity"?150:25));token=deadline.Token;
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
+        var longOperation=path=="/proxy-api/connectivity"||path=="/files/local"||path.EndsWith("/simulate",StringComparison.Ordinal);
+        deadline.CancelAfter(TimeSpan.FromSeconds(longOperation?150:25));token=deadline.Token;
         using var request = new HttpRequestMessage(method ?? HttpMethod.Get, baseUrl.TrimEnd('/') + path);
         request.Headers.Add("X-Node-Token", adminKey); request.Headers.Add("X-Node-Client", "native");
         if (body is not null) request.Content = JsonContent.Create(body);
@@ -171,7 +173,7 @@ internal sealed partial class LauncherForm : Form
         {
             var snapshot = await ApiAsync<ActivitySnapshot>("/activity");
             if (baseUrl != expectedUrl || IsDisposed || Disposing || snapshot is null) return;
-            lastActivity = snapshot; if (!testPending) localNetworkBusy = snapshot.NetworkBusy;
+            activityFailures=0;lastActivity = snapshot; if (!testPending) localNetworkBusy = snapshot.NetworkBusy;
             var source = snapshot.NetworkClient == "Native" ? "本机 EXE" : "网页";
             activity.Text = snapshot.NetworkBusy
                 ? snapshot.NetworkState == "Extracting" ? $"{source} · 正在提取节点…" : $"{source} · {StateText(snapshot.NetworkState)}"
@@ -183,7 +185,7 @@ internal sealed partial class LauncherForm : Form
 
             UpdateButtons();
         }
-        catch { if (baseUrl == expectedUrl && !IsDisposed && !Disposing) activity.Text = "暂时无法连接本机后端"; }
+        catch { if (baseUrl == expectedUrl && !IsDisposed && !Disposing && ++activityFailures>=3) activity.Text = "连续3次无法刷新本机后端状态；扫描或任务会自动继续重试连接"; }
         finally { activityPolling = false; }
     }
 
@@ -385,7 +387,7 @@ internal sealed partial class LauncherForm : Form
         {
             process.Dispose(); child = null; baseUrl = ""; adminKey = "";
             nodeRows.Clear(); grid.Rows.Clear(); lastRunId = lastStatusStamp = "";
-            localNetworkBusy = testPending = false; lastActivity = null;
+            localNetworkBusy = testPending = false; lastActivity = null;activityFailures=0;
             tableTitle.Text = "结果"; activity.Text = "服务已停止";
         }
     }

@@ -78,7 +78,7 @@ public sealed record CpuResult
 
 public sealed record HealthInfo
 {
-    public const string CurrentBuild="20261202-worker-errors-retry-r13";
+    public const string CurrentBuild="20261202-large-total-continuity-r14";
     public string BuildId {get;init;}=CurrentBuild;
     public int Pid { get; init; }
     public string Version { get; init; } = "0.1.0";

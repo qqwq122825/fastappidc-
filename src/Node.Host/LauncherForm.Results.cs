@@ -34,18 +34,18 @@ internal sealed partial class LauncherForm
         var prepared=view.Mode=="PreflightOnly_NoBusinessValidation";
         proxyPoolInfo.Text=view.ProxyFlow?$"IP池：{view.ProxyPoolAvailable:N0}/{view.ProxyPoolTarget:N0}入口 · {view.Concurrency:N0}并发\nTTL {view.ProxyTtlSeconds}s · 每秒检查缺口，单次补充最多1000 · 过期{view.ProxyPoolExpired}/失败剔除{view.ProxyPoolEvicted}\n{view.ProxyPoolState} {view.ProxyPoolError}":"IP池：首批即用，共享并发；默认TTL60秒，每秒检查缺口，单次最多1000，失败入口剔除。";
         var keys=new[]{"PasswordCorrect","PasswordIncorrect","NotActivated","Locked","TwoFactor","NotExists","Timeout","Other"};
-        var partialPreload=prepared&&view.TotalRows==0&&view.RowsRead.GetValueOrDefault()>0;
-        var titles=new[]{partialPreload?"已预载":"总数","完成","剩余","速度","密码正确","密码错误","未激活","锁定","双重验证","不存在","超时","其他"};
+        var partialTotal=view.TotalRows==0&&view.RowsRead.GetValueOrDefault()>0;
+        var titles=new[]{prepared&&partialTotal?"已预载":"总数","完成","剩余","速度","密码正确","密码错误","未激活","锁定","双重验证","不存在","超时","其他"};
         var complete=view.ValidationStarted?(view.State=="Running"?Math.Max(view.RowsCommitted,view.RowsFinished):view.RowsCommitted):0;
         var total=Math.Max(view.RowsRead??view.TotalRows,complete);
-        var values=new[]{total.ToString("N0")+(partialPreload?"+":""),complete.ToString("N0"),view.ValidationStarted?Math.Max(0,total-complete).ToString("N0"):"0",view.ValidationStarted?view.RowsPerSecond.ToString("N1"):"—"}.Concat(keys.Select(k=>view.Counts.GetValueOrDefault(k).ToString("N0"))).ToArray();
+        var values=new[]{total.ToString("N0")+(partialTotal?"+":""),complete.ToString("N0"),view.ValidationStarted?Math.Max(0,total-complete).ToString("N0")+(partialTotal?"+":""):"0",view.ValidationStarted?view.RowsPerSecond.ToString("N1"):"—"}.Concat(keys.Select(k=>view.Counts.GetValueOrDefault(k).ToString("N0"))).ToArray();
         for(var i=0;i<MetricKeys.Length;i++){metricTitles[MetricKeys[i]].Text=titles[i];metricLabels[MetricKeys[i]].Text=values[i];metricCells[MetricKeys[i]].Visible=true;}
         if(fileExporting)return;
         var percent=view.ValidationStarted&&total>0?complete*100d/total:view.TotalBytes>0?view.BytesRead*100d/view.TotalBytes:view.State=="Completed"?100:0;
         runProgress.Value=(int)Math.Clamp(percent*10,0,1000);progressCaption.Text=$"{view.Name} · {FilePhaseText(view)} · {percent:N1}% · {(view.ValidationStarted?"已返回":"已预载")} {(view.ValidationStarted?complete:view.RowsRead.GetValueOrDefault()):N0} 行";
         var liveCommit=view.State=="Running"?$" · 已入表{view.RowsCommitted:N0}/等待前序{view.ResultsAwaitingCommit:N0}":"";
         var latest=view.LatestIssue.Length>0?(view.LatestIssueRow>0?$" · 最新异常第{view.LatestIssueRow:N0}行：{DisplayText(view.LatestIssue)}":$" · 最新异常：{DisplayText(view.LatestIssue)}"):"";
-        stageCaption.Text=view.ValidationStarted?$"累计平均速度（返回数÷验证耗时） · SRP {DisplayText(view.SrpBackend)} · 并发 {view.InFlight}/{view.Concurrency} · 设备准备{view.DeviceRegistering}/使用{view.DeviceLeased}/空闲{view.DeviceIdle}{liveCommit} · 已跳过 {view.Counts.GetValueOrDefault("Skipped")} · 峰值 {view.PeakInFlight} · CPU {view.CpuAveragePercent:N2}% · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · 累计平均 {view.RowsPerSecond:N1}条/s{latest} · {DisplayText(view.Error)}":prepared?(partialPreload?$"已预载首片 {view.RowsRead.GetValueOrDefault():N0} 行；后台正逐片读取到文件末尾，可直接开始验证。":$"已预载完整文件 {view.RowsRead.GetValueOrDefault():N0} 行；仅首个可读账号做格式检查。"):$"尚未开始验证 · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · {DisplayText(view.Error)}";
+        stageCaption.Text=view.ValidationStarted?$"累计平均速度（返回数÷验证耗时） · SRP {DisplayText(view.SrpBackend)} · 并发 {view.InFlight}/{view.Concurrency} · 设备准备{view.DeviceRegistering}/使用{view.DeviceLeased}/空闲{view.DeviceIdle}{liveCommit} · 已跳过 {view.Counts.GetValueOrDefault("Skipped")} · 峰值 {view.PeakInFlight} · CPU {view.CpuAveragePercent:N2}% · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · 累计平均 {view.RowsPerSecond:N1}条/s{latest} · {DisplayText(view.Error)}":prepared?(partialTotal?$"已预载首片 {view.RowsRead.GetValueOrDefault():N0} 行；后台正逐片读取到文件末尾，可直接开始验证。":$"已预载完整文件 {view.RowsRead.GetValueOrDefault():N0} 行；仅首个可读账号做格式检查。"):$"尚未开始验证 · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · {DisplayText(view.Error)}";
     }
     // Purpose-built, no-window/no-backend layout contract for the packaged executable.
     internal object LayoutContract()

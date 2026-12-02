@@ -338,7 +338,7 @@ public sealed partial class DataFileWorkspace : IDisposable
         public string Owner = "", Folder = "", SourcePath = ""; public long ModifiedTicks;public TaskCompletionSource? PauseSignal;
         public DevicePool? Devices;public DevicePoolSnapshot? DeviceBaseline;public long DeviceUses;
         public ExpiringProxyPool? LivePool;public Func<CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? Refill;
-        public List<ProxyPoolNode> ProxyNodes = []; public DataFileView View = new(); public CancellationTokenSource? Cancellation;
+        public Job? PreflightSource;public List<ProxyPoolNode> ProxyNodes = []; public DataFileView View = new(); public CancellationTokenSource? Cancellation;
     }
     private sealed record Persisted { public FileSimulationRequest? Options{get;init;} public string Owner{get;init;}="";public List<ProxyPoolNode> ProxyNodes { get; init; } = []; public DataFileView View { get; init; } = new(); public string SourcePath { get; init; } = ""; public long ModifiedTicks { get; init; } }
 }
