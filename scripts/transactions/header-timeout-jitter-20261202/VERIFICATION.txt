@@ -192,3 +192,43 @@ ROLLBACK_EXIT=0
 ROLLBACK_SOURCE_STDOUT=ROLLBACK_BASELINE=765edf2c8f2f9b36c9bc10e62b8d5895e12b153c; OS14=False; ONLY_NEW_MACBOOKS=False; HAS_NON_MACBOOK=True
 ROLLBACK_BEHAVIOR=the separate modified worktree restored the original macOS10.13.6 multi-model generator, matched baseline source bytes and passed all141 baseline tests. The canonical r10 tree and EXE stayed modified; the temporary rollback worktree was removed.
 
+
+UNRESTRICTED_PROXY_API_R11
+DATE_LOCAL=2026-12-02
+TARGET=D:\c#gsa\src\Node.Probes\ProxyPoolService.cs
+BASELINE_COMMIT=42e7e07
+BASELINE_SHA256=B9DB84FE9C024DC09416C9C4C066249032055A65EB0E0E4E7677DE6A59A5D95E
+BASELINE_INPUT=http://tenant-arbitrary.example:18088/vendor/new-path?num=1
+BASELINE_BEHAVIOR=ProxyPoolService.ValidateSource rejected every host except usapi.udealproxy.com:7777 and every path except /iplist; settings save returned HTTP400 before extraction.
+CHANGED_SYMBOLS=ProxyApiSettingsStore.Validate; ProxyPoolService.ValidateSource; HealthInfo.CurrentBuild
+MODIFIED_COMMIT=46d270cda308b5fe8d07f933892974b3e2503cc0
+MODIFIED_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project TEMP_PROBE\Probe.csproj -c Release -- http://tenant-arbitrary.example:18088/vendor/new-path?num=1
+MODIFIED_STDOUT=ACCEPT tenant-arbitrary.example/vendor/new-path
+MODIFIED_STDERR=
+MODIFIED_EXIT=0
+MODIFIED_API_COMMAND=isolated packaged r11 POST /proxy-api/settings with opaque provider string; POST /proxy-api/connectivity with a local arbitrary HTTP path fixture
+MODIFIED_API_STDOUT=SAVE_ARBITRARY_STATUS=200; SAVE_ARBITRARY_RESULT={"saved":true}; DIRECT_TEST_STATUS=200; DIRECT_EXTRACTION_HITS=1; DIRECT_EXTRACTION_PATH=/anything/provider/chooses?token=REDACTED&num=1; DIRECT_TEST_OUTCOME=Failed; DIRECT_TEST_FIRST_STEP=Imported
+MODIFIED_API_STDERR=
+MODIFIED_API_EXIT=0
+MODIFIED_BEHAVIOR=Saving no longer validates provider/domain/port/path or requires HTTPS. Test/extraction accepts any absolute HTTP or HTTPS endpoint, sends one real extraction GET, then tests the returned SOCKS5 node. The fixture's returned closed port intentionally made the later SOCKS stage fail after extraction, proving direct request execution without claiming Internet success.
+TEST_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.Tests\Node.Tests.csproj -c Release --no-build
+TEST_STDOUT=RESULT total=147 passed=147 failed=0
+TEST_STDERR=
+TEST_EXIT=0
+PACKAGE_EXE=D:\c#gsa\dist\NodeController.device-pool.exe
+PACKAGE_SOURCE=D:\c#gsa\artifacts\unrestricted-proxy-api-r11-win-x64-20261202\NodeController.exe
+PACKAGE_SHA256=537D35E7198FE8491A0BE43D9EF079B19E4D253EC308B1BD0D9AE26E0748755A
+PACKAGE_BYTES=65546573
+PACKAGE_BUILD_ID=20261202-unrestricted-proxy-api-r11
+PACKAGE_STDOUT=STANDALONE_SMOKE=PASS; PACKAGE=PASS
+PACKAGE_EXIT=0
+INITIAL_API_PROBE_ERROR_1=AssertionError because the probe expected READY on the first stdout read.
+INITIAL_API_PROBE_ERROR_2=START_FAILED Invalid local control token configuration because the fixture token was shorter than the host minimum.
+API_PROBE_CORRECTION=Read until READY and use a 64-character fixture token; corrected command exited0 with the MODIFIED_API_STDOUT above.
+ROLLBACK_COMMAND=D:\c#gsa\scripts\transactions\header-timeout-jitter-20261202\ROLLBACK.sh TEMP_MODIFIED_WORKTREE
+ROLLBACK_STDOUT=ROLLBACK_OK /tmp/gsa-r11-rollback-ec2cd84f8dc4415fb7a4b6ee840bf86e
+ROLLBACK_STDERR=
+ROLLBACK_EXIT=0
+ROLLBACK_PROBE_STDOUT=REJECT 当前提取 API 仅支持已指定供应商的 /iplist 接口；节点地址请用手动导入。
+ROLLBACK_PROBE_EXIT=3
+ROLLBACK_BEHAVIOR=A separate copy of modified commit46d270c reverse-applied DIFF_FILE.patch.gz and the identical arbitrary endpoint was rejected by the original fixed-provider rule. The canonical source and installed r11 EXE remained modified.
