@@ -61,6 +61,10 @@ public sealed class AppleSrpClient
 
     public byte[] M1 { get; private set; } = [];
     public byte[] ExpectedServerProof { get; private set; } = [];
+    /// <summary>SHA-256(S_minimal), retained only for decrypting Apple's verified SPD payload.</summary>
+    public byte[] SessionKey { get; private set; } = [];
+    /// <summary>Minimal unsigned SRP shared secret. Never log or persist this value.</summary>
+    public byte[] SharedSecret { get; private set; } = [];
     public int ComputeMicroseconds => (int)Math.Clamp(Math.Round(computeTicks*1_000_000d/Stopwatch.Frequency),0,int.MaxValue);
 
     /// <summary>Consumes the server challenge and returns M1 (the proof sent back).</summary>
@@ -84,9 +88,10 @@ public sealed class AppleSrpClient
             var baseValue = BigInteger.Remainder(b - K * SrpModularArithmetic.ModPow(G, x, N), N);
             if (baseValue.Sign < 0) baseValue += N;
             var s = SrpModularArithmetic.ModPow(baseValue, ephemeral + u * x, N);
-            var key = Hash(ToMinimal(s));
-            M1 = Hash(Concat(IdentityMix, Hash(AccountBytes), salt.ToArray(), publicKeyBytes, serverBytes, key));
-            ExpectedServerProof = Hash(Concat(publicKeyBytes, M1, key));
+            SharedSecret = ToMinimal(s);
+            SessionKey = Hash(SharedSecret);
+            M1 = Hash(Concat(IdentityMix, Hash(AccountBytes), salt.ToArray(), publicKeyBytes, serverBytes, SessionKey));
+            ExpectedServerProof = Hash(Concat(publicKeyBytes, M1, SessionKey));
             return M1;
         }
         finally{computeTicks+=Stopwatch.GetTimestamp()-started;}

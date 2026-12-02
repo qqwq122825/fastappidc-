@@ -58,6 +58,28 @@ internal static class AppleProtocolTests
             return Task.CompletedTask;
         });
 
+        yield return ("Verified SPD decrypts session/S-minimal/S-padded variants and applies latest rules", () =>
+        {
+            var session=RandomNumberGenerator.GetBytes(32);
+            var shared=RandomNumberGenerator.GetBytes(31);
+            var padded=new byte[AppleSrpClient.PublicKeyBytes];shared.CopyTo(padded.AsSpan(padded.Length-shared.Length));
+            var ut1=AppleSpdInspector.Inspect(EncryptSpd(new PlDict().Add("ut",new PlInt(1)).Add("authmode",new PlInt(1)),session),session,shared,"repair");
+            Check(ut1 is {Decrypted:true,Resolved:true,Outcome:AccountOutcome.PasswordCorrect,Code:"SPD_UT1"},"ut1/session-key classification");
+            var ut2=AppleSpdInspector.Inspect(EncryptSpd(new PlDict().Add("ut",new PlInt(2)).Add("authmode",new PlInt(1)),shared),session,shared,"repair");
+            Check(ut2 is {Decrypted:true,Resolved:true,Outcome:AccountOutcome.PasswordCorrect,Code:"SPD_UT2"},"ut2/S-minimal classification");
+            var phones=new PlArray([new PlDict().Add("type",new PlString("2fa"))]);
+            var ut4Body=new PlDict().Add("ut",new PlInt(4)).Add("authmode",new PlInt(1)).Add("additionalInfo",new PlDict().Add("phoneNumbers",phones));
+            var ut4=AppleSpdInspector.Inspect(EncryptSpd(ut4Body,padded),session,shared,"secondaryAuth");
+            Check(ut4 is {Decrypted:true,Resolved:true,HasTwoFactorPhone:true,AccountTwoFactorStatus:"enabled",Outcome:AccountOutcome.TwoFactor,Code:"SPD_UT4_2FA"},"ut4/S-padded 2FA classification");
+            var enabled=AppleSpdInspector.Inspect(EncryptSpd(ut4Body,session),session,shared,null);
+            Check(enabled is {Decrypted:true,Resolved:true,AccountTwoFactorStatus:"enabled",Outcome:null,Code:"SPD_UT4_2FA_ENABLED"},"ut4 without current challenge records enabled state without overriding verdict");
+            var unresolved=AppleSpdInspector.Inspect(EncryptSpd(new PlDict().Add("ut",new PlInt(1)).Add("authmode",new PlInt(2)),session),session,shared,"repair");
+            Check(unresolved is {Decrypted:true,Resolved:false,Outcome:null,Code:"SPD_UNRESOLVED"},"wrong authmode remains unresolved");
+            var invalid=AppleSpdInspector.Inspect(new byte[15],session,shared,"repair");
+            Check(invalid is {Decrypted:false,Resolved:false,Code:"SPD_INVALID"},"invalid ciphertext remains unresolved");
+            return Task.CompletedTask;
+        });
+
         yield return ("Windows x64 SRP uses GMP and matches managed modular exponentiation", () =>
         {
             var modulus = AppleSrpClient.GroupPrime;
@@ -209,6 +231,15 @@ internal static class AppleProtocolTests
     }
 
     private static void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+
+    private static byte[] EncryptSpd(PlDict value, byte[] material)
+    {
+        using var keyHmac=new HMACSHA256(material);using var ivHmac=new HMACSHA256(material);
+        var key=keyHmac.ComputeHash(Encoding.ASCII.GetBytes("extra data key:"));
+        var iv=ivHmac.ComputeHash(Encoding.ASCII.GetBytes("extra data iv:"))[..16];
+        using var aes=Aes.Create();aes.KeySize=256;aes.BlockSize=128;aes.Mode=CipherMode.CBC;aes.Padding=PaddingMode.PKCS7;aes.Key=key;aes.IV=iv;
+        using var encryptor=aes.CreateEncryptor();var clear=Plist.WriteXml(value);return encryptor.TransformFinalBlock(clear,0,clear.Length);
+    }
 
     private static byte[] BuildBinaryPlist()
     {

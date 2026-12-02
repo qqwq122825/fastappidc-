@@ -587,7 +587,7 @@ public sealed partial class DataFileWorkspace
                                     finally{var verificationMs=Stopwatch.GetElapsedTime(verificationStarted).TotalMilliseconds;RecordStage("PrimaryVerification",verificationStarted);item=item with{VerificationElapsedMs=item.VerificationElapsedMs+verificationMs};held?.CompleteUse();}
                                     // Primary device use ends HERE. Web uses its own HTTP session,
                                     // not a device, and device cooldown overlaps the Web phase.
-                                    if(WebReviewCoordinator.Required(verification))
+                                    if(options.VerifyWeb&&WebReviewCoordinator.Required(verification))
                                     {
                                         var reviewStarted=Stopwatch.GetTimestamp();
                                         try { verification=await webReview.ReviewAsync(new(request.Record,request.ProxyAddress,request.Stages,verification),token); }

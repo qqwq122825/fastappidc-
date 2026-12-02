@@ -202,9 +202,17 @@ public sealed class AppleGsaVerifier : IAccountVerifier
         if (proof is null || !srp.VerifyServerProof(proof))
             return Timed(Result(AccountOutcome.Other, "NO_M2", "缺少或无法验证 GSA 服务器证明，未确认密码。", status));
         var au = (finalStatusNode.Str("au") ?? finalResponse.Str("au") ?? "").Trim();
+        if (au.Length > 80) au = au[..80];
+        var spd = AppleSpdInspector.Inspect(finalResponse.Data("spd"), srp.SessionKey, srp.SharedSecret, au);
+        if (spd.Resolved && spd.Outcome is { } spdOutcome)
+            return Timed(new AccountVerificationResult(spdOutcome,
+                Evidence: new VerificationEvidence(status, spd.Code, "未执行", spd.Reason),
+                Au: au.Length > 0 ? au : null));
+        if (spd.Resolved && spd.Code == "SPD_UT4_2FA_ENABLED" && au.Length == 0)
+            return Timed(new AccountVerificationResult(AccountOutcome.PasswordCorrect,
+                Evidence: new VerificationEvidence(status, spd.Code, "未执行", spd.Reason)));
         if (au.Length > 0)
         {
-            if (au.Length > 80) au = au[..80];
             return Timed(new AccountVerificationResult(AccountOutcome.TwoFactor, Evidence: new VerificationEvidence(status, "AU:" + au, "未执行", "需要二次验证（au=" + au + "）"), Au: au));
         }
         return Timed(Result(AccountOutcome.PasswordCorrect, "EC:0", "", status));

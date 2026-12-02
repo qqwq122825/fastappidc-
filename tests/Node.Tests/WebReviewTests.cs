@@ -47,7 +47,7 @@ internal static class WebReviewTests
         {
             long reviewFinished=0;var verifier=new TimedVerifier();var reviewer=new Reviewer{Action=async(r,t)=>{if(r.Record.LineNumber==1){await Task.Delay(1300,t);reviewFinished=System.Diagnostics.Stopwatch.GetTimestamp();}return new(WebReviewOutcome.Reviewed);}};
             var dir=Path.Combine(Path.GetTempPath(),"web-protocol-cooldown-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var source=Path.Combine(dir,"2.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly1\nfixture----MockOnly2\n");
-            using var lab=new DataFileWorkspace(Path.Combine(dir,"data"),new Registrar(),verifier,reviewer);var ready=lab.StartLocal("self",source,true);var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=1,Concurrency=1,SkipAfterAccountSuccess=true}).Id);
+            using var lab=new DataFileWorkspace(Path.Combine(dir,"data"),new Registrar(),verifier,reviewer);var ready=lab.StartLocal("self",source,true);var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=1,Concurrency=1,SkipAfterAccountSuccess=true,VerifyWeb=true}).Id);
             var afterWeb=System.Diagnostics.Stopwatch.GetElapsedTime(reviewFinished,verifier.Starts[1]).TotalMilliseconds;
             Check(done.RowsCommitted==2&&done.Counts["TwoFactor"]==2&&done.AccountsSucceeded==0&&done.DeviceUsesStarted==2,"only two primary device uses, no Web usage/success count");
             Check(afterWeb>=0&&afterWeb<400,"no extra1s device cooldown after1300ms Web; actualMs="+afterWeb);
@@ -62,15 +62,25 @@ internal static class WebReviewTests
             var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var reviewer=new Reviewer{Action=async(r,t)=>{entered.TrySetResult();await Task.Delay(10000,t);return new(WebReviewOutcome.Reviewed);}};
             var (lab,ready,_)=Workspace(reviewer);using(lab)
             {
-                var job=lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,Concurrency=1});await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));lab.Cancel("self",job.Id);var done=await Wait(lab,job.Id);
+                var job=lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,Concurrency=1,VerifyWeb=true});await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));lab.Cancel("self",job.Id);var done=await Wait(lab,job.Id);
                 Check(done.State=="Cancelled"&&done.RowsCommitted==0&&done.Counts["Timeout"]==0&&done.DeviceLeased==0&&done.DeviceUsesStarted==1,"unfinished input remains resumable, not fake timeout");
             }
         });
         yield return ("Web review evidence persists in row/history, while non-trigger rows remain untouched",async()=>
         {
             var dir=Path.Combine(Path.GetTempPath(),"web-review-history-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var source=Path.Combine(dir,"100.txt");await File.WriteAllLinesAsync(source,Enumerable.Range(0,100).Select(i=>$"fixture{i}----MockOnly"));string id;DataFileRow[] rows;
-            using(var lab=new DataFileWorkspace(Path.Combine(dir,"data"))){var ready=lab.StartLocal("self",source,true);var job=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=10,DelayMs=1,SuccessPercent=0}).Id);id=job.Id;rows=lab.Page("self",id,"all",1,100).Rows.ToArray();Check(job.WebReviewContractVersion==2&&rows.Any(r=>r.Status=="TwoFactor")&&rows.Where(r=>r.Status=="TwoFactor").All(r=>r.WebReview=="接口未接入")&&rows.Where(r=>r.Status!="TwoFactor").All(r=>r.WebReview=="未执行"),"structured trigger only, including no-device local tasks");}
+            using(var lab=new DataFileWorkspace(Path.Combine(dir,"data"))){var ready=lab.StartLocal("self",source,true);var job=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=10,DelayMs=1,SuccessPercent=0,VerifyWeb=true}).Id);id=job.Id;rows=lab.Page("self",id,"all",1,100).Rows.ToArray();Check(job.WebReviewContractVersion==2&&rows.Any(r=>r.Status=="TwoFactor")&&rows.Where(r=>r.Status=="TwoFactor").All(r=>r.WebReview=="接口未接入")&&rows.Where(r=>r.Status!="TwoFactor").All(r=>r.WebReview=="未执行"),"structured trigger only, including no-device local tasks");}
             using var reopened=new DataFileWorkspace(Path.Combine(dir,"data"));Check(reopened.Page("self",id,"all",1,100).Rows.SequenceEqual(rows),"read-only history preserves review evidence after restart");
+        });
+        yield return ("Web review is off by default so SPD/GSA classification stays primary",async()=>
+        {
+            var reviewer=new Reviewer();var (lab,ready,_)=Workspace(reviewer);using(lab)
+            {
+                var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,Concurrency=1}).Id);
+                Check(done.RowsCommitted==1&&reviewer.Calls==0,"default must not open Web review");
+                var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
+                Check(row.Status=="PasswordCorrect"&&row.WebReview=="未执行","primary result retained");
+            }
         });
     }
     private static AccountVerificationResult Primary()=>new(AccountOutcome.PasswordCorrect,Evidence:new(202,"PRIMARY","未执行","需要二次验证",IsSimulated:true),Au:"repair");

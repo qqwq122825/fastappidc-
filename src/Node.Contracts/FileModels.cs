@@ -197,6 +197,8 @@ public sealed record FileSimulationRequest
     public int DeviceMaxUses { get; init; } = 15;
     public int DeviceCooldownSeconds { get; init; } = 3;
     public bool DebugMode { get; init; }
+    // SPD is the default classifier. Enable only for an explicit secondaryAuth/repair Web review.
+    public bool VerifyWeb { get; init; }
     // Main UI always60s; short values are available only for finite offline fixtures.
     public int ProxyTtlSeconds { get; init; } = 60;
     public long InitialProxyAgeMs { get; init; }
