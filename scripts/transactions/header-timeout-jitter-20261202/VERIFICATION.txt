@@ -263,3 +263,31 @@ ROLLBACK_EXIT=0
 ROLLBACK_PROBE_STDOUT=TERMINAL
 ROLLBACK_PROBE_EXIT=3
 ROLLBACK_BEHAVIOR=The same all-provider-unavailable wrapper returned TERMINAL after the separate modified copy was rolled back; canonical source and installed r12 EXE remained modified.
+
+WORKER_ERRORS_RETRY_R13
+DATE_LOCAL=2026-12-02
+TARGET=D:\c#gsa\src\Node.Engine\DataFileWorkspace.Simulation.cs
+BASELINE_COMMIT=0e2260945e0503cf175de51fdd3973d25f01a234
+BASELINE_BEHAVIOR=HTTP403 was deliberately terminal, escaped the worker preparation loop, cancelled the shared task and left zero account results.
+CHANGED_SYMBOLS=DataFileWorkspace.PreparationCanRetry; HealthInfo.CurrentBuild
+MODIFIED_COMMIT=22d9d7f9d5357a56922ffa106c22c629b7e525d0
+MODIFIED_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.Tests\Node.Tests.csproj -c Release --no-build
+MODIFIED_STDOUT=PASS Verifier can retire a bad device; registrar failure retries without fabricating account outcomes; PASS All Anisette providers unavailable keeps retrying until user stops; PASS HTTP403 preparation remains worker-local and retries until user stops; RESULT total=148 passed=148 failed=0
+MODIFIED_STDERR=
+MODIFIED_EXIT=0
+MODIFIED_BEHAVIOR=Every ordinary worker preparation exception, including HTTP401/403/429, provider payload errors, registrar failures and transport failures, remains inside that async worker. It rotates/evicts the route, waits with jittered backoff and retries without consuming an account or cancelling sibling workers. Only explicit cancellation or catastrophic OutOfMemory/AccessViolation can terminate the shared task.
+THREAD_MODEL=One logical async worker owns the complete device->registration->public-header->account->Apple flow. Network waits do not occupy an OS thread. ThreadPool/GMP CPU work can use multiple CPU cores; no one-OS-thread-per-account conversion was made.
+PACKAGE_EXE=D:\c#gsa\dist\NodeController.device-pool.exe
+PACKAGE_SOURCE=D:\c#gsa\artifacts\worker-errors-retry-r13-win-x64-20261202\NodeController.exe
+PACKAGE_SHA256=0F2F07E650E68B426AD674A0228655DC10812AD912F6BFB64562737D919AF76F
+PACKAGE_BYTES=65546502
+PACKAGE_BUILD_ID=20261202-worker-errors-retry-r13
+PACKAGE_STDOUT=STANDALONE_SMOKE=PASS; PACKAGE=PASS
+PACKAGE_EXIT=0
+ROLLBACK_COMMAND=D:\c#gsa\scripts\transactions\header-timeout-jitter-20261202\ROLLBACK.sh TEMP_MODIFIED_WORKTREE
+ROLLBACK_STDOUT=ROLLBACK_OK /tmp/gsa-r13-rollback-f30553800987431283ece13c66c11b8a
+ROLLBACK_STDERR=
+ROLLBACK_EXIT=0
+ROLLBACK_PROBE_STDOUT=TERMINAL
+ROLLBACK_PROBE_EXIT=3
+ROLLBACK_BEHAVIOR=The identical HTTP403 preparation exception returned TERMINAL after rollback; canonical r13 source and EXE remained modified.
