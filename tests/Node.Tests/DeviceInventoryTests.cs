@@ -69,7 +69,8 @@ internal static class DeviceInventoryTests
         await using var f=new Fixture(0){BlockLookups=true};var pool=new DevicePool(f.Registrar,TimeSpan.Zero);using var stop=new CancellationTokenSource();
         var task=pool.RentAsync(new("self","cancel",0,new RequestStageRunner(TimeSpan.FromSeconds(10))),15,stop.Token);
         await f.WaitLookups(1);stop.Cancel();try{await task;throw new Exception("cancellation ignored");}catch(OperationCanceledException){}
-        Check(pool.Snapshot() is {Leased:0,Registering:0},"cancellation leaked permits");Check(Count(f.Registrar,"Provisioned")==0&&Count(f.Registrar,"Registering")==0,"incomplete identity counted ready");
+        Check(pool.Snapshot() is {Idle:0,Leased:0,Registering:0},"cancellation leaked permits or pooled an unregistered identity");
+        Check(Count(f.Registrar,"Provisioned")==0&&Count(f.Registrar,"Registering")==0&&f.Store.InventorySlots().Count==0,"cancelled unregistered identity was retained outside its worker");
     }
     static async Task HeaderFailure()
     {

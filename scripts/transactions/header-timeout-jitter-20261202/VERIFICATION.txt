@@ -33,14 +33,30 @@ MODIFIED_EXIT=0
 MODIFIED_BEHAVIOR=task workers still directly own registration/public-header work without any independent cap; transport may use the full stage budget and retry waves are staggered.
 
 PACKAGE
-EXE=D:\c#gsa\dist\NodeController.device-pool-r5.exe
-SHA256=F2E266B4F92FE3F00EA7CA31804A5038166CEC1D58F118EDB27496CA9874B510
-BYTES=65542421
-BUILD_ID=20261202-worker-owned-preparation-r5
-INSTALL_NOTE=standard D:\c#gsa\dist\NodeController.device-pool.exe remained byte-identical because PID29552 launcher and PID9124 service were running and locking it; r5 was written side-by-side without killing the live task.
+EXE=D:\c#gsa\dist\NodeController.device-pool-r6.exe
+SHA256=19B112A3FE579C3C9024C32ADC35FE494066B7992E3473782ED96B310FFE1A35
+BYTES=65542501
+BUILD_ID=20261202-worker-owned-preparation-r6
+INSTALL_NOTE=standard D:\c#gsa\dist\NodeController.device-pool.exe remained byte-identical because PID29552 launcher and PID9124 service were running and locking it; r6 was written side-by-side without killing the live task.
 
 ROLLBACK_COMMAND=ROLLBACK.sh TARGET_REPOSITORY_COPY
-ROLLBACK_STDOUT=PENDING
-ROLLBACK_STDERR=PENDING
-ROLLBACK_EXIT=PENDING
-ROLLBACK_BEHAVIOR=PENDING
+ROLLBACK_STDOUT=ROLLBACK_OK /tmp/gsa-r6-rollback-check-38914e4b1496413cb74399d06e35f132; BASELINE_MATCH_EXIT=0
+ROLLBACK_STDERR=
+ROLLBACK_EXIT=0
+ROLLBACK_BEHAVIOR=all ten changed source/test files in the separate worktree matched baseline commit765edf2 after reverse-applying DIFF_FILE.patch.gz.
+
+DEVICE_POOL_FLOW_CHECK
+BASELINE_COMMAND=inspect AppleDeviceRegistrar Reserve/ReturnSlot and DevicePool.RentAsync/Lease.DisposeAsync at commit31e8e08
+BASELINE_STDOUT=unprovisioned identities were not accepted by DevicePool, but AppleDeviceRegistrar kept them in a separate incomplete queue and returned failed registrations to that queue
+BASELINE_STDERR=
+BASELINE_EXIT=0
+BASELINE_BEHAVIOR=failed/cancelled registration could leave a local incomplete slot eligible for a later worker, which did not meet the strict rule that only successfully registered devices are poolable.
+MODIFIED_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.Tests\Node.Tests.csproj -c Release
+MODIFIED_STDOUT_1=PASS Stopping during fresh registration releases permits without inventing ready devices
+MODIFIED_STDOUT_2=PASS Header failure preserves a healthy provisioned device for reuse
+MODIFIED_STDOUT_FINAL=RESULT total=142 passed=142 failed=0
+MODIFIED_STDERR=
+MODIFIED_EXIT=0
+MODIFIED_BEHAVIOR=worker-local unregistered identity is deleted on registration failure/cancellation; after provisioning and headers succeed it becomes a leased DevicePool entry; on task stop DisposeAsync returns a still-valid device to idle, while a registered identity with only header failure remains reusable.
+
+

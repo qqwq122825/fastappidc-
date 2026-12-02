@@ -9,7 +9,7 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
     private readonly AppleAnisetteClient anisette;
     private readonly object sync=new();
     private readonly Dictionary<string,bool> known=new(StringComparer.Ordinal);
-    private readonly Queue<string> cached=new(),incomplete=new();
+    private readonly Queue<string> cached=new();
     private readonly HashSet<string> owned=new(StringComparer.Ordinal);
     private readonly HashSet<(string Owner,string Task,int Worker)> pending=[];
     private int nextSlot,registering,preparingHeaders;
@@ -19,7 +19,12 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
     {
         if(loaded)return;
         foreach(var item in anisette.Store.InventorySlots())
-        {known[item.Slot]=item.Provisioned;if(item.Provisioned)cached.Enqueue(item.Slot);else incomplete.Enqueue(item.Slot);}
+        {
+            // Only a provisioned identity is a device. Leftovers created by a
+            // cancelled/failed registration are not eligible for this pool.
+            if(item.Provisioned){known[item.Slot]=true;cached.Enqueue(item.Slot);}
+            else try{anisette.Store.Delete(item.Slot);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
+        }
         loaded=true;
     }
     private string Reserve((string Owner,string Task,int Worker) key)
@@ -29,18 +34,23 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
             LoadSlots();if(!pending.Add(key))throw new InvalidOperationException("Worker is already preparing a device.");
             string? slot=null;
             while(cached.TryDequeue(out var candidate))if(known.GetValueOrDefault(candidate)&&!owned.Contains(candidate)){slot=candidate;break;}
-            if(slot is null)while(incomplete.TryDequeue(out var candidate))if(known.ContainsKey(candidate)&&!owned.Contains(candidate)){slot=candidate;break;}
             if(slot is null){do slot=AppleDeviceStateStore.SlotName(nextSlot++);while(known.ContainsKey(slot)||owned.Contains(slot));known[slot]=false;}
             owned.Add(slot);return slot;
         }
     }
     private void ReturnSlot(string slot)
     {
+        var delete=false;
         lock(sync)
         {
             if(!owned.Remove(slot))return;
-            if(known.TryGetValue(slot,out var ready)){if(ready)cached.Enqueue(slot);else incomplete.Enqueue(slot);}
+            if(known.TryGetValue(slot,out var ready))
+            {
+                if(ready)cached.Enqueue(slot);
+                else{known.Remove(slot);delete=true;}
+            }
         }
+        if(delete)try{anisette.Store.Delete(slot);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
     }
     public DeviceInventorySnapshot Inventory()
     {

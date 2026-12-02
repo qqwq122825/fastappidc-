@@ -2,17 +2,22 @@
   "role": "MODIFIED_FILE",
   "canonicalRoot": "D:/c#gsa",
   "baselineCommit": "765edf2c8f2f9b36c9bc10e62b8d5895e12b153c",
-  "mechanism": "Transport connect ceilings are above the user stage budget, failed preparation retries are jittered, and wrapped transport reasons are exposed without adding any secondary concurrency gate.",
+  "mechanism": "Each task worker creates/provisions/gets headers before claiming an account. Only a provisioned identity can enter the device pool; cancelled or failed unregistered slots are removed. Transport timeout/jitter fixes remain without secondary concurrency gates.",
   "files": [
     {
       "path": "src/Node.Contracts/Models.cs",
-      "sha256": "50846df6e14e0aeca287c964922f992249332f1e633be7e708b77e003ddc7b68",
+      "sha256": "09209f64c23555e46074447330ad845712d2a0cb7e6703ef44f7968562514043",
       "bytes": 5205
     },
     {
       "path": "src/Node.Engine/Apple/AppleAnisette.cs",
       "sha256": "1ab0697a077a54b38326f5b9cb48eb8d0deaaf80082a6b45bbe65a5ae2500f41",
       "bytes": 18643
+    },
+    {
+      "path": "src/Node.Engine/Apple/AppleDeviceRegistrar.cs",
+      "sha256": "68318c4cbfce3a8fb1d5fedff824444049afe9a61c662cbf5e511a51eb94ce45",
+      "bytes": 6259
     },
     {
       "path": "src/Node.Engine/Apple/AppleGsaVerifier.cs",
@@ -33,6 +38,11 @@
       "path": "src/Node.Engine/Verification/RequestStageRunner.cs",
       "sha256": "cce18cbaeb2ac9f5e53afe0a5f4a1998617ea08c6c00f9a63c4f8a031eff30de",
       "bytes": 4176
+    },
+    {
+      "path": "tests/Node.Tests/DeviceInventoryTests.cs",
+      "sha256": "c35d6c6acda1855c8c9a561be10da1a5f7a41fc61614eb896a8e59ab39f9bb4b",
+      "bytes": 15002
     },
     {
       "path": "tests/Node.Tests/ProxyArchitectureTests.cs",
