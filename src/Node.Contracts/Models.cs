@@ -78,7 +78,7 @@ public sealed record CpuResult
 
 public sealed record HealthInfo
 {
-    public const string CurrentBuild="20261202-proxy-diagnostics-r3";
+    public const string CurrentBuild="20261202-worker-owned-preparation-r4";
     public string BuildId {get;init;}=CurrentBuild;
     public int Pid { get; init; }
     public string Version { get; init; } = "0.1.0";
@@ -136,8 +136,6 @@ public sealed record ProxyPoolImportResult
 
 public sealed record ProxyApiSettings
 {
-    public int RegistrationConcurrency {get;init;}=16;
-    public int HeaderConcurrency {get;init;}=64;
     public string SourceUrl { get; init; } = "";
     public ProxyKind ProxyKind { get; init; } = ProxyKind.Socks5;
     public int Concurrency { get; init; } = 20;

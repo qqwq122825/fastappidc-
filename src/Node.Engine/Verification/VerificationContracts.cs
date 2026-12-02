@@ -18,10 +18,6 @@ public sealed record DeviceInventorySnapshot(int Provisioned,int Incomplete,int 
     public int WaitingHeaders {get;init;}
     public int InitialHeaders {get;init;}
 }
-public interface IDevicePreparationControl
-{
-    void ConfigurePreparation(int registrationConcurrency,int headerConcurrency);
-}
 public interface IDeviceInventorySource
 {
     DeviceInventorySnapshot Inventory();

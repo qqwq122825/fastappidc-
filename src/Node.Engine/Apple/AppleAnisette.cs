@@ -39,16 +39,8 @@ public sealed class AppleAnisetteClient
     private readonly Dictionary<string, SemaphoreSlim> slotGates = new(StringComparer.Ordinal);
     private readonly object gateSync = new();
     private string? workingOrigin;
-    private SemaphoreSlim headerPermits=new(64,64);
-    private int headerActive,headerWaiting;
+    private int headerActive;
     public int HeaderActive=>Volatile.Read(ref headerActive);
-    public int HeaderWaiting=>Volatile.Read(ref headerWaiting);
-    public void ConfigureHeaderConcurrency(int count)
-    {
-        if(count is <1 or >256)throw new ArgumentOutOfRangeException(nameof(count));
-        if(HeaderActive!=0||HeaderWaiting!=0)throw new InvalidOperationException("Header requests are still active.");
-        headerPermits.Dispose();headerPermits=new(count,count);
-    }
 
 
     public AppleAnisetteClient(AppleVerificationSettings settings, AppleDeviceStateStore? stateStore = null, HttpClient? appleClient = null, HttpClient? providerClient = null)
@@ -77,18 +69,14 @@ public sealed class AppleAnisetteClient
         {
             try
             {
-                if(stages is not null)await stages.TraceAsync("公共头/等待并发名额","只等待资源名额，尚未发送网络请求");
-                Interlocked.Increment(ref headerWaiting);
-                try{await headerPermits.WaitAsync(token).ConfigureAwait(false);}
-                finally{Interlocked.Decrement(ref headerWaiting);}
                 Interlocked.Increment(ref headerActive);
                 try
                 {
-                    if(stages is not null)await stages.TraceAsync("公共头/已取得并发名额","即将发送独立限时请求");
+                    if(stages is not null)await stages.TraceAsync("公共头/任务线程请求","由当前任务线程直接发送独立限时请求");
                     var headers = await Stage(stages,"公共头/get_headers",ct=>RequestHeadersAsync(origin,identity,route,ct),token).ConfigureAwait(false);
                     workingOrigin = origin;return headers;
                 }
-                finally{Interlocked.Decrement(ref headerActive);headerPermits.Release();}
+                finally{Interlocked.Decrement(ref headerActive);}
             }
             catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
             { last = error; }

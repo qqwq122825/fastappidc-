@@ -59,7 +59,7 @@ internal sealed partial class LauncherForm : Form
     }
 
     private ProxyApiSettings CurrentSettings() => new()
-    { SourceUrl = sourceUrl.Text.Trim(), ProxyKind = ProxyKind.Socks5, Concurrency = (int)mockConcurrency.Value,RegistrationConcurrency=(int)registrationConcurrency.Value,HeaderConcurrency=(int)headerConcurrency.Value,
+    { SourceUrl = sourceUrl.Text.Trim(), ProxyKind = ProxyKind.Socks5, Concurrency = (int)mockConcurrency.Value,
         RetryCount = (int)retryCount.Value, TimeoutSeconds = (int)timeoutSeconds.Value };
 
     private void UpdateButtons()
@@ -80,7 +80,6 @@ internal sealed partial class LauncherForm : Form
         clearDataButton.Enabled=running&&!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&!busy&&currentDataFile?.State!="Running";
         if(clearingData)openDataFile.Enabled=false;else openDataFile.Enabled=running&&!registeringFile&&currentDataFile?.State!="Running";
         cancelBatch.Enabled = running && !busy && (dataResultsView ? activeExportId.Length > 0 || (!fileExporting && currentDataFile?.State == "Running") : !testPending && localNetworkBusy);
-        registrationConcurrency.Enabled=headerConcurrency.Enabled=!fileStarting&&currentDataFile?.State!="Running";
         startRow.Enabled=publicHeadersThroughProxy.Enabled=publicHeaderReuse.Enabled=skipAfterAccountSuccess.Enabled=deviceCooldownSeconds.Enabled=deviceMaxUses.Enabled=!clearingData&&!fileStarting&&currentDataFile?.State!="Running";
         refreshBatch.Enabled = running && !busy;
     }
@@ -113,7 +112,6 @@ internal sealed partial class LauncherForm : Form
         if (settings is null || IsDisposed || Disposing) return;
         sourceUrl.Text = settings.SourceUrl; proxyProtocol = settings.ProxyKind;
         mockConcurrency.Value = Math.Clamp(settings.Concurrency, 1, 8192);
-        registrationConcurrency.Value=settings.RegistrationConcurrency;headerConcurrency.Value=settings.HeaderConcurrency;
         retryCount.Value = Math.Clamp(settings.RetryCount, 0, 5); timeoutSeconds.Value = Math.Clamp(settings.TimeoutSeconds, 1, 60);
     }
 

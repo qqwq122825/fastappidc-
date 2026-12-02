@@ -17,7 +17,6 @@ public sealed partial class DataFileWorkspace
         // This budget applies only to the local simulator, not the proxy concurrency setting.
         if (options.StartRow < 0 || options.Concurrency is < 1 or > 8192 || options.DelayMs is < 0 or > 60000 || options.MinDelayMs is < 1 or > 60000 || options.MaxDelayMs < options.MinDelayMs || options.MaxDelayMs > 60000 || options.SuccessPercent is < 0 or > 100)
             throw new ArgumentException("Mock concurrency 1..8192, delay 1..60000ms, success 0..100%.");
-        if(options.RegistrationConcurrency is <1 or >256||options.HeaderConcurrency is <1 or >256)throw new ArgumentException("设备注册/公共头准备并发必须为1..256。");
         if(options.DeviceCooldownSeconds is <0 or >3600)throw new ArgumentException("设备冷却秒数必须为0..3600，0表示关闭。");
         if(options.DeviceMaxUses<1)throw new ArgumentException("设备使用次数必须为正整数。");
         if(options.PublicHeaderReuse<1)throw new ArgumentException("公共头使用次数必须为正整数。");
@@ -32,7 +31,6 @@ public sealed partial class DataFileWorkspace
         if (source.View.State == "Running" || !scanGate.Wait(0)) throw new InvalidOperationException("A file task is running.");
         try
         {
-            if(registrar is IDevicePreparationControl preparationControl)preparationControl.ConfigurePreparation(options.RegistrationConcurrency,options.HeaderConcurrency);
             var id = Guid.NewGuid().ToString("N");var created=DateTimeOffset.UtcNow;var local=created.ToOffset(TimeSpan.FromHours(8));var relative=Path.Combine("tasks",local.ToString("yyyy-MM-dd"),local.ToString("HH-mm-ss-fff")+"_"+id);var folder=Path.Combine(Path.GetDirectoryName(root)!,relative);Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(folder,"README.txt"),"历史任务结果（只读，不支持重新校验）\n时间目录按UTC+8命名。job.json为任务元数据，rows.bin和*.idx为结果索引，调试开启时有attempts.jsonl/idx。\n原始TXT未复制；预览和导出仍需原文件保持原位且内容不变。请通过程序历史任务查看、筛选和导出，不要手动修改索引。\n");
             ExpiringProxyPool? livePool=null;

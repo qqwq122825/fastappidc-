@@ -186,8 +186,6 @@ public sealed record DataFilePage
 public sealed record FileSimulationRequest
 {
     public bool KeepPreparingDevices {get;init;}=true;
-    public int RegistrationConcurrency {get;init;}=16;
-    public int HeaderConcurrency {get;init;}=64;
     // 0 means the first physical line; a positive value is one-based and inclusive.
     public long StartRow { get; init; }
     public bool PublicHeadersThroughProxy { get; init; }

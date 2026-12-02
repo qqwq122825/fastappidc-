@@ -77,7 +77,7 @@ internal static class DataFileEndpoints
                 if (lab.IsBusy) return Results.Conflict();
                 // Check file ownership and cheap parameters before any provider call.
                 if(lab.Get(Owner(c), id).ValidationStarted)return Results.Conflict(new{error="历史/已启动任务不支持重新校验，请重新选择TXT。"});
-                if (request.RegistrationConcurrency is <1 or >256 || request.HeaderConcurrency is <1 or >256 || request.StartRow<0 || request.DeviceCooldownSeconds is <0 or >3600 || request.DeviceMaxUses<1 || request.PublicHeaderReuse<1 || request.ProxyTtlSeconds is <1 or >3600 || request.Concurrency is < 1 or > 8192 || request.MinDelayMs < 1 || request.MaxDelayMs < request.MinDelayMs || request.MaxDelayMs > 60000 || request.ProxyTimeoutSeconds is < 1 or > 60 || request.DelayMs is < 0 or > 60000 || request.SuccessPercent is < 0 or > 100 || request.ProxyRetryCount is < 0 or > 5) return Results.BadRequest();
+                if (request.StartRow<0 || request.DeviceCooldownSeconds is <0 or >3600 || request.DeviceMaxUses<1 || request.PublicHeaderReuse<1 || request.ProxyTtlSeconds is <1 or >3600 || request.Concurrency is < 1 or > 8192 || request.MinDelayMs < 1 || request.MaxDelayMs < request.MinDelayMs || request.MaxDelayMs > 60000 || request.ProxyTimeoutSeconds is < 1 or > 60 || request.DelayMs is < 0 or > 60000 || request.SuccessPercent is < 0 or > 100 || request.ProxyRetryCount is < 0 or > 5) return Results.BadRequest();
                 var started = await startProxyFlow(c, id, request);
                 return Results.Json(started);
             }

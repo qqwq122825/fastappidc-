@@ -4,7 +4,7 @@ using Node.Engine.Verification;
 namespace Node.Engine.Apple;
 
 /// <summary>Physical persistent slots are exclusive; a worker number is never a device identity.</summary>
-public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySource, IDevicePreparationControl
+public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySource
 {
     private readonly AppleAnisetteClient anisette;
     private readonly object sync=new();
@@ -14,18 +14,6 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
     private readonly HashSet<(string Owner,string Task,int Worker)> pending=[];
     private int nextSlot,registering,preparingHeaders;
     private bool loaded;
-    private SemaphoreSlim registrationPermits=new(16,16);
-    private int waitingRegistration;
-    public void ConfigurePreparation(int registrationConcurrency,int headerConcurrency)
-    {
-        if(registrationConcurrency is <1 or >256)throw new ArgumentOutOfRangeException(nameof(registrationConcurrency));
-        lock(sync)
-        {
-            if(pending.Count!=0)throw new InvalidOperationException("Device preparation is still active.");
-            registrationPermits.Dispose();registrationPermits=new(registrationConcurrency,registrationConcurrency);
-            anisette.ConfigureHeaderConcurrency(headerConcurrency);
-        }
-    }
     public AppleDeviceRegistrar(AppleAnisetteClient anisette)=>this.anisette=anisette??throw new ArgumentNullException(nameof(anisette));
     private void LoadSlots()
     {
@@ -56,21 +44,19 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
     }
     public DeviceInventorySnapshot Inventory()
     {
-        lock(sync){LoadSlots();return new(known.Values.Count(value=>value),known.Values.Count(value=>!value),registering,anisette.HeaderActive){WaitingRegistration=waitingRegistration,WaitingHeaders=anisette.HeaderWaiting,InitialHeaders=preparingHeaders};}
+        lock(sync){LoadSlots();return new(known.Values.Count(value=>value),known.Values.Count(value=>!value),registering,anisette.HeaderActive){WaitingRegistration=0,WaitingHeaders=0,InitialHeaders=preparingHeaders};}
     }
     public async Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request,CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(request);token.ThrowIfCancellationRequested();
-        var key=(request.Owner,request.TaskId,request.WorkerSlot);var slot=Reserve(key);var phase=0;var accepted=false;var registrationPermit=false;
+        var key=(request.Owner,request.TaskId,request.WorkerSlot);var slot=Reserve(key);var phase=0;var accepted=false;
         try
         {
             var identity=anisette.Store.LoadOrCreate(slot);var newDevice=identity.AdiPb is null;
             if(newDevice)
             {
-                lock(sync){known[slot]=false;waitingRegistration++;phase=3;}
-                try{if(request.Stages is not null)await request.Stages.TraceAsync("设备注册/等待并发名额","只等待注册资源，不消耗账号行");await registrationPermits.WaitAsync(token).ConfigureAwait(false);registrationPermit=true;}
-                finally{lock(sync){waitingRegistration--;phase=0;}}
-                lock(sync){registering++;phase=1;}
+                lock(sync){known[slot]=false;registering++;phase=1;}
+                if(request.Stages is not null)await request.Stages.TraceAsync("设备注册/任务线程请求","由当前任务线程直接注册设备");
             }
             else lock(sync){known[slot]=true;preparingHeaders++;phase=2;}
             // A queued registration must obtain a fresh route only when it can actually run.
@@ -79,7 +65,6 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
             void Provisioned()
             {
                 lock(sync){known[slot]=true;if(phase==1){registering--;preparingHeaders++;phase=2;}}
-                if(registrationPermit){registrationPermit=false;registrationPermits.Release();}
             }
             var route=request.PublicHeadersThroughProxy?AppleProxyRoute.Parse(address):null;
             var headers=await anisette.GetHeadersAsync(slot,identity,route,token,request.Stages,Provisioned).ConfigureAwait(false);
@@ -92,7 +77,6 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
         {
             lock(sync){if(phase==1)registering--;if(phase==2)preparingHeaders--;pending.Remove(key);}
             // A failed header request must not erase a successfully provisioned identity.
-            if(registrationPermit)registrationPermits.Release();
             if(!accepted)ReturnSlot(slot);
         }
     }

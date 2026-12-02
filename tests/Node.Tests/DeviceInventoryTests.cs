@@ -11,8 +11,8 @@ internal static class DeviceInventoryTests
 {
     public static IEnumerable<(string Name,Func<Task> Run)> Cases()
     {
-        yield return ("Independent registration limit queues missing devices and refreshes routes only after a permit",RegistrationLimit);
-        yield return ("Public header limit is independent, and queue waiting does not burn request timeouts",HeaderLimit);
+        yield return ("Task concurrency100 starts100 device registrations without a secondary gate",RegistrationTracksWorkers);
+        yield return ("Task concurrency100 starts100 public-header requests without a secondary gate",HeaderTracksWorkers);
         yield return ("Startup counts provisioned cache without network or account work",Startup);
         yield return ("Cached10/concurrency20 only provisions10; cached workers progress independently",CacheDeficit);
         yield return ("Reordered worker reuse cannot collide with another live physical device",SlotCollision);
@@ -84,39 +84,34 @@ internal static class DeviceInventoryTests
         await using var device=await pool.RentAsync(new("self","budgets",0,new RequestStageRunner(TimeSpan.FromMilliseconds(600))),15,default);
         Check(clock.ElapsedMilliseconds>=900&&f.LookupCalls==1&&f.HeaderCalls==1,"multi-request provisioning was truncated by one shared budget");
     }
-    static void Configure(Fixture fixture,int registrations,int headers)
+    static async Task RegistrationTracksWorkers()
     {
-        var method=fixture.Registrar.GetType().GetMethod("ConfigurePreparation")??throw new Exception("independent preparation limits missing");
-        method.Invoke(fixture.Registrar,[registrations,headers]);
-    }
-    static async Task RegistrationLimit()
-    {
-        await using var f=new Fixture(0){BlockLookups=true};Configure(f,2,3);using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(10));var freshCalls=0;
-        var tasks=Enumerable.Range(0,6).Select(i=>
+        await using var f=new Fixture(0){BlockLookups=true};using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(15));var freshCalls=0;
+        var tasks=Enumerable.Range(0,100).Select(i=>
         {
-            var request=new DeviceRegistrationRequest("self","registration-limit",i,i<2?null:new RequestStageRunner(TimeSpan.FromMilliseconds(600)));
+            var request=new DeviceRegistrationRequest("self","registration-workers",i,new RequestStageRunner(TimeSpan.FromSeconds(10)));
             var fresh=request.GetType().GetProperty("FreshProxy")??throw new Exception("late fresh route supplier missing");
             fresh.SetValue(request,new Func<CancellationToken,Task<string>>(ct=>{Interlocked.Increment(ref freshCalls);return Task.FromResult("192.0.2.10:1080");}));
             return f.Registrar.RegisterAsync(request,stop.Token);
         }).ToArray();
         try
         {
-            await f.WaitLookups(2);await Task.Delay(700,stop.Token);
-            Check(f.LookupCalls==2&&freshCalls==2&&Count(f.Registrar,"Registering")==2&&Count(f.Registrar,"WaitingRegistration")==4,"registration gate/late route acquisition");
-            f.LookupGate.TrySetResult();var devices=await Task.WhenAll(tasks);Check(devices.Length==6&&freshCalls==6,"queue wait wrongly consumed per-request budget");
+            await f.WaitLookups(100);
+            Check(f.LookupCalls==100&&freshCalls==100&&Count(f.Registrar,"Registering")==100&&Count(f.Registrar,"WaitingRegistration")==0,"100 task workers did not start100 registrations directly");
+            f.LookupGate.TrySetResult();var devices=await Task.WhenAll(tasks);Check(devices.Length==100,"task workers failed to finish their own registrations");
             foreach(var device in devices)await f.Registrar.RetireAsync(device,default);
         }
         finally{stop.Cancel();f.LookupGate.TrySetResult();try{await Task.WhenAll(tasks);}catch{}}
     }
-    static async Task HeaderLimit()
+    static async Task HeaderTracksWorkers()
     {
-        await using var f=new Fixture(6){BlockHeaders=true};Configure(f,2,3);using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var tasks=Enumerable.Range(0,6).Select(i=>f.Registrar.RegisterAsync(new("self","header-limit",i,i<3?null:new RequestStageRunner(TimeSpan.FromMilliseconds(600))),stop.Token)).ToArray();
+        await using var f=new Fixture(100){BlockHeaders=true};using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var tasks=Enumerable.Range(0,100).Select(i=>f.Registrar.RegisterAsync(new("self","header-workers",i,new RequestStageRunner(TimeSpan.FromSeconds(10))),stop.Token)).ToArray();
         try
         {
-            var until=DateTime.UtcNow.AddSeconds(5);while(f.HeaderCalls<3){Check(DateTime.UtcNow<until,"header barrier");await Task.Delay(5);}
-            await Task.Delay(700,stop.Token);Check(f.HeaderCalls==3&&Count(f.Registrar,"PreparingHeaders")==3&&Count(f.Registrar,"WaitingHeaders")==3&&Count(f.Registrar,"Registering")==0,"headers were counted as registration or not limited");
-            f.HeaderGate.TrySetResult();var devices=await Task.WhenAll(tasks);Check(devices.Length==6&&f.LookupCalls==0,"queued cached devices were needlessly registered/timed out");
+            var until=DateTime.UtcNow.AddSeconds(10);while(f.HeaderCalls<100){Check(DateTime.UtcNow<until,"100 header requests did not start");await Task.Delay(5);}
+            Check(Count(f.Registrar,"PreparingHeaders")==100&&Count(f.Registrar,"WaitingHeaders")==0&&Count(f.Registrar,"Registering")==0,"100 task workers did not request100 public headers directly");
+            f.HeaderGate.TrySetResult();var devices=await Task.WhenAll(tasks);Check(devices.Length==100&&f.LookupCalls==0,"cached devices were needlessly registered");
             foreach(var device in devices)await f.Registrar.RetireAsync(device,default);
         }
         finally{stop.Cancel();f.HeaderGate.TrySetResult();try{await Task.WhenAll(tasks);}catch{}}
