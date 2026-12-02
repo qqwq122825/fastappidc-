@@ -102,3 +102,54 @@ MODIFIED_STDERR=
 MODIFIED_EXIT=0
 MODIFIED_BEHAVIOR=before a retry waits, an invalid or exhausted lease is returned/retired and a replacement is prepared inside the bounded retry attempt; the account continues and the task does not fail.
 
+
+SPD_DEFAULT_CLASSIFICATION_CHECK
+PY_REFERENCE=D:\fastappid3 @ 050ddcc
+PY_RULE=D:\fastappid3\fastcheck\protocols\spd_rules.py :: spd-ut-phone-v2-experimental
+PY_FIRST_COMMAND=python -m pytest tests/test_spd_release_rules.py -q
+PY_FIRST_STDERR=C:\Users\Administrator\AppData\Local\Programs\Python\Python315\python.exe: No module named pytest
+PY_FIRST_EXIT=1
+PY_CORRECTION=the repository test is unittest-based; reran it with the installed standard-library unittest runner instead of adding a dependency.
+PY_COMMAND=python -m unittest tests.test_spd_release_rules -v
+PY_STDOUT=Ran 3 tests in 0.000s / OK
+PY_STDERR=
+PY_EXIT=0
+BASELINE_COMMAND=inspect commit e30142e AppleGsaVerifier.cs + DataFileWorkspace.Simulation.cs using the same four boolean source checks
+BASELINE_STDOUT=BASELINE_COMMIT=e30142e; SPD_INSPECTOR_EXISTS=False; GSA_READS_SPD=False; WEB_REQUIRES_OPT_IN=False; AUTO_WEB_TRIGGER=True
+BASELINE_STDERR=
+BASELINE_EXIT=0
+BASELINE_BEHAVIOR=M2 was verified, but C# did not read/decrypt SPD and automatically opened Web review for structured repair/secondaryAuth results.
+MODIFIED_COMMAND=D:\c#gsa\.dotnet\dotnet.exe run --project D:\c#gsa\tests\Node.Tests\Node.Tests.csproj -c Release --no-build
+MODIFIED_STDOUT_1=PASS Web review is off by default so SPD/GSA classification stays primary
+MODIFIED_STDOUT_2=PASS Verified SPD decrypts session/S-minimal/S-padded variants and applies latest rules
+MODIFIED_STDOUT_FINAL=RESULT total=146 passed=146 failed=0
+MODIFIED_STDERR=
+MODIFIED_EXIT=0
+MODIFIED_SOURCE_STDOUT=MODIFIED_COMMIT=5e07413; SPD_INSPECTOR_EXISTS=True; GSA_READS_SPD=True; WEB_REQUIRES_OPT_IN=True; AUTO_WEB_TRIGGER=False
+MODIFIED_BEHAVIOR=after verified M2, SPD is decrypted with K=SHA256(S), S_minimal, then S_padded_256. authmode=1 with ut=1/2 returns PasswordCorrect; ut=4 plus phone.type=2fa records enabled 2FA and returns TwoFactor for repair/secondaryAuth/trustedDeviceSecondaryAuth/hsa/hsa2. Native and HTML Web checkboxes default unchecked; only explicit VerifyWeb=true runs Web review.
+
+FOUR_HUNDRED_CONCURRENCY_CHECK
+SOURCE_TASK=D:\c#gsa\dist\data\tasks\2026-12-02\19-00-22-782_ed1cc2ee9ffd4bf88ef6801c7001b7ed
+OBSERVED_STATE=Cancelled by user after 510559ms; not Failed
+OBSERVED_CONFIG=concurrency400 retry3 timeout20s publicHeaderReuse15 deviceMaxUses15
+OBSERVED_RUNTIME=rowsFinished13046 rowsCommitted11369 peakInFlight389 deviceLeased399 screenshotAccountInFlight304/400 proxyHandshakes6558/6572 devicesRegistered1299 deviceUses15849
+OBSERVED_CATEGORIES=PasswordIncorrect8311 NotActivated36 Locked2981 NotExists33 Timeout7 Other1; sum=11369; pending=0 after cancellation drain
+OBSERVED_BEHAVIOR=400 worker coroutines were configured with no second registration/header concurrency gate. Account-verification in-flight fluctuates below400 because workers independently occupy registration, public-header, cooldown and retry stages; peak account work was389. The terminal state came from manual cancellation.
+
+PACKAGE_R9
+EXE=D:\c#gsa\dist\NodeController.device-pool.exe
+SHA256=6DFCA2C1F98A0E2B2D1E65C393107ABA3E17496C7F3EF76EC5283A99DF02C68C
+BYTES=65546861
+BUILD_ID=20261202-spd-default-r9
+PUBLISH_SOURCE=D:\c#gsa\artifacts\spd-r9-win-x64-20261202-2010\NodeController.exe
+PACKAGE_STDOUT=STANDALONE_SMOKE=PASS (EXE-only fresh directory, unavailable DOTNET_ROOT, health + embedded HTML + graceful shutdown); PACKAGE=PASS
+PACKAGE_EXIT=0
+
+ROLLBACK_R9
+ROLLBACK_COMMAND=D:\c#gsa\scripts\transactions\header-timeout-jitter-20261202\ROLLBACK.sh C:\Users\Administrator\AppData\Local\Temp\gsa-spd-r9-rollback-7c8bc7a315974462a9d649df324d133a
+ROLLBACK_STDOUT=ROLLBACK_OK /tmp/gsa-spd-r9-rollback-7c8bc7a315974462a9d649df324d133a; BASELINE_MATCH_EXIT=0; RESULT total=141 passed=141 failed=0; ROLLBACK_TEST_EXIT=0
+ROLLBACK_STDERR=
+ROLLBACK_EXIT=0
+ROLLBACK_SOURCE_STDOUT=ROLLBACK_BASELINE=765edf2c8f2f9b36c9bc10e62b8d5895e12b153c; SPD_INSPECTOR_EXISTS=False; GSA_READS_SPD=False; WEB_REQUIRES_OPT_IN=False; AUTO_WEB_TRIGGER=True
+ROLLBACK_BEHAVIOR=the separate modified worktree reverse-applied DIFF_FILE.patch.gz, matched baseline commit765edf2 for every source/test file, passed all141 baseline tests, and again showed the original no-SPD/automatic-Web behavior. The canonical working tree remained at commit5e07413 and the verified temporary worktree was removed.
+

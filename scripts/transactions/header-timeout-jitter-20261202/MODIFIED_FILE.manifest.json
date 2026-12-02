@@ -2,12 +2,18 @@
   "role": "MODIFIED_FILE",
   "canonicalRoot": "D:/c#gsa",
   "baselineCommit": "765edf2c8f2f9b36c9bc10e62b8d5895e12b153c",
-  "mechanism": "Workers own preparation; only provisioned devices enter the pool; transient replacement failures stay in bounded row retries; exhausted retry leases are replaced; and live category totals advance with RowsFinished while disk/table persistence remains ordered.",
+  "modifiedCommit": "5e07413",
+  "mechanism": "Worker-owned device/header preparation plus latest verified SPD classification. After M2, decrypt SPD with K=SHA256(S), S_minimal, or S_padded_256; authmode=1 ut=1/2 => PasswordCorrect, ut=4 + phone.type=2fa => 2FA facts/challenge. Web review is default-off and runs only when explicitly selected.",
   "files": [
     {
+      "path": "src/Node.Contracts/FileModels.cs",
+      "sha256": "d3f9d6c55f99db2d40672dbd256c6524072b55654b80d53ed20043a93d011a30",
+      "bytes": 12392
+    },
+    {
       "path": "src/Node.Contracts/Models.cs",
-      "sha256": "6c879647983b6cae2407c0dd9e7799fa0bc209d312a36cb24dc22c3d56b8d318",
-      "bytes": 5205
+      "sha256": "cbac67b9dee422b30e07d93266af8c14570a8c7bbf0bdfdf94f1b24d7c2f9dfc",
+      "bytes": 5192
     },
     {
       "path": "src/Node.Engine/Apple/AppleAnisette.cs",
@@ -21,8 +27,8 @@
     },
     {
       "path": "src/Node.Engine/Apple/AppleGsaVerifier.cs",
-      "sha256": "a8aa0c7e8fe964a7f3d6ccadf5fc31caa2ef0e7cdc9068f8028dedbe25fecfeb",
-      "bytes": 14361
+      "sha256": "7cd17f29dc4963e44704239ad814b380027dea3414ce1f8b8d41dcc08a8b46cb",
+      "bytes": 15002
     },
     {
       "path": "src/Node.Engine/Apple/AppleIdmsaVerifier.cs",
@@ -30,14 +36,49 @@
       "bytes": 16254
     },
     {
+      "path": "src/Node.Engine/Apple/AppleSpdInspector.cs",
+      "sha256": "7c3a37d03655b3fa3c11792cbcbe7fc8da49deefc471a739437c4d821db646b3",
+      "bytes": 5529
+    },
+    {
+      "path": "src/Node.Engine/Apple/AppleSrp.cs",
+      "sha256": "fc8843dbe7aca06747c807e5754712d5fa64dca2a2deffd5bba43a30d72399e7",
+      "bytes": 9615
+    },
+    {
       "path": "src/Node.Engine/DataFileWorkspace.Simulation.cs",
-      "sha256": "6acd2d56180763541c533dd10052a34984ac2359d9562986d87941c3da15d9a6",
-      "bytes": 68487
+      "sha256": "79e7cd0019680f28640b414c35131e8b857fbb4dddd164df677d57f6df399200",
+      "bytes": 68506
     },
     {
       "path": "src/Node.Engine/Verification/RequestStageRunner.cs",
       "sha256": "cce18cbaeb2ac9f5e53afe0a5f4a1998617ea08c6c00f9a63c4f8a031eff30de",
       "bytes": 4176
+    },
+    {
+      "path": "src/Node.Host/LauncherForm.Files.cs",
+      "sha256": "b21277a2bfabd8d62848d43ed577c44bb085e2b9d6531531c76cab6f2156ae69",
+      "bytes": 16940
+    },
+    {
+      "path": "src/Node.Host/LauncherForm.cs",
+      "sha256": "a6ab258b13a155a0f58827f9e52756c296519512ef8bb790af3cf373ef2ef8c2",
+      "bytes": 27206
+    },
+    {
+      "path": "src/Node.Host/wwwroot/file-io.js",
+      "sha256": "7930f6fa7f0cf1af1ef3fc249d379467854b474c088e74a4e77ee9b63084f87a",
+      "bytes": 25376
+    },
+    {
+      "path": "src/Node.Host/wwwroot/index.html",
+      "sha256": "5a806bdfc338052bbcef8a1adafcd2c3d1ee9faf664eac27e1c505461fcef23d",
+      "bytes": 23981
+    },
+    {
+      "path": "tests/Node.Tests/AppleProtocolTests.cs",
+      "sha256": "3f83189791f8a1868ec4229c79ae9249ee1e8967d2c01a0f9748a93a8cd6f494",
+      "bytes": 28838
     },
     {
       "path": "tests/Node.Tests/DeviceInventoryTests.cs",
@@ -58,6 +99,11 @@
       "path": "tests/Node.Tests/RequestStageTests.cs",
       "sha256": "5b945bcfdbd3c55d160db1af3634765b3a09faf09192f245df0973077ea099d0",
       "bytes": 7966
+    },
+    {
+      "path": "tests/Node.Tests/WebReviewTests.cs",
+      "sha256": "92bbae3665acf266b56625efc82f1f6f5e25e1f6721ae7faa5cd9c59edeae1bb",
+      "bytes": 11336
     }
   ]
 }
