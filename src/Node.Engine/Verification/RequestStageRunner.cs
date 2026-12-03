@@ -17,6 +17,7 @@ public sealed class RequestStageRunner(TimeSpan timeout)
     private sealed record Context(long Line,int Attempt,string Proxy);
     private readonly AsyncLocal<Context?> context=new();
     public Func<RequestStageObservation,ValueTask>? Observer {get;set;}
+    public Action<string,int>? ActivityChanged {get;set;}
     private sealed class Scope(RequestStageRunner owner,Context? previous):IDisposable
     {public void Dispose()=>owner.context.Value=previous;}
     public IDisposable BeginScope(long line,int attempt,string proxy)
@@ -44,12 +45,14 @@ public sealed class RequestStageRunner(TimeSpan timeout)
     {
         token.ThrowIfCancellationRequested();using var budget=CancellationTokenSource.CreateLinkedTokenSource(token);budget.CancelAfter(Timeout);
         var timer=Stopwatch.StartNew();var outcome="Success";var detail="请求完成";Exception? failure=null;
+        try{ActivityChanged?.Invoke(stage,1);}catch{}
         try{var result=await request(budget.Token);budget.Token.ThrowIfCancellationRequested();return result;}
         catch(OperationCanceledException error)when(!token.IsCancellationRequested&&budget.IsCancellationRequested)
         {outcome="Timeout";detail=$"本请求阶段超过{Timeout.TotalSeconds:0.###}秒；不是整个任务超时";failure=error;throw new RequestStageTimeoutException(stage,Timeout,error);}
         catch(Exception error){failure=error;outcome=token.IsCancellationRequested?"Cancelled":"Failed";detail=SafeReason(error);throw;}
         finally
         {
+            try{ActivityChanged?.Invoke(stage,-1);}catch{}
             try{await Observe(stage,outcome,detail,timer.Elapsed.TotalMilliseconds);}
             catch when(failure is not null){ } // Preserve the request's original failure; trace writer failure is drained separately.
         }

@@ -15,6 +15,10 @@ internal static class RequestStageTests
             var runner=new RequestStageRunner(TimeSpan.FromMilliseconds(40));try{await runner.RunAsync("验证/第二步",ct=>Task.Delay(500,ct),default);throw new Exception("missing timeout");}catch(RequestStageTimeoutException error){Check(error.Stage=="验证/第二步"&&error.Message.Contains("0.04秒"),"safe stage and configured budget");}
             using var stop=new CancellationTokenSource(10);try{await runner.RunAsync("注册/取消",ct=>Task.Delay(500,ct),stop.Token);throw new Exception("missing cancellation");}catch(OperationCanceledException){}
         });
+        yield return ("Live view reports concurrent request stages and clears them at terminal state",async()=>
+        {
+            var root=Path.Combine(Path.GetTempPath(),"request-stage-live-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var source=Path.Combine(root,"fixture.txt");await File.WriteAllTextAsync(source,"one----MockOnly\ntwo----MockOnly");using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new UniqueRegistrar(),new Verifier(1,600));var ready=lab.StartLocal("self",source,true);var id=lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=2,ProxyTimeoutSeconds=2}).Id;var deadline=DateTime.UtcNow.AddSeconds(5);DataFileView view;do{view=lab.Get("self",id);if(view.ActiveStages.GetValueOrDefault("验证/步骤1")==2)break;Check(DateTime.UtcNow<deadline,"live stage counter deadline");await Task.Delay(10);}while(true);Check(view.ActiveStages["验证/步骤1"]==2,"two workers were not visible in the same stage");var done=await Wait(lab,id);Check(done.State=="Completed"&&done.ActiveStages.Count==0,"terminal stage counters not cleared");
+        });
         yield return ("Wrapped transport failures retain the actionable inner reason",()=>
         {
             var reason=RequestStageRunner.SafeReason(new InvalidOperationException("outer operation failed",new HttpRequestException("proxy connect failed",new IOException("connection reset"))));
@@ -63,6 +67,11 @@ internal static class RequestStageTests
         {
             var stages=request.Stages??throw new InvalidOperationException("missing request stages");for(var i=1;i<=count;i++)await stages.RunAsync(Name("验证/",i),ct=>Task.Delay(i==slow?2000:delay,ct),token);return new(AccountOutcome.PasswordCorrect);
         }
+    }
+    private sealed class UniqueRegistrar:IDeviceRegistrar
+    {
+        public Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request,CancellationToken token)=>Task.FromResult(new RegisteredDevice("live-device-"+request.WorkerSlot,DateTimeOffset.UtcNow));
+        public Task RetireAsync(RegisteredDevice device,CancellationToken token)=>Task.CompletedTask;
     }
     private sealed class PartialRegistrar:IDeviceRegistrar
     {

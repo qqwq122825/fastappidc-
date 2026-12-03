@@ -129,6 +129,7 @@ public sealed record DataFileView
     public long ProxyHandshakeSucceeded { get; init; }
     public int InFlight { get; init; }
     public int PeakInFlight { get; init; }
+    public Dictionary<string,int> ActiveStages { get; init; } = new();
     public int QueueCapacity { get; init; }
     public int ReorderPeak { get; init; }
     public int ProcessorCount { get; init; }
