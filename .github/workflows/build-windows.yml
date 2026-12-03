@@ -45,9 +45,17 @@ jobs:
       - name: Verify native hourly display in packaged EXE
         shell: pwsh
         run: |
-          $raw = & ./artifacts/win-x64/NodeController.exe --data-task-contract
-          if ($LASTEXITCODE -ne 0) { throw "Native UI contract failed: $LASTEXITCODE" }
-          $contract = ($raw -join "`n") | ConvertFrom-Json
+          $stdout = Join-Path $env:RUNNER_TEMP 'native-hourly.json'
+          $stderr = Join-Path $env:RUNNER_TEMP 'native-hourly.stderr'
+          $exe = (Resolve-Path ./artifacts/win-x64/NodeController.exe).Path
+          $process = Start-Process -FilePath $exe -ArgumentList '--data-task-contract' -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          if ($process.ExitCode -ne 0) {
+            Get-Content $stderr
+            throw "Native UI contract failed: $($process.ExitCode)"
+          }
+          $raw = Get-Content $stdout -Raw -Encoding utf8
+          Write-Output $raw
+          $contract = $raw | ConvertFrom-Json
           $phases = @($contract.averageSpeedPhases)
           if ($phases.Count -ne 6) { throw 'Missing speed phases' }
           $rates = @('—', '—', '40.0', '50.0', '50.0', '55.5')
