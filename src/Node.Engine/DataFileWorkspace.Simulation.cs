@@ -105,7 +105,7 @@ public sealed partial class DataFileWorkspace
             try
             {
                 stage?.Invoke("TCPConnect");attempt();
-                using(var connect=CancellationTokenSource.CreateLinkedTokenSource(token)){connect.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));await client.ConnectAsync(endpoint.Host,endpoint.Port,connect.Token);}
+                using(var connect=CancellationTokenSource.CreateLinkedTokenSource(token)){connect.CancelAfter(TimeSpan.FromSeconds(Math.Min(10,timeoutSeconds)));await client.ConnectAsync(endpoint.Host,endpoint.Port,connect.Token);}
                 stage?.Invoke("SOCKS5Handshake");using var handshake=CancellationTokenSource.CreateLinkedTokenSource(token);handshake.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));var stream=client.GetStream();await stream.WriteAsync(new byte[]{5,1,0},handshake.Token);var reply=new byte[2];await stream.ReadExactlyAsync(reply,handshake.Token);
                 if(reply[0]!=5||reply[1]!=0)throw new InvalidDataException("SOCKS5 no-auth negotiation rejected.");
                 succeeded();return client; // NO CONNECT command or destination traffic.

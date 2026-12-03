@@ -11,6 +11,13 @@ internal static class AppleProtocolTests
 {
     public static IEnumerable<(string Name, Func<Task> Run)> Cases()
     {
+        yield return ("Apple TCP/SOCKS connect timeout is capped at10s without changing request-stage budgets", () =>
+        {
+            Check(AppleHttp.ConnectTimeout(TimeSpan.FromSeconds(30))==TimeSpan.FromSeconds(10),"30s transport connect was not capped");
+            Check(AppleHttp.ConnectTimeout(TimeSpan.FromSeconds(4))==TimeSpan.FromSeconds(4),"shorter configured connect timeout changed");
+            Check(new RequestStageRunner(TimeSpan.FromSeconds(20)).Timeout==TimeSpan.FromSeconds(20),"request-stage budget was incorrectly capped");
+            return Task.CompletedTask;
+        });
         yield return ("XML plist round-trips data/array/dict and binary plist parses", () =>
         {
             var source = new PlDict()

@@ -30,6 +30,10 @@ public sealed record AppleProxyRoute(Uri Uri, NetworkCredential? Credential)
 
 public static class AppleHttp
 {
+    public static readonly TimeSpan MaximumConnectTimeout=TimeSpan.FromSeconds(10);
+    public static TimeSpan ConnectTimeout(TimeSpan configured)
+        =>configured<=TimeSpan.Zero?throw new ArgumentOutOfRangeException(nameof(configured)):configured>MaximumConnectTimeout?MaximumConnectTimeout:configured;
+
     public static HttpClient Create(AppleProxyRoute? route, string? extraCaPem, TimeSpan connectTimeout, string? userAgent = null)
     {
         var handler = new SocketsHttpHandler
@@ -37,7 +41,7 @@ public static class AppleHttp
             UseProxy = route is not null,
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.All,
-            ConnectTimeout = connectTimeout,
+            ConnectTimeout = ConnectTimeout(connectTimeout),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             MaxConnectionsPerServer = int.MaxValue,
             UseCookies = false
