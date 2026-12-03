@@ -5,63 +5,14 @@ using Node.Contracts;
 namespace Node.Engine;
 public sealed partial class DataFileWorkspace
 {
-    private const int PreloadRows=100_000;
-    private static (long Rows,long Bytes,bool Complete) Preload(string path,long length)
-    {
-        using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,1024*1024,FileOptions.SequentialScan);
-        var buffer=new byte[1024*1024];long rows=0,bytes=0;var pendingCr=false;var tail=false;
-        while(rows<PreloadRows)
-        {
-            var read=stream.Read(buffer);if(read==0)break;
-            for(var i=0;i<read;i++)
-            {
-                var value=buffer[i];bytes++;
-                if(value==13){rows++;pendingCr=true;tail=false;}
-                else if(value==10){if(pendingCr)pendingCr=false;else rows++;tail=false;}
-                else{pendingCr=false;tail=true;}
-                if(rows>=PreloadRows)return(rows,bytes,bytes==length);
-            }
-        }
-        if(tail)rows++;
-        return(rows,bytes,bytes==length);
-    }
+    // Kept as a compatibility hook for persisted Ready manifests. Selecting a
+    // file must never start a reader; the validation producer owns all reads.
     private void StartPreload(Job job)
     {
-        if(job.View.Mode!="PreflightOnly_NoBusinessValidation"||job.View.State!="Ready"||job.View.TotalRows>0||job.Runner is { IsCompleted:false })return;
-        job.Cancellation?.Dispose();job.Cancellation=CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
-        job.Runner=Task.Run(()=>ContinuePreloadAsync(job,job.Cancellation.Token));
+        _ = job;
     }
-    private async Task ContinuePreloadAsync(Job job,CancellationToken token)
-    {
-        try
-        {
-            await using var stream=new FileStream(job.SourcePath,FileMode.Open,FileAccess.Read,FileShare.Read,1024*1024,true);
-            var buffer=new byte[1024*1024];long rows=0,bytes=0,nextPublish=PreloadRows;var pendingCr=false;var tail=false;
-            while(true)
-            {
-                var read=await stream.ReadAsync(buffer,token);if(read==0)break;
-                for(var i=0;i<read;i++)
-                {
-                    var value=buffer[i];bytes++;
-                    if(value==13){rows++;pendingCr=true;tail=false;}
-                    else if(value==10){if(pendingCr)pendingCr=false;else rows++;tail=false;}
-                    else{pendingCr=false;tail=true;}
-                    if(rows<nextPublish)continue;
-                    lock(sync){if(job.View.State!="Ready")return;job.View=job.View with{RowsRead=Math.Max(job.View.RowsRead??0,rows),PreflightBytes=Math.Max(job.View.PreflightBytes,bytes)};Save(job);}nextPublish+=PreloadRows;
-                }
-            }
-            if(tail)rows++;
-            var info=new FileInfo(job.SourcePath);if(info.Length!=job.View.TotalBytes||info.LastWriteTimeUtc.Ticks!=job.ModifiedTicks)throw new InvalidDataException("Source changed during preload.");
-            lock(sync){if(job.View.State!="Ready")return;job.View=job.View with{RowsRead=rows,TotalRows=rows,PreflightBytes=bytes};Save(job);}
-        }
-        catch(OperationCanceledException)when(token.IsCancellationRequested){}
-        catch(Exception error)
-        {
-            lock(sync){if(job.View.State=="Ready"){job.View=job.View with{State="Failed",Error="后台分片读取未完成："+error.GetType().Name};Save(job);}}
-        }
-    }
-    // Validate only the first readable account, but preload/count up to100k physical rows
-    // so small files expose their exact total before validation begins.
+    // Register the immutable source and validate one bounded sample only. Row
+    // reading/counting starts exclusively after StartSimulation is clicked.
     private DataFileView Prepare(string owner,string id,string source,string name,string kind)
     {
         if(!scanGate.Wait(0))throw new InvalidOperationException("A file task is running.");
@@ -96,18 +47,16 @@ public sealed partial class DataFileWorkspace
                 }
             }
             if(checkedRows==0)throw new FormatException("文件格式检查未找到可解析的账号----密码数据。");
-            var preload=Preload(source,originalLength);
             info.Refresh();if(info.LastWriteTimeUtc.Ticks!=modified||info.Length!=originalLength)throw new InvalidDataException("Source changed during preflight.");
             var folder=Folder(owner,id);Directory.CreateDirectory(folder);
             using(File.Create(Path.Combine(folder,"rows.bin"))){}
             foreach(var category in Categories){using var empty=File.Create(Path.Combine(folder,category+".idx"));}
-            var job=new Job{Owner=owner,Folder=folder,SourcePath=source,ModifiedTicks=modified,View=new(){Id=id,Name=name,Source=kind,State="Ready",Mode="PreflightOnly_NoBusinessValidation",TotalBytes=info.Length,TotalRows=preload.Complete?preload.Rows:0,RowsRead=preload.Rows,PreflightBytes=preload.Bytes,PreflightRows=checkedRows,HeaderEncoding=headerEncoding,DetectedRecordFormat="账号"+new string('-',delimiterLength)+"密码",Counts=Categories.ToDictionary(c=>c,_=>0L),ElapsedMs=clock.ElapsedMilliseconds,WorkingSetBytes=Environment.WorkingSet}};
+            var job=new Job{Owner=owner,Folder=folder,SourcePath=source,ModifiedTicks=modified,View=new(){Id=id,Name=name,Source=kind,State="Ready",Mode="PreflightOnly_NoBusinessValidation",TotalBytes=info.Length,TotalRows=0,RowsRead=0,PreflightBytes=0,PreflightRows=checkedRows,HeaderEncoding=headerEncoding,DetectedRecordFormat="账号"+new string('-',delimiterLength)+"密码",Counts=Categories.ToDictionary(c=>c,_=>0L),ElapsedMs=clock.ElapsedMilliseconds,WorkingSetBytes=Environment.WorkingSet}};
             lock(sync)
             {
                 foreach(var old in jobs.Values.Where(item=>item.Owner==owner&&item.View.Mode=="PreflightOnly_NoBusinessValidation"&&item.Runner is { IsCompleted:false }))old.Cancellation?.Cancel();
                 jobs[owner+":"+id]=job;Save(job);Store(Path.Combine(OwnerRoot(owner),"current.json"),id);
             }
-            if(!preload.Complete)StartPreload(job);
             return job.View;
         }
         finally{scanGate.Release();}

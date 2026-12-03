@@ -35,18 +35,18 @@ internal sealed partial class LauncherForm
         proxyPoolInfo.Text=view.ProxyFlow?$"IP池：{view.ProxyPoolAvailable:N0}/{view.ProxyPoolTarget:N0}入口 · {view.Concurrency:N0}并发\nTTL {view.ProxyTtlSeconds}s · 每秒检查缺口，单次补充最多1000 · 过期{view.ProxyPoolExpired}/失败剔除{view.ProxyPoolEvicted}\n{view.ProxyPoolState} {view.ProxyPoolError}":"IP池：首批即用，共享并发；默认TTL60秒，每秒检查缺口，单次最多1000，失败入口剔除。";
         var keys=new[]{"PasswordCorrect","PasswordIncorrect","NotActivated","Locked","TwoFactor","NotExists","Timeout","Other"};
         var partialTotal=view.TotalRows==0&&view.RowsRead.GetValueOrDefault()>0;
-        var titles=new[]{prepared&&partialTotal?"已预载":"总数","完成","剩余","速度","密码正确","密码错误","未激活","锁定","双重验证","不存在","超时","其他"};
+        var titles=new[]{"总数","完成","剩余","速度","密码正确","密码错误","未激活","锁定","双重验证","不存在","超时","其他"};
         var complete=view.ValidationStarted?(view.State=="Running"?Math.Max(view.RowsCommitted,view.RowsFinished):view.RowsCommitted):0;
         var total=Math.Max(view.RowsRead??view.TotalRows,complete);
         var values=new[]{total.ToString("N0")+(partialTotal?"+":""),complete.ToString("N0"),view.ValidationStarted?Math.Max(0,total-complete).ToString("N0")+(partialTotal?"+":""):"0",view.ValidationStarted?view.RowsPerSecond.ToString("N1"):"—"}.Concat(keys.Select(k=>view.Counts.GetValueOrDefault(k).ToString("N0"))).ToArray();
         for(var i=0;i<MetricKeys.Length;i++){metricTitles[MetricKeys[i]].Text=titles[i];metricLabels[MetricKeys[i]].Text=values[i];metricCells[MetricKeys[i]].Visible=true;}
         if(fileExporting)return;
         var percent=view.ValidationStarted&&total>0?complete*100d/total:view.TotalBytes>0?view.BytesRead*100d/view.TotalBytes:view.State=="Completed"?100:0;
-        runProgress.Value=(int)Math.Clamp(percent*10,0,1000);progressCaption.Text=$"{view.Name} · {FilePhaseText(view)} · {percent:N1}% · {(view.ValidationStarted?"已返回":"已预载")} {(view.ValidationStarted?complete:view.RowsRead.GetValueOrDefault()):N0} 行";
+        runProgress.Value=(int)Math.Clamp(percent*10,0,1000);progressCaption.Text=view.ValidationStarted?$"{view.Name} · {FilePhaseText(view)} · {percent:N1}% · 已返回 {complete:N0} 行":$"{view.Name} · {FilePhaseText(view)} · 尚未读取账号行";
         var liveCommit=view.State=="Running"?$" · 已入表{view.RowsCommitted:N0}/等待前序{view.ResultsAwaitingCommit:N0}":"";
         var latest=view.LatestIssue.Length>0?(view.LatestIssueRow>0?$" · 最新异常第{view.LatestIssueRow:N0}行：{DisplayText(view.LatestIssue)}":$" · 最新异常：{DisplayText(view.LatestIssue)}"):"";
         var active=view.ActiveStages.Count==0?"":$" · 当前阶段 {string.Join(" / ",view.ActiveStages.Take(5).Select(item=>$"{DisplayText(item.Key)}:{item.Value}"))}";
-        stageCaption.Text=view.ValidationStarted?$"累计平均速度（返回数÷验证耗时） · SRP {DisplayText(view.SrpBackend)} · 并发 {view.InFlight}/{view.Concurrency} · 设备准备{view.DeviceRegistering}/使用{view.DeviceLeased}/空闲{view.DeviceIdle}{active}{liveCommit} · 已跳过 {view.Counts.GetValueOrDefault("Skipped")} · 峰值 {view.PeakInFlight} · CPU {view.CpuAveragePercent:N2}% · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · 累计平均 {view.RowsPerSecond:N1}条/s{latest} · {DisplayText(view.Error)}":prepared?(partialTotal?$"已预载首片 {view.RowsRead.GetValueOrDefault():N0} 行；后台正逐片读取到文件末尾，可直接开始验证。":$"已预载完整文件 {view.RowsRead.GetValueOrDefault():N0} 行；仅首个可读账号做格式检查。"):$"尚未开始验证 · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · {DisplayText(view.Error)}";
+        stageCaption.Text=view.ValidationStarted?$"累计平均速度（返回数÷验证耗时） · SRP {DisplayText(view.SrpBackend)} · 并发 {view.InFlight}/{view.Concurrency} · 设备准备{view.DeviceRegistering}/使用{view.DeviceLeased}/空闲{view.DeviceIdle}{active}{liveCommit} · 已跳过 {view.Counts.GetValueOrDefault("Skipped")} · 峰值 {view.PeakInFlight} · CPU {view.CpuAveragePercent:N2}% · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · 累计平均 {view.RowsPerSecond:N1}条/s{latest} · {DisplayText(view.Error)}":prepared?$"文件已登记；未预载账号。点击开始验证后由当前进程按 10 万行有界分片读取。":$"尚未开始验证 · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · {DisplayText(view.Error)}";
     }
     // Purpose-built, no-window/no-backend layout contract for the packaged executable.
     internal object LayoutContract()
@@ -93,7 +93,7 @@ internal sealed partial class LauncherForm
         ApplyFileSummary(active with{RowsCommitted=50});remainingPhases.Add(RemainingPhase());
         ApplyFileSummary(active with{State="Completed"});remainingPhases.Add(RemainingPhase());
         ApplyFileSummary(parse);remainingPhases.Add(RemainingPhase());
-        var prepared=ready with{State="Ready",Mode="PreflightOnly_NoBusinessValidation",TotalRows=0,RowsCommitted=0,PreflightRows=100,PreflightBytes=1048576};ApplyFileSummary(prepared);
+        var prepared=ready with{State="Ready",Mode="PreflightOnly_NoBusinessValidation",TotalRows=0,RowsRead=0,RowsCommitted=0,PreflightRows=1,PreflightBytes=0};ApplyFileSummary(prepared);
         var preflightUi=new{speed=metricLabels["rate"].Text,total=metricLabels["total"].Text,remaining=RemainingPhase(),caption=FilePhaseText(prepared)};
         var calls=new List<string>();FileSimulationRequest? startedRequest=null;currentDataFile=prepared;sourceUrl.Text="http://usapi.udealproxy.com:7777/iplist?fixture=contract";baseUrl="http://127.0.0.1/";
         contractApi=(path,body)=>{calls.Add(path);if(path=="/proxy-api/settings")return System.Text.Json.JsonSerializer.SerializeToElement(new{saved=true});if(path.EndsWith("/simulate")){startedRequest=(FileSimulationRequest)body!;return active;}if(path=="/files/current")return active;if(path.Contains("/rows?"))return new DataFilePage();throw new InvalidOperationException(path);};

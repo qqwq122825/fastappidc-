@@ -204,7 +204,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     ("Read total and classified completion are separate bounded live counters", async () =>
     {
         var dir=Path.Combine(Path.GetTempPath(),"node-progress-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"input.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Repeat("sim----MockOnly",600)));
-        using var lab=new DataFileWorkspace(Path.Combine(dir,"store"));var ready=lab.StartLocal("self",path,true);Equal(600L,ready.RowsRead??-1,"small file is fully preloaded");Equal(600L,ready.TotalRows,"small-file total is visible before start");Equal(0L,ready.RowsCommitted,"preload is not validation completion");
+        using var lab=new DataFileWorkspace(Path.Combine(dir,"store"));var ready=lab.StartLocal("self",path,true);Equal(0L,ready.RowsRead??-1,"selection does not preload rows");Equal(0L,ready.TotalRows,"total is unknown before start");Equal(0L,ready.RowsCommitted,"registration is not validation completion");
         var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=20,DelayMs=80,ValidateRowFormat=false});var fullyLoadedBeforeCompletion=false;var previousRead=0L;var deadline=DateTime.UtcNow.AddSeconds(15);
         while(job.State=="Running")
         {
@@ -228,32 +228,28 @@ var tests = new List<(string Name, Func<Task> Run)>
         var rows=lab.Page("self",final.Id,"all",2,100).Rows;Equal(3,rows.Count,"tail rows");True(rows.Take(2).All(x=>x.Status=="Other"&&x.Detail.Contains("格式错误")),"malformed tail never simulated as valid");True(!rows[2].Detail.Contains("格式错误"),"hyphen password parse preserved");
         await File.WriteAllTextAsync(path,"sim----MockOnly\n   ----value");Equal("Ready",lab.StartLocal("other",path,true).State,"does not prevalidate every row");
     }),
-    ("Preflight fully loads small files and large inputs cap the first shard at100k", async () =>
+    ("File registration does not preload; validation starts the bounded100k reader", async () =>
     {
         var directory=Path.Combine(Path.GetTempPath(),"node-preflight-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);
         var path=Path.Combine(directory,"input.txt");var line="sim----"+new string('x',1016)+"\n";var bytes=Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat(line,4096)));await File.WriteAllBytesAsync(path,bytes);
         var store=Path.Combine(directory,"store");string id;
         using(var lab=new DataFileWorkspace(store))
         {
-            var ready=lab.StartLocal("self",path,prepareOnly:true);id=ready.Id;Equal("Ready",ready.State,"small file ready after one full preload");Equal("PreflightOnly_NoBusinessValidation",ready.Mode,"preflight mode");
-            Equal(bytes.Length,ready.PreflightBytes,"small file fully preloaded");Equal(1,ready.PreflightRows,"only first readable account is format checked");Equal(4096L,ready.RowsRead??0,"small-file loaded count visible");Equal(4096L,ready.TotalRows,"small-file exact total visible before start");Equal(0L,ready.RowsCommitted,"preload not committed validation");Equal("",ready.Sha256,"preload does not claim result checksum");True(!ready.ValidationStarted&&!lab.IsBusy,"idle until explicit Start");Equal(0L,lab.Page("self",id,"all",1,100).Total,"no fabricated result rows");
+            var ready=lab.StartLocal("self",path,prepareOnly:true);id=ready.Id;Equal("Ready",ready.State,"file is registered without loading rows");Equal("PreflightOnly_NoBusinessValidation",ready.Mode,"registration mode");
+            Equal(0L,ready.PreflightBytes,"no data shard is preloaded");Equal(1,ready.PreflightRows,"only first readable account is format checked");Equal(0L,ready.RowsRead??0,"row reader has not started");Equal(0L,ready.TotalRows,"total remains unknown before start");Equal(0L,ready.RowsCommitted,"registration is not validation");Equal("",ready.Sha256,"registration does not claim result checksum");True(!ready.ValidationStarted&&!lab.IsBusy,"idle until explicit Start");await Task.Delay(100);var unchanged=lab.Get("self",id);Equal(0L,unchanged.RowsRead??0,"no background reader after selection");Equal(0L,unchanged.TotalRows,"no background count after selection");Equal(0L,lab.Page("self",id,"all",1,100).Total,"no fabricated result rows");
         }
         using(var lab=new DataFileWorkspace(store))
         {
-            Equal("Ready",lab.Get("self",id).State,"prepared manifest reopens");var started=lab.StartSimulation("self",id,new(){Concurrency=2000,DelayMs=1});True(started.ValidationStarted,"start without pre-count");
+            var reopened=lab.Get("self",id);Equal("Ready",reopened.State,"registered manifest reopens");Equal(0L,reopened.RowsRead??0,"reopen does not start preload");var started=lab.StartSimulation("self",id,new(){Concurrency=2000,DelayMs=1});True(started.ValidationStarted,"click starts the reader");
             var final=await WaitFile(lab,"self",started.Id);Equal("Completed",final.State,"stream completion");Equal(4096L,final.TotalRows,"exact count at EOF");Equal(4096L,final.Counts.Values.Sum(),"all rows categorized");
             using var output=new MemoryStream();await lab.ExportAsync("self",final.Id,"all",output,CancellationToken.None);True(output.ToArray().SequenceEqual(bytes),"streamed results preserve full source bytes");
         }
         var largePath=Path.Combine(directory,"large.txt");const int largeRows=300_005;await File.WriteAllTextAsync(largePath,string.Concat(Enumerable.Repeat("sim----MockOnly\n",largeRows)));
         using(var lab=new DataFileWorkspace(Path.Combine(directory,"large-store")))
         {
-            var ready=lab.StartLocal("large",largePath,true);True((ready.RowsRead??0)>=100_000L,"first shard is available immediately");True(ready.TotalRows is 0 or largeRows,"100k is never misreported as EOF total");
-            var preloadDeadline=DateTime.UtcNow.AddSeconds(10);DataFileView preloaded;do{preloaded=lab.Get("large",ready.Id);if((preloaded.RowsRead??0)>=200_000L||preloaded.TotalRows>0)break;True(DateTime.UtcNow<preloadDeadline,"background preload progress deadline");await Task.Delay(5);}while(true);
+            var ready=lab.StartLocal("large",largePath,true);Equal(0L,ready.RowsRead??0,"large file is not preloaded");Equal(0L,ready.TotalRows,"large total remains unknown");await Task.Delay(100);Equal(0L,lab.Get("large",ready.Id).RowsRead??0,"large file has no background reader");
             var running=lab.StartSimulation("large",ready.Id,new(){Concurrency=2000,DelayMs=1,ValidateRowFormat=false});
-            True((running.RowsRead??0)>100_000L&&(running.RowsRead??0)>=(preloaded.RowsRead??0),"starting validation must preserve the already visible preload count instead of resetting to100k");
-            var countDeadline=DateTime.UtcNow.AddSeconds(10);DataFileView counted;do{counted=lab.Get("large",ready.Id);if(counted.TotalRows>0)break;True(DateTime.UtcNow<countDeadline,"background total count deadline");await Task.Delay(5);}while(true);
-            Equal((long)largeRows,counted.TotalRows,"background preload continues through EOF while validation may run");
-            DataFileView mirrored;do{mirrored=lab.Get("large",running.Id);if(mirrored.TotalRows==largeRows)break;True(DateTime.UtcNow<countDeadline,"validation total mirror deadline");await Task.Delay(5);}while(true);Equal((long)largeRows,mirrored.RowsRead??0,"validation view mirrors the exact background count");
+            True(running.ValidationStarted,"validation owns the first read");Equal(100_000,running.QueueCapacity,"single process uses a bounded100k shard queue");
             var completed=await WaitFile(lab,"large",running.Id);Equal("Completed",completed.State,"large validation completion");Equal((long)largeRows,completed.RowsCommitted,"validation continues beyond first100k shard");Equal((long)largeRows,completed.TotalRows,"validation publishes exact EOF total");
             var tail=lab.Page("large",completed.Id,"all",(largeRows-1)/100+1,100).Rows;Equal(5,tail.Count,"rows beyond100k are indexed");Equal((long)largeRows,tail[^1].LineNumber,"last physical row retained");
         }
