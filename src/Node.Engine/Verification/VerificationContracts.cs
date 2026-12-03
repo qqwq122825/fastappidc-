@@ -56,3 +56,11 @@ public interface IAccountVerifier
 {
     Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request, CancellationToken token);
 }
+public interface IAccountVerifierSession : IAsyncDisposable
+{
+    Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request, CancellationToken token);
+}
+public interface IAccountVerifierSessionFactory
+{
+    IAccountVerifierSession CreateSession();
+}

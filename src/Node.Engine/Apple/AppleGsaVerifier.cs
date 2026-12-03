@@ -87,7 +87,7 @@ public sealed class AppleHeadersSource(AppleAnisetteClient anisette, AppleVerifi
 
 /// <summary>Real GSA SRP verification: init (no password proof) then complete (M1/M2).
 /// Network or environment failures never become a password verdict.</summary>
-public sealed class AppleGsaVerifier : IAccountVerifier
+public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSessionFactory
 {
     private readonly IAppleHeadersSource headersSource;
     private readonly AppleVerificationSettings settings;
@@ -104,7 +104,15 @@ public sealed class AppleGsaVerifier : IAccountVerifier
         this.headersSource = headersSource;
     }
 
+    public IAccountVerifierSession CreateSession() => new Session(this);
+
     public async Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request, CancellationToken token)
+    {
+        await using var session=CreateSession();
+        return await session.VerifyAsync(request,token).ConfigureAwait(false);
+    }
+
+    private async Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request, Session session, CancellationToken token)
     {
         var stages = request.Stages ?? new RequestStageRunner(TimeSpan.FromSeconds(15));
         AccountCredentials credentials;
@@ -119,7 +127,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier
         catch (Exception error) { return Failure(error); }
 
         var route = AppleProxyRoute.Parse(request.ProxyAddress);
-        using var http = AppleHttp.Create(route, settings.ExtraCaPem, TimeSpan.FromSeconds(30), headers.UserAgent);
+        var http = session.Client(route,request.ProxyAddress,headers.UserAgent);
         var srp = new AppleSrpClient(credentials.Account, credentials.Password, paddedPublicKey: false);
         AccountVerificationResult Timed(AccountVerificationResult result)=>result with{SrpComputeMicroseconds=srp.ComputeMicroseconds};
         var cpd = headers.Cpd();
@@ -216,6 +224,30 @@ public sealed class AppleGsaVerifier : IAccountVerifier
             return Timed(new AccountVerificationResult(AccountOutcome.TwoFactor, Evidence: new VerificationEvidence(status, "AU:" + au, "未执行", "需要二次验证（au=" + au + "）"), Au: au));
         }
         return Timed(Result(AccountOutcome.PasswordCorrect, "EC:0", "", status));
+    }
+
+    private sealed class Session(AppleGsaVerifier owner) : IAccountVerifierSession
+    {
+        private HttpClient? http;
+        private string routeKey="";
+
+        public HttpClient Client(AppleProxyRoute? route,string proxyAddress,string userAgent)
+        {
+            var key=proxyAddress.Trim();
+            if(http is not null&&StringComparer.Ordinal.Equals(routeKey,key))return http;
+            http?.Dispose();
+            routeKey=key;
+            return http=AppleHttp.Create(route,owner.settings.ExtraCaPem,TimeSpan.FromSeconds(30),userAgent);
+        }
+
+        public Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
+            =>owner.VerifyAsync(request,this,token);
+
+        public ValueTask DisposeAsync()
+        {
+            http?.Dispose();http=null;routeKey="";
+            return ValueTask.CompletedTask;
+        }
     }
 
     private static async Task<(int Status, PlDict Response)> PostAsync(HttpClient http, Uri endpoint, byte[] body, ApplePublicHeaders headers, CancellationToken token)

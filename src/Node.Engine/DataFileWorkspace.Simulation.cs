@@ -427,6 +427,7 @@ public sealed partial class DataFileWorkspace
         async Task Worker(int slot,DevicePool.Lease? prepared,ExpiringProxyPool.Lease? workerProxy,RequestStageTimeoutException? preparedTimeout=null)
         {
             DevicePool.Lease? held=prepared;var deviceCatalogId=0;var workerProxyAddress=workerProxy?.Value.Address??"";var pendingRegistrationTimeout=preparedTimeout;
+            var verifierSession=(verifier as IAccountVerifierSessionFactory)?.CreateSession();
             async Task<string> FreshPreparationProxy(CancellationToken ct)
             {
                 await WaitForResumeAsync(job,ct);
@@ -593,7 +594,7 @@ public sealed partial class DataFileWorkspace
                                     var request=new AccountVerificationRequest(new(job.SourcePath,item.Row,item.Offset,item.Length),held?.Device,lease?.Value.Address??"",delay,options.Seed,options.SuccessPercent,requestStages);
                                     using var requestTrace=requestStages.BeginScope(item.Row,attempt+1,attemptProxyAddress);
                                     var verificationStarted=Stopwatch.GetTimestamp();
-                                    try{verification=await verifier.VerifyAsync(request,token);item=item with{SrpComputeMicroseconds=checked(item.SrpComputeMicroseconds+verification.SrpComputeMicroseconds)};}
+                                    try{verification=await (verifierSession?.VerifyAsync(request,token)??verifier.VerifyAsync(request,token));item=item with{SrpComputeMicroseconds=checked(item.SrpComputeMicroseconds+verification.SrpComputeMicroseconds)};}
                                     finally{var verificationMs=Stopwatch.GetElapsedTime(verificationStarted).TotalMilliseconds;RecordStage("PrimaryVerification",verificationStarted);item=item with{VerificationElapsedMs=item.VerificationElapsedMs+verificationMs};held?.CompleteUse();}
                                     // Primary device use ends HERE. Web uses its own HTTP session,
                                     // not a device, and device cooldown overlaps the Web phase.
@@ -665,7 +666,7 @@ public sealed partial class DataFileWorkspace
                 Interlocked.CompareExchange(ref registrationTimeout,timeout,null);
             }
             catch(Exception){failure.Cancel();throw;}
-            finally{workerProxy?.Dispose();await ReleaseDevice();}
+            finally{workerProxy?.Dispose();await ReleaseDevice();if(verifierSession is not null)await verifierSession.DisposeAsync();}
         }
         async Task PreparedWorker(int slot)
         {
