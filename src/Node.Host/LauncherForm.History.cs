@@ -54,7 +54,7 @@ internal sealed partial class LauncherForm
             historyItems.Clear();loadingHistory=true;historyList.Items.Clear();loadingHistory=false;historyOffset=0;
             fileGrid.Rows.Clear();filePageInfo.Text="第1页 · 0行";filePrevious.Enabled=fileNext.Enabled=fileExport.Enabled=false;runProgress.Value=0;
             foreach(var key in MetricKeys)metricLabels[key].Text=key==MetricKeys[3]?"—":"0";
-            dataFileInfo.Text="缓存和数据库记录已清理；请选择TXT。";historyContext.Text="当前任务 · 未选择文件";tableTitle.Text="当前任务结果";progressCaption.Text="未选择文件";stageCaption.Text="尚未开始验证";operationResult.Text="清理完成：历史0、缓存0；外部TXT和代理设置保留。";
+            dataFileInfo.Text="缓存和数据库记录已清理；请选择TXT。";historyContext.Text="当前任务 · 未选择文件";tableTitle.Text="当前任务结果";progressCaption.Text="未选择文件";stageCaption.Text="尚未开始验证";hourlyRateCaption.Text="每小时处理量：—";operationResult.Text="清理完成：历史0、缓存0；外部TXT和代理设置保留。";
         }
         catch{operationResult.Text="清理未完成：请先停止任务/上传/导出，检查磁盘权限后重试。";}
         finally{clearingData=false;UpdateButtons();}

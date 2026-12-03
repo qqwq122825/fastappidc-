@@ -14,10 +14,10 @@ public sealed partial class DataFileWorkspace
         "Locked"=>"锁定","TwoFactor"=>"双重验证","NotExists"=>"不存在","Timeout"=>"超时","Other"=>"其他",_=>category
     };
     private static string ExportTime()=>DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd_HH-mm-ss",System.Globalization.CultureInfo.InvariantCulture);
-    private static string AccountPasswordExportName(string category,string? time=null)
+    private static string AccountPasswordExportName(string category,long rows,string? time=null)
     {
         time??=ExportTime();
-        return $"{time}_{ExportCategoryName(category)}_账号密码.txt";
+        return $"{time}_{ExportCategoryName(category)}({rows.ToString(System.Globalization.CultureInfo.InvariantCulture)})_账号密码.txt";
     }
     private static string[] BundleCategories(DataFileView file)=>ExportBusinessCategories.Where(category=>file.Counts.GetValueOrDefault(category)>0).ToArray();
     private readonly SemaphoreSlim exportGate = new(1, 1);
@@ -37,16 +37,17 @@ public sealed partial class DataFileWorkspace
         {
             var id = Guid.NewGuid().ToString("N"); var folder = ExportFolder(owner, id); Directory.CreateDirectory(folder);
             var bundleCategories=format=="accountPasswordBundle"?BundleCategories(file):[];var exportTime=ExportTime();
+            var totalRows = format=="accountPasswordBundle"?bundleCategories.Sum(item=>file.Counts.GetValueOrDefault(item)):category=="all"?file.RowsCommitted:file.Counts.GetValueOrDefault(category);
             var name=format switch
             {
-                "accountPassword"=>AccountPasswordExportName(category,exportTime),
-                "accountPasswordBundle" when bundleCategories.Length>1=>$"{exportTime}_全部结果_账号密码.zip",
-                "accountPasswordBundle" when bundleCategories.Length==1=>AccountPasswordExportName(bundleCategories[0],exportTime),
-                "accountPasswordBundle"=>$"{exportTime}_全部结果_账号密码.txt",
+                "accountPassword"=>AccountPasswordExportName(category,totalRows,exportTime),
+                "accountPasswordBundle" when bundleCategories.Length>1=>$"{exportTime}_全部结果({totalRows.ToString(System.Globalization.CultureInfo.InvariantCulture)})_账号密码.zip",
+                "accountPasswordBundle" when bundleCategories.Length==1=>AccountPasswordExportName(bundleCategories[0],totalRows,exportTime),
+                "accountPasswordBundle"=>$"{exportTime}_全部结果(0)_账号密码.txt",
                 _=>category+"-"+file.Name
             };
             var view = new FileExportView { Id = id, FileId = fileId,Format=format, Name = name, Category = category, State = "Running",
-                TotalRows = format=="accountPasswordBundle"?bundleCategories.Sum(item=>file.Counts.GetValueOrDefault(item)):category == "all" ? file.RowsCommitted : file.Counts.GetValueOrDefault(category), ExpectedBytes = format=="original"&&file.State == "Completed" && category == "all" && file.StartRow<=1 ? file.TotalBytes : 0 };
+                TotalRows = totalRows, ExpectedBytes = format=="original"&&file.State == "Completed" && category == "all" && file.StartRow<=1 ? file.TotalBytes : 0 };
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
             lock (sync) { exports[owner + ":" + id] = (view, cancel); Store(Path.Combine(folder, "export.json"), view); }
             _ = Task.Run(() => BuildExport(owner, view, cancel.Token)); return view;
@@ -108,7 +109,7 @@ public sealed partial class DataFileWorkspace
                             foreach(var category in categories)
                             {
                                 token.ThrowIfCancellationRequested();var categoryRows=fileView.Counts.GetValueOrDefault(category);
-                                var entry=archive.CreateEntry(AccountPasswordExportName(category,exportTime),CompressionLevel.Optimal);
+                                var entry=archive.CreateEntry(AccountPasswordExportName(category,categoryRows,exportTime),CompressionLevel.Optimal);
                                 await using(var entryStream=entry.Open())await ExportAccountPasswordAsync(owner,initial.FileId,category,entryStream,token,(_,rows)=>progress(file.Position,rowsDone+rows));
                                 rowsDone+=categoryRows;progress(file.Position,rowsDone);
                             }

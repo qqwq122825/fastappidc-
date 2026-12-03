@@ -30,3 +30,19 @@ C# / .NET 10，WinForms与内嵌网页共用后端。当前接入 Apple 真实�
 
 最近全量离线测试112项通过；真实 Apple 连通性与并发需在可联网机器实测，尚未记录为通过。
 已知两处I/O问题（慢下载锁、删除历史未回收导出缓存/票据）仍未修。
+
+## 在 Mac 上通过 GitHub 打包 Windows EXE
+
+将本次修改提交到 GitHub 的 `main` 分支后，`Build Windows EXE` 会自动运行；
+也可在仓库 **Actions → Build Windows EXE → Run workflow** 手动触发。
+流程使用 Windows runner 和 `global.json` 指定的 .NET SDK，先跑离线测试，再发布
+Windows x64 自包含单文件 EXE，并在隔离目录做启动/健康检查/关闭测试。
+成功后打开该次运行，在 **Artifacts** 下载 `NodeController-win-x64`，解压得到
+`NodeController.exe` 和 `SHA256SUMS.txt`。产物保留 14 天；不会上传 data、账号文件或配置。
+EXE 供 Windows x64 使用，不能在 macOS 直接运行；升级前关闭旧程序，并保留原 data 目录。
+
+账号密码导出文件名为 `yyyy-MM-dd_HH-mm-ss_分类(数量)_账号密码.txt`，时间为 UTC+8。
+多分类 ZIP 外层为 `时间_全部结果(总数量)_账号密码.zip`，内部 TXT 分别标注分类数量。
+数量来自该次导出的全部已提交结果，不是当前分页的行数；TXT 内容仍只有账号和密码。
+
+累计平均下方增加“每小时处理量”，按当前累计平均条/秒 × 3600 折算，并非过去一小时实际计数；原速度卡片与表格耗时列保持不变。

@@ -1,0 +1,73 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'scripts/check_hourly_speed_ui.js'
+      - 'scripts/Publish.ps1'
+      - 'scripts/Package-Server.ps1'
+      - 'global.json'
+      - 'Directory.Build.props'
+      - 'NodeController.slnx'
+      - '.github/workflows/build-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+      NODE_APPLE_MODE: simulate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Verify export names and counts (synthetic data only)
+        shell: pwsh
+        run: |
+          dotnet run --project tests/ExportNames.Tests/ExportNames.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw "Export regression failed: $LASTEXITCODE" }
+      - name: Verify hourly display (per-second speed unchanged)
+        shell: pwsh
+        run: node scripts/check_hourly_speed_ui.js src/Node.Host/wwwroot/index.html
+      - name: Test, publish standalone EXE and smoke test
+        shell: pwsh
+        run: ./scripts/Package-Server.ps1 -OutputDirectory ./artifacts/win-x64
+      - name: Verify native hourly display in packaged EXE
+        shell: pwsh
+        run: |
+          $raw = & ./artifacts/win-x64/NodeController.exe --data-task-contract
+          if ($LASTEXITCODE -ne 0) { throw "Native UI contract failed: $LASTEXITCODE" }
+          $contract = ($raw -join "`n") | ConvertFrom-Json
+          $phases = @($contract.averageSpeedPhases)
+          if ($phases.Count -ne 6) { throw 'Missing speed phases' }
+          $rates = @('—', '—', '40.0', '50.0', '50.0', '55.5')
+          $hourly = @('—', '—', '144000', '180000', '180000', '199800')
+          for ($i = 0; $i -lt $phases.Count; $i++) {
+            if ($phases[$i].value -ne $rates[$i]) { throw "Per-second speed changed: $i" }
+            if (-not $phases[$i].hourlyBelowAverage) { throw "Hourly label misplaced: $i" }
+            if ($i -lt 2) {
+              if ($phases[$i].hourly -notlike '*—') { throw "Preflight hourly display: $i" }
+            } elseif (($phases[$i].hourly -replace '[^0-9]', '') -ne $hourly[$i]) {
+              throw "Hourly speed mismatch: $i"
+            }
+          }
+          Write-Output 'NATIVE_HOURLY=PASS; original per-second rates unchanged'
+      - name: Upload Windows EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: NodeController-win-x64
+          path: |
+            artifacts/win-x64/NodeController.exe
+            artifacts/win-x64/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14

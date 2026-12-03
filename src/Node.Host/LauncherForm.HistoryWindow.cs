@@ -57,9 +57,14 @@ internal sealed partial class LauncherForm
         }
         private async Task ExportAsync()
         {
-            if(selected is null||selected.State=="Running")return;using var picker=new SaveFileDialog{Filter="TXT|*.txt",FileName="历史-账号密码-"+Path.GetFileNameWithoutExtension(selected.Name)+".txt",DefaultExt="txt",AddExtension=true};if(picker.ShowDialog(this)!=DialogResult.OK)return;
+            if(selected is null||selected.State=="Running")return;
+            var exportCategory=FileCategories[Math.Max(0,category.SelectedIndex)];
+            var exportRows=exportCategory=="all"?selected.RowsCommitted:selected.Counts.GetValueOrDefault(exportCategory);
+            var categoryName=exportCategory=="all"?"全部行":FileStatus(exportCategory);
+            var exportTime=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd_HH-mm-ss",System.Globalization.CultureInfo.InvariantCulture);
+            using var picker=new SaveFileDialog{Filter="TXT|*.txt",FileName=$"{exportTime}_{categoryName}({exportRows.ToString(System.Globalization.CultureInfo.InvariantCulture)})_账号密码.txt",DefaultExt="txt",AddExtension=true};if(picker.ShowDialog(this)!=DialogResult.OK)return;
             if(items.Any(x=>string.Equals(Path.GetFullPath(picker.FileName),Path.GetFullPath(x.SourcePath),StringComparison.OrdinalIgnoreCase))){summary.Text="不能覆盖原始TXT。";return;}
-            export.Enabled=false;try{var job=await host.ApiAsync<FileExportView>($"/files/{selected.Id}/exports?category={FileCategories[Math.Max(0,category.SelectedIndex)]}&format=accountPassword",HttpMethod.Post);while(job?.State=="Running"){await Task.Delay(300);job=await host.ApiAsync<FileExportView>("/file-exports/"+job.Id);}if(job?.State!="Completed")throw new IOException(job?.Error??"导出未完成");var ticket=await host.ApiAsync<System.Text.Json.JsonElement>("/file-exports/"+job.Id+"/download-ticket",HttpMethod.Post);using var response=await host.http.GetAsync(host.baseUrl+ticket.GetProperty("url").GetString(),HttpCompletionOption.ResponseHeadersRead);response.EnsureSuccessStatusCode();await using var input=await response.Content.ReadAsStreamAsync();await using var output=File.Create(picker.FileName);await input.CopyToAsync(output);if(!IsDisposed)summary.Text+="\n导出完成。";}
+            export.Enabled=false;try{var job=await host.ApiAsync<FileExportView>($"/files/{selected.Id}/exports?category={exportCategory}&format=accountPassword",HttpMethod.Post);while(job?.State=="Running"){await Task.Delay(300);job=await host.ApiAsync<FileExportView>("/file-exports/"+job.Id);}if(job?.State!="Completed")throw new IOException(job?.Error??"导出未完成");var ticket=await host.ApiAsync<System.Text.Json.JsonElement>("/file-exports/"+job.Id+"/download-ticket",HttpMethod.Post);using var response=await host.http.GetAsync(host.baseUrl+ticket.GetProperty("url").GetString(),HttpCompletionOption.ResponseHeadersRead);response.EnsureSuccessStatusCode();await using var input=await response.Content.ReadAsStreamAsync();await using var output=File.Create(picker.FileName);await input.CopyToAsync(output);if(!IsDisposed)summary.Text+="\n导出完成。";}
             catch(Exception error){if(!IsDisposed)summary.Text+="\n导出未完成："+(error is IOException?DisplayText(error.Message):"请检查源TXT、后台或目标权限。");}finally{if(!IsDisposed)export.Enabled=true;}
         }
         internal object Contract(string? screenshot)
