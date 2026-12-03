@@ -11,6 +11,7 @@ namespace Node.Engine;
 /// <summary>Generic TXT I/O lab. Lines are DATA, never proxy endpoints or account checks.</summary>
 public sealed partial class DataFileWorkspace : IDisposable
 {
+    private const int LiveResultCapacity=100;
     public const int ChunkBytes = 4 * 1024 * 1024, MaximumLineBytes = 1024 * 1024;
     public const long MaximumFileBytes = 16L * 1024 * 1024 * 1024;
     public static readonly string[] Categories = ["Parsed", "Empty", "InvalidUtf8", "TooLong", "PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked", "TwoFactor", "NotExists", "Timeout", "Other", "Skipped"];
@@ -263,6 +264,7 @@ public sealed partial class DataFileWorkspace : IDisposable
     {
         Category(category); if (page < 1 || size is < 1 or > 500) throw new ArgumentException("Invalid page.");
         var clock = Stopwatch.StartNew(); var job = Find(owner, id); var view = Get(owner, id); VerifySource(job);
+        if(view.State=="Running")return LivePage(owner,id,job,view,category,page,size,clock);
         var total = category == "all" ? view.RowsCommitted : view.Counts.GetValueOrDefault(category); var skip = checked((page - 1) * size); var result = new List<DataFileRow>();
         if (skip >= total) return new() { Total = total, Page = page, PageSize = size, QueryMs = clock.Elapsed.TotalMilliseconds };
         using var records = new FileStream(Path.Combine(job.Folder, "rows.bin"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
@@ -290,6 +292,30 @@ public sealed partial class DataFileWorkspace : IDisposable
         if(view.VerificationEvidenceVersion>0)VerificationEvidenceStore.Attach(job.Folder,result);
         var firstPhysicalLine=Math.Max(1,view.StartRow);for(var i=0;i<result.Count;i++)result[i]=result[i] with{LineNumber=firstPhysicalLine+result[i].LineNumber-1};
         return new() { Total = total, Page = page, PageSize = size, Rows = result, QueryMs = clock.Elapsed.TotalMilliseconds };
+    }
+    private DataFilePage LivePage(string owner,string id,Job job,DataFileView view,string category,long page,int size,Stopwatch clock)
+    {
+        MockLine[] snapshot;
+        lock(sync)snapshot=job.LiveResults.Where(item=>category=="all"||Categories[item.Status]==category).TakeLast(Math.Min(size,LiveResultCapacity)).ToArray();
+        if(page!=1)return new(){Total=snapshot.Length,Page=page,PageSize=size,LiveCache=true,LiveCapacity=LiveResultCapacity,ReturnedTotal=view.RowsFinished,QueryMs=clock.Elapsed.TotalMilliseconds};
+        var rows=new List<DataFileRow>(snapshot.Length);var proxyIds=new List<int>(snapshot.Length);var deviceIds=new List<int>(snapshot.Length);var preview=new byte[1024];
+        using var source=new FileStream(job.SourcePath,FileMode.Open,FileAccess.Read,FileShare.Read);
+        foreach(var item in snapshot)
+        {
+            source.Position=item.Offset;var take=(int)Math.Min(item.Length,preview.Length);if(take>0)source.ReadExactly(preview.AsSpan(0,take));
+            var bomSkip=item.Row==1&&take>=3&&preview[0]==239&&preview[1]==187&&preview[2]==191?3:0;var account="";var password="";
+            if(AccountPasswordFormat.TrySplit(preview.AsSpan(bomSkip,take-bomSkip),out var separator,out var delimiter)){account=Encoding.UTF8.GetString(preview,bomSkip,separator);password=Encoding.UTF8.GetString(preview,bomSkip+separator+delimiter,take-bomSkip-separator-delimiter);}else account=Encoding.UTF8.GetString(preview,bomSkip,take-bomSkip);
+            var evidence=item.Evidence;var reason=evidence?.Reason??MockDetail(item.Reason);var timeout=evidence?.TimeoutDetail??(item.Status==10?MockDetail(item.Reason):"");
+            rows.Add(new(){Account=account,Password=password,HttpStatus=evidence?.HttpStatus,HttpIsSimulated=evidence?.IsSimulated??false,BusinessCode=evidence?.BusinessCode??"",WebReview=evidence?.WebReview??"未执行",Reason=reason,TimeoutDetail=timeout,VerificationElapsedMs=(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),SrpComputeMicroseconds=item.SrpComputeMicroseconds,TimeoutCount=item.TimeoutCount,DeviceUsed=item.DeviceUsed,DeviceMaxUses=item.DeviceLimit,LineNumber=item.Row,Status=Categories[item.Status],ByteOffset=item.Offset,ByteLength=item.Length,Detail=reason,Preview=Encoding.UTF8.GetString(preview,0,take).TrimStart('\uFEFF'),Truncated=item.Length>take});
+            proxyIds.Add(item.ProxyIndex);deviceIds.Add(item.DeviceIndex);
+        }
+        var addresses=history.ProxyAddresses(owner,id,proxyIds);var devices=history.DeviceDetails(owner,id,deviceIds);
+        for(var i=0;i<rows.Count;i++)
+        {
+            if(proxyIds[i]>0)rows[i]=rows[i] with{ProxyAddress=addresses.GetValueOrDefault(proxyIds[i],"")};
+            if(deviceIds[i]>0&&devices.TryGetValue(deviceIds[i],out var device))rows[i]=rows[i] with{DeviceId=device.Id,DeviceModel=device.Model,DeviceOsVersion=device.OsVersion};
+        }
+        return new(){Total=snapshot.Length,Page=1,PageSize=size,Rows=rows,LiveCache=true,LiveCapacity=LiveResultCapacity,ReturnedTotal=view.RowsFinished,QueryMs=clock.Elapsed.TotalMilliseconds};
     }
     public async Task<long> ExportAsync(string owner, string id, string category, Stream output, CancellationToken token, Action<long, long>? progress = null)
     {
@@ -338,7 +364,7 @@ public sealed partial class DataFileWorkspace : IDisposable
         public string Owner = "", Folder = "", SourcePath = ""; public long ModifiedTicks;public TaskCompletionSource? PauseSignal;
         public DevicePool? Devices;public DevicePoolSnapshot? DeviceBaseline;public long DeviceUses;
         public ExpiringProxyPool? LivePool;public Func<CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? Refill;
-        public Job? PreflightSource;public List<ProxyPoolNode> ProxyNodes = []; public DataFileView View = new(); public CancellationTokenSource? Cancellation;
+        public Job? PreflightSource;public List<ProxyPoolNode> ProxyNodes = [];public Queue<MockLine> LiveResults=[]; public DataFileView View = new(); public CancellationTokenSource? Cancellation;
     }
     private sealed record Persisted { public FileSimulationRequest? Options{get;init;} public string Owner{get;init;}="";public List<ProxyPoolNode> ProxyNodes { get; init; } = []; public DataFileView View { get; init; } = new(); public string SourcePath { get; init; } = ""; public long ModifiedTicks { get; init; } }
 }

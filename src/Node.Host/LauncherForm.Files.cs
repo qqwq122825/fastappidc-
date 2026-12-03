@@ -117,7 +117,7 @@ internal sealed partial class LauncherForm
                 :FilePhaseText(view);
             fileSimulate.Enabled = !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && view.State != "Running";
             cancelBatch.Enabled = activeExportId.Length > 0 || (!fileExporting && view.State == "Running"); fileExport.Enabled = !fileInputFailed && !fileExporting && view.State != "Running" && view.RowsCommitted > 0;
-            var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)]; var stamp = $"{view.Id}/{view.RowsCommitted}/{dataPage}/{category}";
+            var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)]; var stamp = $"{view.Id}/{view.State}/{view.RowsCommitted}/{view.RowsFinished}/{dataPage}/{category}";
             if (stamp != fileRowsStamp)
             {
                 var requestedPage = dataPage;
@@ -125,7 +125,10 @@ internal sealed partial class LauncherForm
                 if (page is null || expected != baseUrl || inputEpoch!=fileSelectionEpoch || requestedPage != dataPage || !dataResultsView || IsDisposed || Disposing) return;
                 fileGrid.Rows.Clear();
                 foreach (var row in page.Rows) fileGrid.Rows.Add(FileCells(row));
-                var pages = Math.Max(1, (page.Total + 99) / 100); filePageInfo.Text = $"第 {dataPage:N0}/{pages:N0} 页 · {page.Total:N0} 行 · 查询 {page.QueryMs:N1}ms"; filePrevious.Enabled = dataPage > 1; fileNext.Enabled = dataPage < pages; fileRowsStamp = stamp;
+                var pages = Math.Max(1, (page.Total + 99) / 100);
+                if(page.LiveCache){dataPage=1;filePageInfo.Text=$"实时缓存 {page.Total:N0}/{page.LiveCapacity:N0} 条 · 累计返回 {page.ReturnedTotal:N0} · 查询 {page.QueryMs:N1}ms";filePrevious.Enabled=fileNext.Enabled=false;}
+                else{filePageInfo.Text = $"第 {dataPage:N0}/{pages:N0} 页 · {page.Total:N0} 行 · 查询 {page.QueryMs:N1}ms"; filePrevious.Enabled = dataPage > 1; fileNext.Enabled = dataPage < pages;}
+                fileRowsStamp = stamp;
             }
         }
         catch { /* File cache failures do not disturb the independent proxy task/UI. */ }

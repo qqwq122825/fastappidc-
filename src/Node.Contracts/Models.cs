@@ -78,7 +78,7 @@ public sealed record CpuResult
 
 public sealed record HealthInfo
 {
-    public const string CurrentBuild="20261203-python-cache-r16";
+    public const string CurrentBuild="20261203-live-results-cache-r17";
     public string BuildId {get;init;}=CurrentBuild;
     public int Pid { get; init; }
     public string Version { get; init; } = "0.1.0";

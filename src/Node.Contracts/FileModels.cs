@@ -181,6 +181,9 @@ public sealed record DataFilePage
     public long Page { get; init; }
     public int PageSize { get; init; }
     public double QueryMs { get; init; }
+    public bool LiveCache { get; init; }
+    public int LiveCapacity { get; init; }
+    public long ReturnedTotal { get; init; }
     public List<DataFileRow> Rows { get; init; } = [];
 }
 

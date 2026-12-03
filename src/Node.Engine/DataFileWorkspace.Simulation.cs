@@ -750,14 +750,18 @@ public sealed partial class DataFileWorkspace
                     var issue=result.Status is 10 or 11
                         ?Categories[result.Status]+"："+(result.Evidence?.Reason??MockDetail(result.Reason))
                         :"";
-                    lock(sync)if(job.View.State=="Running")job.View=job.View with
+                    lock(sync)if(job.View.State=="Running")
                     {
-                        RowsFinished=returned,
-                        ResultsAwaitingCommit=Math.Max(0,returned-rows),
-                        Counts=Categories.Select((c,i)=>(c,i)).ToDictionary(p=>p.c,p=>Volatile.Read(ref liveCounts[p.i])),
-                        LatestIssueRow=issue.Length==0?job.View.LatestIssueRow:result.Row,
-                        LatestIssue=issue.Length==0?job.View.LatestIssue:issue
-                    };
+                        job.LiveResults.Enqueue(result);while(job.LiveResults.Count>LiveResultCapacity)job.LiveResults.Dequeue();
+                        job.View=job.View with
+                        {
+                            RowsFinished=returned,
+                            ResultsAwaitingCommit=Math.Max(0,returned-rows),
+                            Counts=Categories.Select((c,i)=>(c,i)).ToDictionary(p=>p.c,p=>Volatile.Read(ref liveCounts[p.i])),
+                            LatestIssueRow=issue.Length==0?job.View.LatestIssueRow:result.Row,
+                            LatestIssue=issue.Length==0?job.View.LatestIssue:issue
+                        };
+                    }
                     await WaitForResumeAsync(job,token);
                     waiting.Add(result.Row, result); reorderPeak = Math.Max(reorderPeak, waiting.Count);
                     while (waiting.Remove(nextPhysicalRow, out var item))

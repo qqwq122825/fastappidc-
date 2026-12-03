@@ -26,7 +26,11 @@ internal static class DevicePoolTests
         });
         yield return ("Out-of-order completions publish immediately while ordered persistence catches up",async()=>
         {
-            var dir=DirectoryFor();var source=Path.Combine(dir,"synthetic.txt");await File.WriteAllTextAsync(source,"first----MockOnly\nsecond----MockOnly\nthird----MockOnly");var verifier=new OutOfOrderVerifier();using var lab=new DataFileWorkspace(Path.Combine(dir,"data"),new Registrar(),verifier);var ready=lab.StartLocal("self",source,true);var live=lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=3,DelayMs=1,ValidateRowFormat=false});await Until(()=>lab.Get("self",live.Id).RowsFinished>=2);var view=lab.Get("self",live.Id);Check(view.State=="Running"&&view.RowsFinished>=2&&view.RowsCommitted==0&&view.ResultsAwaitingCommit>=2,"two returned workers are visible without waiting for slow physical row one");Check(view.Counts["PasswordCorrect"]==view.RowsFinished&&view.Counts.Values.Sum()==view.RowsFinished,"live categories must advance with completed workers, not the ordered disk prefix");var done=await Wait(lab,live.Id);Check(done.State=="Completed"&&done.RowsFinished==3&&done.RowsCommitted==3&&done.ResultsAwaitingCommit==0,"ordered durable prefix catches up without blocking worker reuse");
+            var dir=DirectoryFor();var source=Path.Combine(dir,"synthetic.txt");await File.WriteAllTextAsync(source,"first----MockOnly\nsecond----MockOnly\nthird----MockOnly");var verifier=new OutOfOrderVerifier();using var lab=new DataFileWorkspace(Path.Combine(dir,"data"),new Registrar(),verifier);var ready=lab.StartLocal("self",source,true);var live=lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=3,DelayMs=1,ValidateRowFormat=false});await Until(()=>lab.Get("self",live.Id).RowsFinished>=2);var view=lab.Get("self",live.Id);Check(view.State=="Running"&&view.RowsFinished>=2&&view.RowsCommitted==0&&view.ResultsAwaitingCommit>=2,"two returned workers are visible without waiting for slow physical row one");Check(view.Counts["PasswordCorrect"]==view.RowsFinished&&view.Counts.Values.Sum()==view.RowsFinished,"live categories must advance with completed workers, not the ordered disk prefix");var preview=lab.Page("self",live.Id,"all",1,100);Check(preview.LiveCache&&preview.Rows.Count==2&&preview.Rows.All(row=>row.LineNumber is 2 or 3),"returned rows were not visible in the live table cache");var done=await Wait(lab,live.Id);Check(done.State=="Completed"&&done.RowsFinished==3&&done.RowsCommitted==3&&done.ResultsAwaitingCommit==0,"ordered durable prefix catches up without blocking worker reuse");
+        });
+        yield return ("Running table keeps the latest100 returned rows before ordered commit",async()=>
+        {
+            var dir=DirectoryFor();var source=Path.Combine(dir,"live100.txt");await File.WriteAllTextAsync(source,string.Join('\n',Enumerable.Range(1,150).Select(i=>$"account{i}----MockOnly{i}")));var verifier=new BoundedLiveVerifier();using var lab=new DataFileWorkspace(Path.Combine(dir,"data"),new Registrar(),verifier);var ready=lab.StartLocal("self",source,true);var live=lab.StartSimulation("self",ready.Id,new(){Concurrency=150,DelayMs=1,ValidateRowFormat=false});await Until(()=>lab.Get("self",live.Id).RowsFinished>=149);var view=lab.Get("self",live.Id);var page=lab.Page("self",live.Id,"all",1,100);Check(view.RowsCommitted==0&&view.ResultsAwaitingCommit==149,"fixture must still wait for physical row1");Check(page.LiveCache&&page.LiveCapacity==100&&page.Total==100&&page.Rows.Count==100&&page.ReturnedTotal==149,"live cache is not exactly100 rows");Check(page.Rows.All(row=>row.LineNumber is >=2 and <=150)&&page.Rows.Select(row=>row.LineNumber).Distinct().Count()==100,"live cache contains invalid or duplicate returned rows");verifier.ReleaseFirst.TrySetResult();var done=await Wait(lab,live.Id);var durable=lab.Page("self",done.Id,"all",1,100);Check(done.State=="Completed"&&!durable.LiveCache&&durable.Rows.Count==100&&durable.Rows[0].LineNumber==1,"terminal task did not switch back to durable paging");
         });
         yield return ("Pause keeps device; cancellation during verifier returns used device without reset",async()=>
         {
@@ -85,6 +89,15 @@ internal static class DevicePoolTests
         public async Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
         {
             await Task.Delay(request.Record.LineNumber==1?700:20,token);Interlocked.Increment(ref Completed);return new(AccountOutcome.PasswordCorrect,false,new VerificationEvidence(200,"TEST_OK","未执行","fixture"));
+        }
+    }
+    private sealed class BoundedLiveVerifier:IAccountVerifier
+    {
+        public TaskCompletionSource ReleaseFirst {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
+        {
+            if(request.Record.LineNumber==1)await ReleaseFirst.Task.WaitAsync(token);else await Task.Delay(5,token);
+            return new(AccountOutcome.PasswordCorrect,false,new VerificationEvidence(200,"LIVE_CACHE","未执行","live cache fixture"));
         }
     }
 }
