@@ -19,8 +19,8 @@ internal sealed partial class LauncherForm
     private readonly NumericUpDown startRow=new(){Minimum=0,Maximum=int.MaxValue,Value=0,Width=120,AccessibleName="从第几个开始（0=第1个）"};
     private readonly CheckBox publicHeadersThroughProxy=new(){Text="公共头走代理",AutoSize=true,Checked=true};
     private readonly NumericUpDown publicHeaderReuse=new(){Minimum=1,Maximum=1000000,Value=15,Width=120,AccessibleName="公共头使用次数"};
-    private readonly NumericUpDown deviceMaxUses=new(){Minimum=1,Maximum=int.MaxValue,Value=15,Width=120,AccessibleName="设备次数"};
-    private readonly NumericUpDown deviceCooldownSeconds=new(){Minimum=0,Maximum=3600,Value=3,Width=120,AccessibleName="设备冷却 / 秒（0关闭）"};
+    private readonly NumericUpDown deviceMaxUses=new(){Minimum=1,Maximum=int.MaxValue,Value=100,Width=120,AccessibleName="设备次数"};
+    private readonly NumericUpDown deviceCooldownSeconds=new(){Minimum=0,Maximum=3600,Value=0,Width=120,AccessibleName="设备冷却 / 秒（0关闭）"};
     private readonly CheckBox skipAfterAccountSuccess = new() { Text = "成功账号自动跳过", AutoSize = true, Checked = false };
     private readonly CheckBox verifyWeb = new() { Text = "Web复核（默认关闭；优先SPD分类）", AutoSize = true, Checked = false };
     private bool fileStarting;

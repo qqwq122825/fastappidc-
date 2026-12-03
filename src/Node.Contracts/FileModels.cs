@@ -194,8 +194,8 @@ public sealed record FileSimulationRequest
     public bool SkipAfterAccountSuccess { get; init; }
     // Main UIs always enable this. False preserves low-level legacy I/O fixtures.
     public bool UseDevicePool { get; init; }
-    public int DeviceMaxUses { get; init; } = 15;
-    public int DeviceCooldownSeconds { get; init; } = 3;
+    public int DeviceMaxUses { get; init; } = 100;
+    public int DeviceCooldownSeconds { get; init; } = 0;
     public bool DebugMode { get; init; }
     // SPD is the default classifier. Enable only for an explicit secondaryAuth/repair Web review.
     public bool VerifyWeb { get; init; }
