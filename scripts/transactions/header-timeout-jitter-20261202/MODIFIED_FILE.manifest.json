@@ -1,17 +1,18 @@
 {
   "role": "MODIFIED_FILE",
   "canonicalRoot": "D:/c#gsa",
-  "pristineBaselineCommit": "765edf2c8f2f9b36c9bc10e62b8d5895e12b153c",
-  "behaviorBaselineCommit": "318acce",
-  "modifiedCommit": "31191e27e472eba0dbb8cf03a0e8d9c76ca90025",
-  "buildId": "20261202-large-total-continuity-r14",
-  "mechanism": "Background preflight count and validation are independent but the validation view inherits and continuously mirrors the greatest preflight row count; StartRow selects the first physical account (0=>1), partial totals remain marked +, and transient backend polling failures retry without stopping the task.",
-  "changedBranch": "DataFileWorkspace.StartSimulation -> Job.PreflightSource -> RunSimulationAsync.PublishPreflightProgress; native/web partial-total rendering; LauncherForm long-operation timeout and activity retry",
+  "pristineBaselineCommit": "8906a86d6e1d5106081bd77d3f1f1eea6a34321a",
+  "behaviorBaselineCommit": "8906a86",
+  "modifiedCommit": "2703fe7e1aae2026fee1ee230144d2c7de0b53fb",
+  "buildId": "20261203-python-cache-r16",
+  "mechanism": "Worker supervisor restarts ordinary proxy/403/Anisette/header/device-preparation failures until explicit cancellation; healthy SOCKS5 rotation updates the bound route without discarding the valid public-header generation; new file selection resets device use to100.",
+  "changedBranch": "DataFileWorkspace.Simulation PreparedWorker/RotateProxyAsync/AlignDeviceRoute; IDeviceRegistrar.MoveProxyAsync; AppleDeviceContext.MoveProxyAsync; DevicePool cross-route compatibility; native/web new-file defaults and running retry status",
   "acceptance": {
-    "baseline": "PRELOADED=500000 STARTED=0 PRESERVED=False",
-    "modified": "PRELOADED=500000 STARTED=700000 PRESERVED=True",
-    "rollback": "PRELOADED=500000 STARTED=0 PRESERVED=False",
-    "tests": "148/148",
+    "baseline": "all six R16 probe switches false",
+    "modified": "all six R16 probe switches true",
+    "rollback": "exact baseline hash and all six switches false",
+    "reapplied": "exact modified hash and all six switches true",
+    "tests": "152/152",
     "package": "PASS",
     "standaloneSmoke": "PASS"
   },
@@ -25,157 +26,99 @@
     {
       "role": "DIFF_FILE",
       "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\DIFF_FILE.patch.gz",
-      "sha256": "480e06995e3f0199b29651120068507c6362df2aac8b622c0a4b108a93c3a2ce",
-      "bytes": 21853
+      "sha256": "df4164b4960d3f077bf936288cd3b5be5736e2312de7733660e4a79d7658f6c9",
+      "bytes": 21067
     },
     {
       "role": "VERIFICATION",
       "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\VERIFICATION.txt",
-      "sha256": "914febc0deedae8131b0ee463dfb116696c805a4e9b6aa69d93acf532e74b265",
-      "bytes": 73609
+      "sha256": "34e4776089729ab17349038425e8c261cce899aaf5039b53a06d8a3859bd4323",
+      "bytes": 79887
     },
     {
       "role": "ROLLBACK",
       "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\ROLLBACK.sh",
-      "sha256": "349f79fdf9ebe8236b64a4c2b52be7126e77f19a2dbc5132cb4e1a36254fe348",
-      "bytes": 506
+      "sha256": "0bc570fd6fddac47c892b8ec398f9def5544effe49ee78e05762bded6c29f4b7",
+      "bytes": 1005
     }
   ],
   "package": {
-    "path": "D:\\c#gsa\\dist\\NodeController.device-pool.exe",
-    "sha256": "940fc32525c3f5302d2a14eab16d7a547224f4880507f993f8ed492c52332726",
-    "bytes": 65546844
+    "path": "D:/c#gsa/dist/NodeController.device-pool.exe",
+    "sha256": "627f1daefd010f2c4b3b036ea0edee8c9d01f57339f8c789afca8ee5884ca5c6",
+    "bytes": 65551032,
+    "zipPath": "D:/c#gsa/artifacts/NodeController-server-win-x64.zip",
+    "zipSha256": "1c83f62f0ab73e1a69bf5d5adb545f302f817c916cbe1515ecf7b0370589ce1d"
   },
   "sourceFiles": [
     {
-      "path": "src/Node.Contracts/FileModels.cs",
-      "sha256": "d3f9d6c55f99db2d40672dbd256c6524072b55654b80d53ed20043a93d011a30",
-      "bytes": 12392
+      "path": "scripts/Package-Server.ps1",
+      "sha256": "4c9e4054c11850db3d5c31aa0620ca8af844d17d6014dc8b5891360e006c5bed",
+      "bytes": 17189
     },
     {
       "path": "src/Node.Contracts/Models.cs",
-      "sha256": "04c46bd72e764a0f327e5cd5e1eef2e9f7b41fd11a6835ff509f5753c8d17a10",
-      "bytes": 5204
-    },
-    {
-      "path": "src/Node.Engine/Apple/AppleAnisette.cs",
-      "sha256": "1ab0697a077a54b38326f5b9cb48eb8d0deaaf80082a6b45bbe65a5ae2500f41",
-      "bytes": 18643
+      "sha256": "7465e6bbdabd3d05c362df10c9929c5be90bf1022efae8333494d2bcd0731dd7",
+      "bytes": 5194
     },
     {
       "path": "src/Node.Engine/Apple/AppleDeviceRegistrar.cs",
-      "sha256": "68318c4cbfce3a8fb1d5fedff824444049afe9a61c662cbf5e511a51eb94ce45",
-      "bytes": 6259
+      "sha256": "69cf591b7f2df5a73659f53405fa4d478a1bde616ce59d0bf9dc8c5b41303a55",
+      "bytes": 6704
     },
     {
       "path": "src/Node.Engine/Apple/AppleGsaVerifier.cs",
-      "sha256": "7cd17f29dc4963e44704239ad814b380027dea3414ce1f8b8d41dcc08a8b46cb",
-      "bytes": 15002
-    },
-    {
-      "path": "src/Node.Engine/Apple/AppleIdmsaVerifier.cs",
-      "sha256": "938e71ca1eae727036cbaa086d7b068927e596288cf0c17183ec74488117dd22",
-      "bytes": 16254
-    },
-    {
-      "path": "src/Node.Engine/Apple/AppleSettings.cs",
-      "sha256": "8e1e0befd49d488c8a15e87c6018551f4189936d33026e41a2033bd0e433941f",
-      "bytes": 14962
-    },
-    {
-      "path": "src/Node.Engine/Apple/AppleSpdInspector.cs",
-      "sha256": "7c3a37d03655b3fa3c11792cbcbe7fc8da49deefc471a739437c4d821db646b3",
-      "bytes": 5529
-    },
-    {
-      "path": "src/Node.Engine/Apple/AppleSrp.cs",
-      "sha256": "fc8843dbe7aca06747c807e5754712d5fa64dca2a2deffd5bba43a30d72399e7",
-      "bytes": 9615
+      "sha256": "06b1f9c61e4a1ca6ab349d1c6ace5ed640fe099507647000f087b8d358969471",
+      "bytes": 16707
     },
     {
       "path": "src/Node.Engine/DataFileWorkspace.Simulation.cs",
-      "sha256": "f9aa13d431558e338af641ef27e954c6a6111bdf5e65dd43200747794a030571",
-      "bytes": 69218
+      "sha256": "8b2ce6b49c5545a21c70c9ec2bdd3681e940322d10193e9e96a880096a3978f5",
+      "bytes": 73085
     },
     {
-      "path": "src/Node.Engine/DataFileWorkspace.cs",
-      "sha256": "8d528b98fa1f695aefe2fc0a2cd220fefd5309e809072ab3a2e857648290e773",
-      "bytes": 29647
+      "path": "src/Node.Engine/Verification/DevicePool.cs",
+      "sha256": "544ec0bd688e91ddd3c26ad873e805db0806e57a377f6335380d97eff91a6a2c",
+      "bytes": 8534
     },
     {
-      "path": "src/Node.Engine/Verification/RequestStageRunner.cs",
-      "sha256": "cce18cbaeb2ac9f5e53afe0a5f4a1998617ea08c6c00f9a63c4f8a031eff30de",
-      "bytes": 4176
+      "path": "src/Node.Engine/Verification/VerificationContracts.cs",
+      "sha256": "473794e756bf792d30212e2a27a2707f0247d5eb4bf9bb8ab0aefa04ec357fa0",
+      "bytes": 4967
+    },
+    {
+      "path": "src/Node.Host/LauncherForm.DevicePreview.cs",
+      "sha256": "7d83f0c0ee4124a6a9d09edcb411f003d484cb31a14cfc235f40cf2b57e26d53",
+      "bytes": 1481
     },
     {
       "path": "src/Node.Host/LauncherForm.Files.cs",
-      "sha256": "b21277a2bfabd8d62848d43ed577c44bb085e2b9d6531531c76cab6f2156ae69",
-      "bytes": 16940
-    },
-    {
-      "path": "src/Node.Host/LauncherForm.Results.cs",
-      "sha256": "ff9139af9c96194e74e0eba6d1d8c88d2b4b1ffec9d4165cf33c879444069e67",
-      "bytes": 17178
-    },
-    {
-      "path": "src/Node.Host/LauncherForm.cs",
-      "sha256": "4f61feebb633e3a7e2121ec335d73d71f5cb38a1e3a750345e1c4afc87e7d9fa",
-      "bytes": 27480
-    },
-    {
-      "path": "src/Node.Host/ProxyApiSettingsStore.cs",
-      "sha256": "cee2fe8a3006deb53c0dce5509ce7e58f3c63f7af1a5a41dd6839deae2a5d6e5",
-      "bytes": 4443
+      "sha256": "69d3759e04bf23ef4170c0fbc5e7c29bbe91b28ba314167b820d57cb50eb7e29",
+      "bytes": 17615
     },
     {
       "path": "src/Node.Host/wwwroot/file-io.js",
-      "sha256": "7930f6fa7f0cf1af1ef3fc249d379467854b474c088e74a4e77ee9b63084f87a",
-      "bytes": 25376
+      "sha256": "1f58082d4a5192458e5d396314b1b3e7d0f5742828ba34869c210a0862e31dfc",
+      "bytes": 25830
     },
     {
       "path": "src/Node.Host/wwwroot/index.html",
-      "sha256": "de8263be11462255d88b3f6d2c39dec0b0e627a7517bb69a4f24986b8ab6d891",
-      "bytes": 23997
-    },
-    {
-      "path": "src/Node.Probes/ProxyPoolService.cs",
-      "sha256": "bbb3576f563c52636c440b07cb284d2a8a9519e9be7680707b4fdb3cc4bedc2e",
-      "bytes": 10756
-    },
-    {
-      "path": "tests/Node.Tests/AppleProtocolTests.cs",
-      "sha256": "8fdfaca4ce774be845c3964df685942aaec58c836810284958ecc103fb1f1f33",
-      "bytes": 30051
-    },
-    {
-      "path": "tests/Node.Tests/DeviceInventoryTests.cs",
-      "sha256": "c35d6c6acda1855c8c9a561be10da1a5f7a41fc61614eb896a8e59ab39f9bb4b",
-      "bytes": 15002
-    },
-    {
-      "path": "tests/Node.Tests/DevicePoolTests.cs",
-      "sha256": "4e8953b00bd10614980c565aecdb03ed6348dd27e09fc9961dfb091e0f35d61c",
-      "bytes": 19937
+      "sha256": "19360e60c82015eae00b225b223938d19076e623614b4d83436cafeeb9d29efe",
+      "bytes": 24130
     },
     {
       "path": "tests/Node.Tests/Program.cs",
-      "sha256": "a021da5c7dfbaaf7413c40b9639f95c67dec4ed933902f0284da2cc320f9fec1",
-      "bytes": 90349
+      "sha256": "b7498a90cceaefeec29bfa3505cf301b4268dd3388a0b17aa98fa19cd92c8c16",
+      "bytes": 90612
     },
     {
       "path": "tests/Node.Tests/ProxyArchitectureTests.cs",
-      "sha256": "dcf430b16f472efa7b2724383ddcef1ecce8ffac55fbbc0fba04422a16c57e53",
-      "bytes": 19174
+      "sha256": "57187eb7cb2af086b08824e5b5bf72baa68a365bb9997ab9101b6f532c7ed822",
+      "bytes": 21880
     },
     {
       "path": "tests/Node.Tests/RequestStageTests.cs",
-      "sha256": "5b945bcfdbd3c55d160db1af3634765b3a09faf09192f245df0973077ea099d0",
-      "bytes": 7966
-    },
-    {
-      "path": "tests/Node.Tests/WebReviewTests.cs",
-      "sha256": "92bbae3665acf266b56625efc82f1f6f5e25e1f6721ae7faa5cd9c59edeae1bb",
-      "bytes": 11336
+      "sha256": "0106bc914290e82025ce5d518d02dc27f86b99557076eff38f7749f930cb2151",
+      "bytes": 9767
     }
   ],
   "supplementalRevisions": [
@@ -295,5 +238,25 @@
     "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\PROBE.ps1",
     "sha256": "b535c4ac5b39ba091a43f31af728cc26d674b848ca2fa37b37ef52f1442a7757",
     "bytes": 1225
-  }
+  },
+  "history": [
+    {
+      "modifiedCommit": "31191e27e472eba0dbb8cf03a0e8d9c76ca90025",
+      "buildId": "20261202-large-total-continuity-r14",
+      "mechanism": "Background preflight count and validation are independent but the validation view inherits and continuously mirrors the greatest preflight row count; StartRow selects the first physical account (0=>1), partial totals remain marked +, and transient backend polling failures retry without stopping the task.",
+      "acceptance": {
+        "baseline": "PRELOADED=500000 STARTED=0 PRESERVED=False",
+        "modified": "PRELOADED=500000 STARTED=700000 PRESERVED=True",
+        "rollback": "PRELOADED=500000 STARTED=0 PRESERVED=False",
+        "tests": "148/148",
+        "package": "PASS",
+        "standaloneSmoke": "PASS"
+      },
+      "package": {
+        "path": "D:\\c#gsa\\dist\\NodeController.device-pool.exe",
+        "sha256": "940fc32525c3f5302d2a14eab16d7a547224f4880507f993f8ed492c52332726",
+        "bytes": 65546844
+      }
+    }
+  ]
 }

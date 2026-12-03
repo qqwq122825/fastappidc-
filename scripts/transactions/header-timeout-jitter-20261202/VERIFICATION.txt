@@ -942,3 +942,76 @@ CORRECTED_ERRORS_RETAINED
 2. First test run after live counters: 149/151, exit1. Causes: old cooldown test relied on prior default3; live fixture reused the same device ID and serialized workers. Corrected with explicit3-second test input and unique fixture device IDs; rerun 151/151 exit0.
 3. First rollback invocation resolved Windows WSL bash and did not apply the patch. Corrected to C:\Program Files\Git\bin\bash.exe; ROLLBACK_OK observed.
 4. Forward reapply without whitespace flags failed on CRLF working-copy context, git apply exit1. Corrected with the same --ignore-space-change --ignore-whitespace policy as rollback; reapplied tree exactly matched modified tree.
+
+R16_PYTHON_CACHE_AND_NEVER_STOP_TRANSACTION
+DATE=2026-12-03 Asia/Shanghai
+ACTIVE_OBJECT=D:/c#gsa
+BASELINE_COMMIT=8906a86d6e1d5106081bd77d3f1f1eea6a34321a
+MODIFIED_COMMIT=2703fe7e1aae2026fee1ee230144d2c7de0b53fb
+BUILD_ID=20261203-python-cache-r16
+
+GOAL
+Match D:/fastappid3's worker-owned public-header cache behavior while making the governing rule explicit: ordinary SOCKS5, HTTP403, Anisette, public-header and device-preparation failures restart only the affected Worker and never terminate the task. Only explicit user cancellation ends an otherwise retrying task.
+
+OBSERVED_PERFORMANCE_DIAGNOSIS
+SCREENSHOT=400 configured/400 leased; active GSA/init=206, public-header/get_headers=122, GSA/complete=13; CPU1.47%; cumulative26.2 rows/s.
+OBSERVED_BEHAVIOR=the workers were running, but at least328 were waiting in the two named remote network stages. 400/26.2 is about15.3 seconds of end-to-end occupied worker time per returned row. The displayed per-row7s verification time excludes preparation/header/route work.
+ROOT_MECHANISM=the C# healthy route rotated after6 accounts and force-refreshed public headers even though the header reuse setting was15; idle proxy-bound devices were also rejected when the next healthy SOCKS5 address differed.
+CHANGE=healthy EntryUseLimit rotation now updates the device's current SOCKS5 route without refreshing its still-valid header generation; expiry/use15 refreshes through the current route. Failure/timeout rotation still refreshes or replaces as before. No direct-network fallback was added.
+CLAIM_LIMIT=no live supplier/Apple throughput benchmark was run; the verified result removes the redundant refresh mechanism and keeps all400 workers independently retrying.
+
+BASELINE_COMMAND=D:/c#gsa/scripts/transactions/header-timeout-jitter-20261202/PROBE_R16.ps1 -Root D:/c#gsa at commit8906a86
+BASELINE_STDOUT={"move_proxy_api":false,"healthy_rotation_preserves_headers":false,"cross_route_pool_reuse":false,"native_new_file_resets_100":false,"web_new_file_resets_100":false,"running_status_worker_retry":false}
+BASELINE_STDERR=
+BASELINE_EXIT=0
+BASELINE_TARGET_SHA256=1df8cb82e98ff8b9e76385068e32b6fc2613dd0472dac1cdcfccb396583b2b0d
+BASELINE_TARGET_BYTES=70884
+BASELINE_BEHAVIOR=healthy IP rotation forced a header refresh, cross-route cached devices were discarded, old task value30 could carry into a newly selected file, and running UI status could retain terminal-looking exception copy.
+
+MODIFIED_COMMAND=D:/c#gsa/scripts/transactions/header-timeout-jitter-20261202/PROBE_R16.ps1 -Root D:/c#gsa at commit2703fe7
+MODIFIED_STDOUT={"move_proxy_api":true,"healthy_rotation_preserves_headers":true,"cross_route_pool_reuse":true,"native_new_file_resets_100":true,"web_new_file_resets_100":true,"running_status_worker_retry":true}
+MODIFIED_STDERR=
+MODIFIED_EXIT=0
+MODIFIED_TARGET_SHA256=8b2ce6b49c5545a21c70c9ec2bdd3681e940322d10193e9e96a880096a3978f5
+MODIFIED_BEHAVIOR=healthy route rotation preserves the public-header cache; cached devices can move to the current SOCKS5 route; a new local/uploaded TXT resets device uses to100, header reuse15, per-entry accounts6 and cooldown0; running status says the current Worker is retrying and the task continues.
+
+NEVER_STOP_TEST_COMMAND=D:/c#gsa/.dotnet/dotnet.exe run --project D:/c#gsa/tests/Node.Tests/Node.Tests.csproj -c Release --no-build
+NEVER_STOP_STDOUT_1=PASS SOCKS5 worker binds one checked route before device and accounts, never CONNECT or Google
+NEVER_STOP_STDOUT_2=PASS Registration timeout keeps retrying before claiming an account until explicit stop
+NEVER_STOP_STDOUT_3=PASS All Anisette providers unavailable keeps retrying until user stops
+NEVER_STOP_STDOUT_4=PASS HTTP403 preparation remains worker-local and retries until user stops
+NEVER_STOP_STDOUT_5=PASS A cached proxy-bound device can be reused on a new healthy SOCKS5 route
+NEVER_STOP_STDOUT_6=PASS One worker rotates a healthy SOCKS5 entry after the configured account limit
+NEVER_STOP_STDOUT_FINAL=RESULT total=152 passed=152 failed=0
+NEVER_STOP_STDERR=
+NEVER_STOP_EXIT=0
+
+PACKAGE_COMMAND=D:/c#gsa/scripts/Package-Server.ps1 -OutputDirectory D:/c#gsa/artifacts/python-cache-r16-win-x64
+PACKAGE_STDOUT=STANDALONE_SMOKE=PASS; PACKAGE=PASS
+PACKAGE_STDERR=
+PACKAGE_EXIT=0
+PACKAGE_EXE=D:/c#gsa/dist/NodeController.device-pool.exe
+PACKAGE_EXE_SHA256=627f1daefd010f2c4b3b036ea0edee8c9d01f57339f8c789afca8ee5884ca5c6
+PACKAGE_EXE_BYTES=65551032
+PACKAGE_ZIP=D:/c#gsa/artifacts/NodeController-server-win-x64.zip
+PACKAGE_ZIP_SHA256=1c83f62f0ab73e1a69bf5d5adb545f302f817c916cbe1515ecf7b0370589ce1d
+
+ROLLBACK_COMMAND=C:/Program Files/Git/bin/bash.exe D:/c#gsa/scripts/transactions/header-timeout-jitter-20261202/ROLLBACK.sh D:/c#gsa/artifacts/r16-rollback-check2
+ROLLBACK_STDOUT=ROLLBACK_OK /d/c#gsa/artifacts/r16-rollback-check2
+ROLLBACK_STDERR=
+ROLLBACK_EXIT=0
+ROLLBACK_PROBE_STDOUT={"move_proxy_api":false,"healthy_rotation_preserves_headers":false,"cross_route_pool_reuse":false,"native_new_file_resets_100":false,"web_new_file_resets_100":false,"running_status_worker_retry":false}
+ROLLBACK_TARGET_SHA256=1df8cb82e98ff8b9e76385068e32b6fc2613dd0472dac1cdcfccb396583b2b0d
+ROLLBACK_BEHAVIOR=the separate modified copy returned to the exact baseline byte hash and all six behavior switches returned false.
+
+REAPPLY_COMMAND=git restore --source=2703fe7e1aae2026fee1ee230144d2c7de0b53fb --worktree -- CHANGED_PATHS
+REAPPLY_STDOUT={"move_proxy_api":true,"healthy_rotation_preserves_headers":true,"cross_route_pool_reuse":true,"native_new_file_resets_100":true,"web_new_file_resets_100":true,"running_status_worker_retry":true}
+REAPPLY_STDERR=
+REAPPLY_EXIT=0
+REAPPLY_TARGET_SHA256=8b2ce6b49c5545a21c70c9ec2bdd3681e940322d10193e9e96a880096a3978f5
+REAPPLY_BEHAVIOR=the same copy returned to the exact modified byte hash and all six behavior switches returned true.
+
+DIFF_RECONSTRUCT_COMMAND=git apply --check/apply --ignore-space-change --ignore-whitespace DIFF_FILE.patch.gz on a separate baseline worktree
+DIFF_RECONSTRUCT_STDOUT={"move_proxy_api":true,"healthy_rotation_preserves_headers":true,"cross_route_pool_reuse":true,"native_new_file_resets_100":true,"web_new_file_resets_100":true,"running_status_worker_retry":true}; PRODUCT_MATCH_EXIT=0
+DIFF_RECONSTRUCT_STDERR=CRLF conversion warnings only
+DIFF_RECONSTRUCT_EXIT=0
