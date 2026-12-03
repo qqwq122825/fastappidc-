@@ -1,18 +1,18 @@
 {
   "role": "MODIFIED_FILE",
   "canonicalRoot": "D:/c#gsa",
-  "pristineBaselineCommit": "8906a86d6e1d5106081bd77d3f1f1eea6a34321a",
-  "behaviorBaselineCommit": "8906a86",
-  "modifiedCommit": "2703fe7e1aae2026fee1ee230144d2c7de0b53fb",
-  "buildId": "20261203-python-cache-r16",
-  "mechanism": "Worker supervisor restarts ordinary proxy/403/Anisette/header/device-preparation failures until explicit cancellation; healthy SOCKS5 rotation updates the bound route without discarding the valid public-header generation; new file selection resets device use to100.",
-  "changedBranch": "DataFileWorkspace.Simulation PreparedWorker/RotateProxyAsync/AlignDeviceRoute; IDeviceRegistrar.MoveProxyAsync; AppleDeviceContext.MoveProxyAsync; DevicePool cross-route compatibility; native/web new-file defaults and running retry status",
+  "pristineBaselineCommit": "b50c4f30aba66c74006a976ac0980394355bdbe1",
+  "behaviorBaselineCommit": "b50c4f3",
+  "modifiedCommit": "8d4005854a390cbddbf52832787654d0b539a8f4",
+  "buildId": "20261203-live-results-cache-r17",
+  "mechanism": "A task-local FIFO retains the latest100 returned MockLine results independently of ordered disk commit. Running page1 exposes that cache and both UIs refresh on RowsFinished; terminal tasks switch to durable ordered paging.",
+  "changedBranch": "DataFileWorkspace Job.LiveResults/LivePage and WriteResults enqueue; DataFilePage live-cache contract; native/web RowsFinished refresh and realtime-cache footer",
   "acceptance": {
-    "baseline": "all six R16 probe switches false",
-    "modified": "all six R16 probe switches true",
-    "rollback": "exact baseline hash and all six switches false",
-    "reapplied": "exact modified hash and all six switches true",
-    "tests": "152/152",
+    "baseline": "five R17 probe switches false and screenshot table0 at returned2074",
+    "modified": "five switches true; blocked row1 fixture exposes exactly100 of149 returned rows",
+    "rollback": "exact baseline hash and five switches false",
+    "reapplied": "exact modified hash and five switches true",
+    "tests": "153/153",
     "package": "PASS",
     "standaloneSmoke": "PASS"
   },
@@ -26,99 +26,70 @@
     {
       "role": "DIFF_FILE",
       "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\DIFF_FILE.patch.gz",
-      "sha256": "df4164b4960d3f077bf936288cd3b5be5736e2312de7733660e4a79d7658f6c9",
-      "bytes": 21067
+      "sha256": "0af8271081b01507d2962686a069f6ea8384230d1e6193e7ec95a65b77761683",
+      "bytes": 8542
     },
     {
       "role": "VERIFICATION",
       "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\VERIFICATION.txt",
-      "sha256": "34e4776089729ab17349038425e8c261cce899aaf5039b53a06d8a3859bd4323",
-      "bytes": 79887
+      "sha256": "5a912b688b5d6d2c977f5d08ca546acbb182de28058c3024281808ce315defc1",
+      "bytes": 84841
     },
     {
       "role": "ROLLBACK",
       "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\ROLLBACK.sh",
-      "sha256": "0bc570fd6fddac47c892b8ec398f9def5544effe49ee78e05762bded6c29f4b7",
+      "sha256": "7bf7fb2ad52245d1d24d374560cd1d5c2d4b284165aba72614b052f499b9e6ca",
       "bytes": 1005
     }
   ],
   "package": {
-    "path": "D:/c#gsa/dist/NodeController.device-pool.exe",
-    "sha256": "627f1daefd010f2c4b3b036ea0edee8c9d01f57339f8c789afca8ee5884ca5c6",
-    "bytes": 65551032,
+    "path": "D:/c#gsa/dist/NodeController.live-results-r17.exe",
+    "sha256": "42802875ec07671bccf7d32b52c76c1c5797ac88129b8b7589179e47c622b443",
+    "bytes": 65552506,
     "zipPath": "D:/c#gsa/artifacts/NodeController-server-win-x64.zip",
-    "zipSha256": "1c83f62f0ab73e1a69bf5d5adb545f302f817c916cbe1515ecf7b0370589ce1d"
+    "zipSha256": "105b8e336483d60830ddc381f3a1c6e4570652fddb1aaec32d1b9c9a84bd3b29",
+    "canonicalReplacementDeferred": "D:/c#gsa/dist/NodeController.device-pool.exe is locked by the running r16 task"
   },
   "sourceFiles": [
     {
       "path": "scripts/Package-Server.ps1",
-      "sha256": "4c9e4054c11850db3d5c31aa0620ca8af844d17d6014dc8b5891360e006c5bed",
-      "bytes": 17189
+      "sha256": "de7be9104ea34a2d9f83c9e31de483706155ccd9a1834a6be07d41b13bd01a28",
+      "bytes": 17362
+    },
+    {
+      "path": "src/Node.Contracts/FileModels.cs",
+      "sha256": "cf926f64394e6437ab6405cbcccbc3db498d581721287a06fd52c59e592d7d77",
+      "bytes": 12772
     },
     {
       "path": "src/Node.Contracts/Models.cs",
-      "sha256": "7465e6bbdabd3d05c362df10c9929c5be90bf1022efae8333494d2bcd0731dd7",
-      "bytes": 5194
-    },
-    {
-      "path": "src/Node.Engine/Apple/AppleDeviceRegistrar.cs",
-      "sha256": "69cf591b7f2df5a73659f53405fa4d478a1bde616ce59d0bf9dc8c5b41303a55",
-      "bytes": 6704
-    },
-    {
-      "path": "src/Node.Engine/Apple/AppleGsaVerifier.cs",
-      "sha256": "06b1f9c61e4a1ca6ab349d1c6ace5ed640fe099507647000f087b8d358969471",
-      "bytes": 16707
+      "sha256": "38116b7903bcf372cc05d423a07da8471075e2c93d58cf1e8faeb7f002dd195d",
+      "bytes": 5200
     },
     {
       "path": "src/Node.Engine/DataFileWorkspace.Simulation.cs",
-      "sha256": "8b2ce6b49c5545a21c70c9ec2bdd3681e940322d10193e9e96a880096a3978f5",
-      "bytes": 73085
+      "sha256": "6bbc8d765bd65ec9f25b72cf8462924df91be707a8b2f8b48207741c726a2327",
+      "bytes": 73312
     },
     {
-      "path": "src/Node.Engine/Verification/DevicePool.cs",
-      "sha256": "544ec0bd688e91ddd3c26ad873e805db0806e57a377f6335380d97eff91a6a2c",
-      "bytes": 8534
-    },
-    {
-      "path": "src/Node.Engine/Verification/VerificationContracts.cs",
-      "sha256": "473794e756bf792d30212e2a27a2707f0247d5eb4bf9bb8ab0aefa04ec357fa0",
-      "bytes": 4967
-    },
-    {
-      "path": "src/Node.Host/LauncherForm.DevicePreview.cs",
-      "sha256": "7d83f0c0ee4124a6a9d09edcb411f003d484cb31a14cfc235f40cf2b57e26d53",
-      "bytes": 1481
+      "path": "src/Node.Engine/DataFileWorkspace.cs",
+      "sha256": "3828f08ddca21e87deb203f10066026afccf3e262a5d53313ee5a94409aa4b55",
+      "bytes": 32934
     },
     {
       "path": "src/Node.Host/LauncherForm.Files.cs",
-      "sha256": "69d3759e04bf23ef4170c0fbc5e7c29bbe91b28ba314167b820d57cb50eb7e29",
-      "bytes": 17615
+      "sha256": "f22d3742a9ffa0c360a12a0962d63720fe12f146aeaa3de3e1efccbe91f92723",
+      "bytes": 17928
     },
     {
       "path": "src/Node.Host/wwwroot/file-io.js",
-      "sha256": "1f58082d4a5192458e5d396314b1b3e7d0f5742828ba34869c210a0862e31dfc",
-      "bytes": 25830
+      "sha256": "43182def0d913d2e8d8edf4aaaf1eccb2e5286945d0e127e2bf231d3440f1140",
+      "bytes": 26219
     },
     {
-      "path": "src/Node.Host/wwwroot/index.html",
-      "sha256": "19360e60c82015eae00b225b223938d19076e623614b4d83436cafeeb9d29efe",
-      "bytes": 24130
-    },
-    {
-      "path": "tests/Node.Tests/Program.cs",
-      "sha256": "b7498a90cceaefeec29bfa3505cf301b4268dd3388a0b17aa98fa19cd92c8c16",
-      "bytes": 90612
-    },
-    {
-      "path": "tests/Node.Tests/ProxyArchitectureTests.cs",
-      "sha256": "57187eb7cb2af086b08824e5b5bf72baa68a365bb9997ab9101b6f532c7ed822",
-      "bytes": 21880
-    },
-    {
-      "path": "tests/Node.Tests/RequestStageTests.cs",
-      "sha256": "0106bc914290e82025ce5d518d02dc27f86b99557076eff38f7749f930cb2151",
-      "bytes": 9767
+      "path": "tests/Node.Tests/DevicePoolTests.cs",
+      "sha256": "b35cefbffb614dc2083b8c703060739b7eae6cc4c5a5f91d4bd1c55f09b72270",
+      "bytes": 22281
     }
   ],
   "supplementalRevisions": [
@@ -256,6 +227,27 @@
         "path": "D:\\c#gsa\\dist\\NodeController.device-pool.exe",
         "sha256": "940fc32525c3f5302d2a14eab16d7a547224f4880507f993f8ed492c52332726",
         "bytes": 65546844
+      }
+    },
+    {
+      "modifiedCommit": "2703fe7e1aae2026fee1ee230144d2c7de0b53fb",
+      "buildId": "20261203-python-cache-r16",
+      "mechanism": "Worker supervisor restarts ordinary proxy/403/Anisette/header/device-preparation failures until explicit cancellation; healthy SOCKS5 rotation updates the bound route without discarding the valid public-header generation; new file selection resets device use to100.",
+      "acceptance": {
+        "baseline": "all six R16 probe switches false",
+        "modified": "all six R16 probe switches true",
+        "rollback": "exact baseline hash and all six switches false",
+        "reapplied": "exact modified hash and all six switches true",
+        "tests": "152/152",
+        "package": "PASS",
+        "standaloneSmoke": "PASS"
+      },
+      "package": {
+        "path": "D:/c#gsa/dist/NodeController.device-pool.exe",
+        "sha256": "627f1daefd010f2c4b3b036ea0edee8c9d01f57339f8c789afca8ee5884ca5c6",
+        "bytes": 65551032,
+        "zipPath": "D:/c#gsa/artifacts/NodeController-server-win-x64.zip",
+        "zipSha256": "1c83f62f0ab73e1a69bf5d5adb545f302f817c916cbe1515ecf7b0370589ce1d"
       }
     }
   ]

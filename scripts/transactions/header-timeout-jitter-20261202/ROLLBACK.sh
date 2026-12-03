@@ -2,8 +2,8 @@
 set -euo pipefail
 if [ "$#" -ne 1 ]; then echo "usage: $0 TARGET_REPOSITORY_COPY" >&2; exit 2; fi
 repo="$(cd "$1" && pwd)"; script_dir="$(cd "$(dirname "$0")" && pwd)"; tmp_patch="$(mktemp)"; trap 'rm -f "$tmp_patch"' EXIT
-baseline=8906a86d6e1d5106081bd77d3f1f1eea6a34321a
-product=2703fe7e1aae2026fee1ee230144d2c7de0b53fb
+baseline=b50c4f30aba66c74006a976ac0980394355bdbe1
+product=8d4005854a390cbddbf52832787654d0b539a8f4
 gzip -dc "$script_dir/DIFF_FILE.patch.gz" > "$tmp_patch"
 git -C "$repo" apply --check --reverse --ignore-space-change --ignore-whitespace "$tmp_patch"
 git -C "$repo" cat-file -e "$baseline^{commit}"

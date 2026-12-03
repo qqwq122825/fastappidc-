@@ -1015,3 +1015,71 @@ DIFF_RECONSTRUCT_COMMAND=git apply --check/apply --ignore-space-change --ignore-
 DIFF_RECONSTRUCT_STDOUT={"move_proxy_api":true,"healthy_rotation_preserves_headers":true,"cross_route_pool_reuse":true,"native_new_file_resets_100":true,"web_new_file_resets_100":true,"running_status_worker_retry":true}; PRODUCT_MATCH_EXIT=0
 DIFF_RECONSTRUCT_STDERR=CRLF conversion warnings only
 DIFF_RECONSTRUCT_EXIT=0
+
+R17_LIVE_RESULT_CACHE_TRANSACTION
+DATE=2026-12-03 Asia/Shanghai
+ACTIVE_OBJECT=D:/c#gsa
+BASELINE_COMMIT=b50c4f30aba66c74006a976ac0980394355bdbe1
+MODIFIED_COMMIT=8d4005854a390cbddbf52832787654d0b539a8f4
+BUILD_ID=20261203-live-results-cache-r17
+
+GOAL
+While a validation task is running, display a bounded latest100 returned-result cache in the lower table even when ordered durable commit is waiting for an earlier physical row. After task completion/cancellation, switch back to durable ordered100-row paging.
+
+OBSERVED_BASELINE
+SCREENSHOT=RowsFinished2074, RowsCommitted0, ResultsAwaitingCommit2074, lower table0 rows.
+CAUSE=the rows endpoint and both UIs refreshed only on RowsCommitted and read only rows.bin; live counts advanced but returned out-of-order rows had no bounded preview path.
+
+BASELINE_COMMAND=D:/c#gsa/scripts/transactions/header-timeout-jitter-20261202/PROBE_R17.ps1 -Root D:/c#gsa at commit b50c4f3
+BASELINE_STDOUT={"live_queue_100":false,"page_live_contract":false,"returned_before_commit_cached":false,"native_refreshes_rows_finished":false,"web_refreshes_rows_finished":false}
+BASELINE_STDERR=
+BASELINE_EXIT=0
+BASELINE_TARGET_SHA256=8d528b98fa1f695aefe2fc0a2cd220fefd5309e809072ab3a2e857648290e773
+BASELINE_TARGET_BYTES=29647
+BASELINE_BEHAVIOR=returned rows were counted but the lower table remained empty until the contiguous disk prefix advanced.
+
+MODIFIED_COMMAND=D:/c#gsa/scripts/transactions/header-timeout-jitter-20261202/PROBE_R17.ps1 -Root D:/c#gsa at commit 8d40058
+MODIFIED_STDOUT={"live_queue_100":true,"page_live_contract":true,"returned_before_commit_cached":true,"native_refreshes_rows_finished":true,"web_refreshes_rows_finished":true}
+MODIFIED_STDERR=
+MODIFIED_EXIT=0
+MODIFIED_TARGET_SHA256=3828f08ddca21e87deb203f10066026afccf3e262a5d53313ee5a94409aa4b55
+MODIFIED_TARGET_BYTES=32934
+MODIFIED_BEHAVIOR=each returned result enters a task-local FIFO capped at100; running page1 reads that cache, native/web refresh on RowsFinished and label it realtime cache; terminal state reads durable ordered indexes.
+
+TEST_COMMAND=D:/c#gsa/.dotnet/dotnet.exe run --project D:/c#gsa/tests/Node.Tests/Node.Tests.csproj -c Release --no-build --no-restore
+TEST_STDOUT_1=PASS Out-of-order completions publish immediately while ordered persistence catches up
+TEST_STDOUT_2=PASS Running table keeps the latest100 returned rows before ordered commit
+TEST_STDOUT_FINAL=RESULT total=153 passed=153 failed=0
+TEST_STDERR=
+TEST_EXIT=0
+TEST_BEHAVIOR=physical row1 was deliberately blocked while rows2..150 returned; RowsCommitted stayed0 and the live table exposed exactly100 distinct returned rows, then switched to durable page1 after row1 was released.
+
+PACKAGE_COMMAND=D:/c#gsa/scripts/Package-Server.ps1 -OutputDirectory D:/c#gsa/artifacts/live-results-cache-r17-win-x64
+PACKAGE_STDOUT=STANDALONE_SMOKE=PASS; PACKAGE=PASS
+PACKAGE_STDERR=canonical r16 path remained locked by the user's running PID, so r17 was installed side-by-side without terminating the live task.
+PACKAGE_EXIT=0
+PACKAGE_EXE=D:/c#gsa/dist/NodeController.live-results-r17.exe
+PACKAGE_EXE_SHA256=42802875ec07671bccf7d32b52c76c1c5797ac88129b8b7589179e47c622b443
+PACKAGE_EXE_BYTES=65552506
+PACKAGE_ZIP=D:/c#gsa/artifacts/NodeController-server-win-x64.zip
+PACKAGE_ZIP_SHA256=105b8e336483d60830ddc381f3a1c6e4570652fddb1aaec32d1b9c9a84bd3b29
+
+ROLLBACK_COMMAND=C:/Program Files/Git/bin/bash.exe D:/c#gsa/scripts/transactions/header-timeout-jitter-20261202/ROLLBACK.sh D:/c#gsa/artifacts/r17-rollback-check
+ROLLBACK_STDOUT=ROLLBACK_OK /d/c#gsa/artifacts/r17-rollback-check
+ROLLBACK_STDERR=
+ROLLBACK_EXIT=0
+ROLLBACK_PROBE_STDOUT={"live_queue_100":false,"page_live_contract":false,"returned_before_commit_cached":false,"native_refreshes_rows_finished":false,"web_refreshes_rows_finished":false}
+ROLLBACK_TARGET_SHA256=8d528b98fa1f695aefe2fc0a2cd220fefd5309e809072ab3a2e857648290e773
+ROLLBACK_BEHAVIOR=the separate modified copy returned to the exact baseline byte hash and the running table again depended only on committed rows.
+
+REAPPLY_COMMAND=git restore --source=8d4005854a390cbddbf52832787654d0b539a8f4 --worktree -- CHANGED_PATHS
+REAPPLY_STDOUT={"live_queue_100":true,"page_live_contract":true,"returned_before_commit_cached":true,"native_refreshes_rows_finished":true,"web_refreshes_rows_finished":true}
+REAPPLY_STDERR=
+REAPPLY_EXIT=0
+REAPPLY_TARGET_SHA256=3828f08ddca21e87deb203f10066026afccf3e262a5d53313ee5a94409aa4b55
+REAPPLY_BEHAVIOR=the same copy returned to the exact modified byte hash and the latest100 live-cache behavior returned.
+
+DIFF_RECONSTRUCT_COMMAND=git apply --check/apply --ignore-space-change --ignore-whitespace DIFF_FILE.patch.gz on a separate baseline worktree
+DIFF_RECONSTRUCT_STDOUT={"live_queue_100":true,"page_live_contract":true,"returned_before_commit_cached":true,"native_refreshes_rows_finished":true,"web_refreshes_rows_finished":true}; PRODUCT_MATCH_EXIT=0
+DIFF_RECONSTRUCT_STDERR=CRLF conversion warnings only
+DIFF_RECONSTRUCT_EXIT=0
