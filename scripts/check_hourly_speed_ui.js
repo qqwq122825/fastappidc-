@@ -10,5 +10,8 @@ const hourly=[];const values=views.map(view=>{sandbox.window.nodeConsole.showFil
 const expected=['—','—','40.0','50.0','50.0','55.5'];const average=source.includes('data-speed-average="lifetime"');
 assert.equal(network,0);if(average)assert.deepEqual(values,expected);
 assert.deepEqual(hourly,['每小时处理量：—','每小时处理量：—','每小时处理量（按累计平均折算）：144,000 条/小时','每小时处理量（按累计平均折算）：180,000 条/小时','每小时处理量（按累计平均折算）：180,000 条/小时','每小时处理量（按累计平均折算）：199,800 条/小时']);
+assert(source.includes('#dashboardSummary{grid-template-columns:repeat(6,minmax(0,1fr))'));
+assert(source.indexOf('id="metricCard7"')<source.indexOf('id="metricCard6"'));
+assert.equal(get('srpBackendBadge').textContent,'SRP —');
 assert(source.indexOf('id="hourlyRateCaption"')>source.indexOf('id="speedCaption"'));
 console.log(JSON.stringify({average_speed_contract:average,values,expected,hourly,network_calls:network,scope:'Actual served HTML inline renderer executed against fixed snapshots; no network'}));process.exitCode=average?0:2;
