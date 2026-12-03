@@ -39,8 +39,7 @@ public sealed class DevicePool
                     {
                         candidate.Limit=useLimit;
                         var compatible=candidate.Device.State is IProxyBoundDevice bound
-                            ?bound.PublicHeadersThroughProxy==request.PublicHeadersThroughProxy&&bound.ReuseLimit==request.PublicHeaderReuse&&
-                                (!request.PublicHeadersThroughProxy||string.Equals(bound.ProxyAddress,request.ProxyAddress,StringComparison.OrdinalIgnoreCase))
+                            ?bound.PublicHeadersThroughProxy==request.PublicHeadersThroughProxy&&bound.ReuseLimit==request.PublicHeaderReuse
                             :!request.PublicHeadersThroughProxy;
                         if(!candidate.Invalid&&candidate.Used<useLimit&&compatible){leased++;reused++;transferring=true;return new(this,candidate);}
                         ids.Remove(candidate.Device.Id);retired++;old=candidate;

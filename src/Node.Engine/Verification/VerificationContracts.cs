@@ -29,6 +29,12 @@ public interface IDeviceRegistrar
     Task RebindProxyAsync(RegisteredDevice device,string proxyAddress,CancellationToken token)=>Task.CompletedTask;
     Task RebindProxyAsync(RegisteredDevice device,string proxyAddress,RequestStageRunner stages,CancellationToken token)
         =>stages.RunAsync("公共头/重新绑定",ct=>RebindProxyAsync(device,proxyAddress,ct),token);
+    // Healthy route rotation only changes where the next account/header refresh goes.
+    // Implementations may preserve an unexpired public-header generation here.
+    Task MoveProxyAsync(RegisteredDevice device,string proxyAddress,CancellationToken token)
+        =>RebindProxyAsync(device,proxyAddress,token);
+    Task MoveProxyAsync(RegisteredDevice device,string proxyAddress,RequestStageRunner stages,CancellationToken token)
+        =>stages.RunAsync("公共头/缓存换入口",ct=>MoveProxyAsync(device,proxyAddress,ct),token);
     Task DeleteAsync(RegisteredDevice device,CancellationToken token)=>RetireAsync(device,token);
     Task DiscardRegistrationAsync(DeviceRegistrationRequest request,CancellationToken token)=>Task.CompletedTask;
 }

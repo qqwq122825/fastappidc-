@@ -403,7 +403,7 @@ public sealed partial class DataFileWorkspace
         {
             Interlocked.CompareExchange(ref registrationTimeout,timeout,null);
             var failed=Interlocked.Increment(ref devicePreparationFailures);
-            lock(sync)if(job.View.State=="Running")job.View=job.View with{DevicePreparationFailures=failed,LatestIssue="设备/公共头准备失败："+SafeTerminalMessage(timeout)};
+            lock(sync)if(job.View.State=="Running")job.View=job.View with{DevicePreparationFailures=failed,LatestIssue="设备/公共头准备重试中（当前 Worker 自动重试，任务继续）："+SafeTerminalMessage(timeout)};
         }
         async Task<ExpiringProxyPool.Lease?> AcquireVerifiedProxyAsync(long row,int attempt,string reason,CancellationToken? scopedToken=null)
         {
@@ -452,11 +452,19 @@ public sealed partial class DataFileWorkspace
                 var released=held;var catalog=deviceCatalogId;held=null;deviceCatalogId=0;if(released is null)return;
                 try{if(catalog>0)await deviceCatalogue!.UpdateAsync(catalog,released.Used);}finally{await released.DisposeAsync();}
             }
+            async Task AlignDeviceRoute(long row,int attempt,CancellationToken ct)
+            {
+                if(held?.Device.State is not IProxyBoundDevice bound||!bound.PublicHeadersThroughProxy||
+                    string.Equals(bound.ProxyAddress,workerProxyAddress,StringComparison.OrdinalIgnoreCase))return;
+                using var traceScope=requestStages.BeginScope(row,attempt,workerProxyAddress);
+                await registrar.MoveProxyAsync(held.Device,workerProxyAddress,requestStages,ct);
+            }
             async Task RegisterReplacementDevice(long row=0,int attempt=1)
             {
                 if(job.Devices is null)return;
                 using var traceScope=requestStages.BeginScope(row,attempt,workerProxyAddress);
                 held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,workerProxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse,FreshPreparationProxy),options.DeviceMaxUses,token);
+                await AlignDeviceRoute(row,attempt,token);
                 deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,token);
             }
             async Task<(RequestStageTimeoutException? Error,int Count)> EnsureDeviceForRow(long row,RequestStageTimeoutException? initial,CancellationToken preparingToken)
@@ -476,6 +484,7 @@ public sealed partial class DataFileWorkspace
                         await ReleaseDevice();
                         using var traceScope=requestStages.BeginScope(row,attempt+1,workerProxyAddress);
                         held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,workerProxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse,FreshPreparationProxy),options.DeviceMaxUses,preparingToken);
+                        await AlignDeviceRoute(row,attempt+1,preparingToken);
                         deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,preparingToken);
                         return (null,timeoutCount);
                     }
@@ -490,7 +499,7 @@ public sealed partial class DataFileWorkspace
                 }
                 return (last,timeoutCount);
             }
-            async Task RotateProxyAsync(bool deleteDevice,long row,int attempt,string reason,bool evict=true)
+            async Task RotateProxyAsync(bool deleteDevice,long row,int attempt,string reason,bool evict=true,bool refreshHeaders=true)
             {
                 var previous=workerProxy;if(previous is not null){if(evict)job.LivePool!.Evict(previous);previous.Dispose();workerProxy=null;}
                 workerProxyUses=0;rotateWorkerProxy=false;
@@ -502,7 +511,12 @@ public sealed partial class DataFileWorkspace
                 }
                 if(options.PublicHeadersThroughProxy)
                 {
-                    try{using var traceScope=requestStages.BeginScope(row,attempt,workerProxyAddress);await registrar.RebindProxyAsync(held.Device,workerProxyAddress,requestStages,token);}
+                    try
+                    {
+                        using var traceScope=requestStages.BeginScope(row,attempt,workerProxyAddress);
+                        if(refreshHeaders)await registrar.RebindProxyAsync(held.Device,workerProxyAddress,requestStages,token);
+                        else await registrar.MoveProxyAsync(held.Device,workerProxyAddress,requestStages,token);
+                    }
                     catch{held.Invalidate();await ReleaseDevice();await RegisterReplacementDevice(row,attempt);}
                 }
             }
@@ -519,14 +533,14 @@ public sealed partial class DataFileWorkspace
                 if(held is not null)
                 {
                     var deviceStarted=Stopwatch.GetTimestamp();
-                    try{deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,token);}
+                    try{await AlignDeviceRoute(0,1,token);deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,token);}
                     finally{RecordStage("DeviceLease",deviceStarted);}
                 }
                 while(await input.Reader.WaitToReadAsync(token))
                 {
                     await WaitForResumeAsync(job,token);
                     if(options.UseProxyFlow&&rotateWorkerProxy)
-                        await RotateProxyAsync(false,0,1,"EntryUseLimit",evict:false);
+                        await RotateProxyAsync(false,0,1,"EntryUseLimit",evict:false,refreshHeaders:false);
                     // A worker may only claim an account after its proxy, device and
                     // public headers are ready. Preparation failures therefore cannot
                     // create a result row with an empty device snapshot.
@@ -553,7 +567,7 @@ public sealed partial class DataFileWorkspace
                         {
                             var address=workerProxy?.Value.Address??workerProxyAddress;
                             if(workerProxy is not null){job.LivePool!.Evict(workerProxy);workerProxy.Dispose();workerProxy=null;workerProxyAddress="";}
-                            lock(sync)job.View=job.View with{LatestIssue="设备/公共头准备重试中："+RequestStageRunner.SafeReason(error)};
+                            lock(sync)job.View=job.View with{LatestIssue="设备/公共头准备重试中（当前 Worker 自动重试，任务继续）："+RequestStageRunner.SafeReason(error)};
                             if(trace is not null)await trace.Writer.WriteAsync(new(0,prepareAttempt+1,DateTimeOffset.UtcNow,"设备准备/退避重试",address,RequestStageRunner.SafeReason(error),true,0){FailureKind=error.GetType().Name,TimeoutSeconds=options.ProxyTimeoutSeconds});
                             // Workers remain fully independent and uncapped, but failed
                             // preparation retries must not form one synchronized wave.
@@ -674,15 +688,16 @@ public sealed partial class DataFileWorkspace
             }
             catch(RequestStageTimeoutException timeout)when(!token.IsCancellationRequested)
             {
-                // Retire only this unprepared worker. Other prepared workers keep
-                // consuming accounts; if every worker retires the supervisor below
-                // cancels a blocked producer and reports the exact preparation stage.
+                // Bubble to the worker supervisor. It restarts this slot after jitter;
+                // a transient provider/route failure must never terminate the task.
                 Interlocked.CompareExchange(ref registrationTimeout,timeout,null);
+                throw;
             }
+            catch(Exception error)when(!token.IsCancellationRequested&&PreparationCanRetry(error)){throw;}
             catch(Exception){failure.Cancel();throw;}
             finally{workerProxy?.Dispose();await ReleaseDevice();if(verifierSession is not null)await verifierSession.DisposeAsync();}
         }
-        async Task PreparedWorker(int slot)
+        async Task PreparedWorkerAttempt(int slot)
         {
             if(options.KeepPreparingDevices){await Worker(slot,null,null);return;}
             ExpiringProxyPool.Lease? route=null;DevicePool.Lease? prepared=null;RequestStageTimeoutException? preparedTimeout=null;
@@ -701,10 +716,27 @@ public sealed partial class DataFileWorkspace
             catch(IOException error)when(!token.IsCancellationRequested)
             {
                 Interlocked.CompareExchange(ref proxyPreparationFailure,error,null);
-                lock(sync)job.View=job.View with{LatestIssue="代理入口准备失败："+RequestStageRunner.SafeReason(error)};
+                lock(sync)job.View=job.View with{LatestIssue="代理入口准备重试中（当前 Worker 自动重试，任务继续）："+RequestStageRunner.SafeReason(error)};
+                throw;
             }
+            catch(Exception error)when(!token.IsCancellationRequested&&PreparationCanRetry(error)){throw;}
             catch{failure.Cancel();throw;}
             finally{if(prepared is not null)await prepared.DisposeAsync();route?.Dispose();}
+        }
+        async Task PreparedWorker(int slot)
+        {
+            for(var restart=0;;restart++)
+            {
+                try{await PreparedWorkerAttempt(slot);return;}
+                catch(OperationCanceledException)when(token.IsCancellationRequested){throw;}
+                catch(Exception error)when(!token.IsCancellationRequested&&PreparationCanRetry(error))
+                {
+                    var reason=error is RequestStageTimeoutException?SafeTerminalMessage(error):RequestStageRunner.SafeReason(error);
+                    lock(sync)if(job.View.State=="Running")job.View=job.View with{LatestIssue="Worker 自动重试中（任务继续）："+reason};
+                    var delay=(int)Math.Min(5000L,500L*(restart+1L))+Random.Shared.Next(250,1251);
+                    await Task.Delay(delay,token);
+                }
+            }
         }
         async Task WriteResults()
         {
@@ -767,7 +799,8 @@ public sealed partial class DataFileWorkspace
                 try
                 {
                     await Task.WhenAll(workers);
-                    if((registrationTimeout is not null||proxyPreparationFailure is not null)&&!producer.IsCompleted)failure.Cancel();
+                    // All ordinary provider/proxy/device failures are restarted inside
+                    // PreparedWorker. Reaching here means EOF or explicit cancellation.
                 }
                 finally { output.Writer.TryComplete(); }
             });

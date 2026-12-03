@@ -89,10 +89,14 @@ internal sealed partial class LauncherForm
     {
         if(!FileInputAvailable){FileInputError("服务未就绪或任务正在运行，请稍后选择文件。");return;}
         registeringFile = true;fileSelectionEpoch++;fileInputFailed=false;viewingHistory=false;historyContext.Text="当前任务 · "+Path.GetFileName(path); UpdateButtons(); openDataFile.Enabled = false;dataFileInfo.ForeColor=Color.SlateGray; dataFileInfo.Text = $"正在打开：{Path.GetFileName(path)}";
-        try { currentDataFile = await ApiAsync<DataFileView>("/files/local", HttpMethod.Post, new LocalDataFileRequest { Path = path, PrepareOnly = true });startRow.Value=0; nativeSourcePath = Path.GetFullPath(path);if(currentDataFile is not null)dataFileInfo.Text=DescribeInput(currentDataFile); SetResultsView(true); dataPage = 1; fileRowsStamp = ""; await PollDataFileAsync(); }
+        try { currentDataFile = await ApiAsync<DataFileView>("/files/local", HttpMethod.Post, new LocalDataFileRequest { Path = path, PrepareOnly = true });ResetTaskDefaults(); nativeSourcePath = Path.GetFullPath(path);if(currentDataFile is not null)dataFileInfo.Text=DescribeInput(currentDataFile); SetResultsView(true); dataPage = 1; fileRowsStamp = ""; await PollDataFileAsync(); }
         catch(HttpRequestException error){FileInputError(error.Message);}
         catch { FileInputError("未就绪：请检查文件可读、UTF-8账号----密码格式，以及当前是否有任务运行。"); }
         finally { registeringFile = false; openDataFile.Enabled = true; UpdateButtons(); }
+    }
+    private void ResetTaskDefaults()
+    {
+        startRow.Value=0;publicHeaderReuse.Value=15;proxyMaxUses.Value=6;deviceMaxUses.Value=100;deviceCooldownSeconds.Value=0;
     }
     private async Task PollDataFileAsync()
     {
@@ -108,7 +112,9 @@ internal sealed partial class LauncherForm
             var percent = view.TotalBytes > 0 ? view.BytesRead * 100d / view.TotalBytes : view.State == "Completed" ? 100 : 0;
             if(!registeringFile&&!fileInputFailed){dataFileInfo.ForeColor=Color.SlateGray;dataFileInfo.Text=DescribeInput(view);}
             ApplyFileSummary(view);
-            if(!fileStarting&&!fileExporting)operationResult.Text=FilePhaseText(view);
+            if(!fileStarting&&!fileExporting)operationResult.Text=view.State=="Running"&&view.ValidationStarted
+                ?"验证中；瞬时代理/公共头异常由当前 Worker 自动重试，不会终止任务。"
+                :FilePhaseText(view);
             fileSimulate.Enabled = !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && view.State != "Running";
             cancelBatch.Enabled = activeExportId.Length > 0 || (!fileExporting && view.State == "Running"); fileExport.Enabled = !fileInputFailed && !fileExporting && view.State != "Running" && view.RowsCommitted > 0;
             var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)]; var stamp = $"{view.Id}/{view.RowsCommitted}/{dataPage}/{category}";

@@ -98,6 +98,10 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
         =>device.State is AppleDeviceContext context?context.RebindProxyAsync(anisette,address,token):Task.CompletedTask;
     public Task RebindProxyAsync(RegisteredDevice device,string address,RequestStageRunner stages,CancellationToken token)
         =>device.State is AppleDeviceContext context?context.RebindProxyAsync(anisette,address,token,stages):Task.CompletedTask;
+    public Task MoveProxyAsync(RegisteredDevice device,string address,CancellationToken token)
+        =>device.State is AppleDeviceContext context?context.MoveProxyAsync(address,token):Task.CompletedTask;
+    public Task MoveProxyAsync(RegisteredDevice device,string address,RequestStageRunner stages,CancellationToken token)
+        =>device.State is AppleDeviceContext context?context.MoveProxyAsync(address,token,stages):Task.CompletedTask;
     public Task DeleteAsync(RegisteredDevice device,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();if(device.State is AppleDeviceContext context)

@@ -56,6 +56,17 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
         }
         finally{gate.Release();}
     }
+
+    public async Task MoveProxyAsync(string proxyAddress,CancellationToken token,RequestStageRunner? stages=null)
+    {
+        await gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            ProxyAddress=proxyAddress;
+            if(stages is not null)await stages.TraceAsync("公共头/缓存换入口",$"use={uses}/{ReuseLimit}; generation={generation}; refreshed=false");
+        }
+        finally{gate.Release();}
+    }
 }
 
 /// <summary>Resolves fresh Anisette headers for a device lease, or the shared slot when

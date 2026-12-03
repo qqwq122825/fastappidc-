@@ -18,6 +18,7 @@ internal static class ProxyArchitectureTests
   yield return ("Connection test extracts exactly1 without changing saved URL and independently checks Google/exit",Connectivity);
   yield return ("Public header use16 refreshes exactly once before dispatch, preserving generation evidence",Headers16);
   yield return ("Header reuse option change is honored even in direct-header mode",HeaderOptionChange);
+  yield return ("A cached proxy-bound device can be reused on a new healthy SOCKS5 route",CrossRoutePoolReuse);
   yield return ("One worker rotates a healthy SOCKS5 entry after the configured account limit",HealthyEntryRotation);
   yield return ("Per-stage timeout traces retain concurrent row and IP:port context without raw exception secrets",StageContexts);
   yield return ("Cached17 recover header preparation while3 missing devices cannot stop their work",Cached17);
@@ -63,13 +64,16 @@ internal static class ProxyArchitectureTests
   for(var i=1;i<=16;i++){using var scope=Scope(runner,i,"192.0.2.20:1080");var task=(Task<ApplePublicHeaders>)overload.Invoke(source,[device,runner,CancellationToken.None])!;var header=await task;Check(header.Md==(i<=15?"old":"new"),"header generation before task"+i);}
   Check(calls==1&&context.Uses==1,"use16 must refresh once and reset use to1");Check(records.Any(r=>(string)Get(r,"Stage")=="公共头/缓存领取"&&((string)Get(r,"Detail")).Contains("refreshed=true")),"refresh evidence missing");
  }
- sealed class Bound(int limit):IProxyBoundDevice{public string ProxyAddress=>"";public bool PublicHeadersThroughProxy=>false;public int ReuseLimit=>limit;}
+ sealed class Bound(int limit,string proxyAddress="",bool throughProxy=false):IProxyBoundDevice{public string ProxyAddress{get;set;}=proxyAddress;public bool PublicHeadersThroughProxy{get;}=throughProxy;public int ReuseLimit=>limit;}
  sealed class OptionRegistrar:IDeviceRegistrar
  {
-  public int Calls;public Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest r,CancellationToken t)=>Task.FromResult(new RegisteredDevice("option-"+Interlocked.Increment(ref Calls),DateTimeOffset.UtcNow,new Bound(r.PublicHeaderReuse)));
+  public int Calls,MoveCalls,RebindCalls;public Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest r,CancellationToken t)=>Task.FromResult(new RegisteredDevice("option-"+Interlocked.Increment(ref Calls),DateTimeOffset.UtcNow,new Bound(r.PublicHeaderReuse,r.ProxyAddress,r.PublicHeadersThroughProxy)));
   public Task RetireAsync(RegisteredDevice d,CancellationToken t)=>Task.CompletedTask;
+  public Task MoveProxyAsync(RegisteredDevice d,string address,CancellationToken t){Interlocked.Increment(ref MoveCalls);((Bound)d.State!).ProxyAddress=address;return Task.CompletedTask;}
+  public Task RebindProxyAsync(RegisteredDevice d,string address,CancellationToken t){Interlocked.Increment(ref RebindCalls);((Bound)d.State!).ProxyAddress=address;return Task.CompletedTask;}
  }
  static async Task HeaderOptionChange(){var reg=new OptionRegistrar();var pool=new DevicePool(reg,TimeSpan.Zero);await using(var first=await pool.RentAsync(new("self","a",0,PublicHeaderReuse:15),15,default)){}await using var second=await pool.RentAsync(new("self","b",0,PublicHeaderReuse:1),15,default);Check(reg.Calls==2&&((Bound)second.Device.State!).ReuseLimit==1,"direct header reuse option ignored");}
+ static async Task CrossRoutePoolReuse(){var reg=new OptionRegistrar();var pool=new DevicePool(reg,TimeSpan.Zero);await using(var first=await pool.RentAsync(new("self","a",0,ProxyAddress:"192.0.2.1:1080",PublicHeadersThroughProxy:true),100,default)){}await using var second=await pool.RentAsync(new("self","b",0,ProxyAddress:"192.0.2.2:1080",PublicHeadersThroughProxy:true),100,default);Check(reg.Calls==1&&second.Device.State is Bound,"route rotation discarded a reusable cached device");}
  sealed class RouteVerifier:IAccountVerifier
  {
   public ConcurrentQueue<string> Routes=[];
@@ -77,8 +81,8 @@ internal static class ProxyArchitectureTests
  }
  static async Task HealthyEntryRotation()
  {
-  await using var first=new Socks();await using var second=new Socks();await using var third=new Socks();var verifier=new RouteVerifier();var (lab,ready)=await Workspace(new OptionRegistrar(),verifier,5);
-  using(lab){var options=Options(1) with{UseProxyFlow=true,ProxyMaxUses=2,DeviceMaxUses=100};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address},new(){Address=third.Address}]).Id);var routes=verifier.Routes.ToArray();Check(result.State=="Completed"&&routes.Length==5,"rotation fixture did not finish");Check(routes[0]==routes[1]&&routes[2]==routes[3]&&routes[0]!=routes[2]&&routes[2]!=routes[4],"expected groups 2,2,1 on three healthy entries: "+string.Join(',',routes));Check(result.ProxyPoolEvicted==0&&result.ProxyMaxUses==2,"healthy rotation must not quarantine entries");}
+  await using var first=new Socks();await using var second=new Socks();await using var third=new Socks();var verifier=new RouteVerifier();var reg=new OptionRegistrar();var (lab,ready)=await Workspace(reg,verifier,5);
+  using(lab){var options=Options(1) with{UseProxyFlow=true,PublicHeadersThroughProxy=true,ProxyMaxUses=2,DeviceMaxUses=100};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address},new(){Address=third.Address}]).Id);var routes=verifier.Routes.ToArray();Check(result.State=="Completed"&&routes.Length==5,"rotation fixture did not finish");Check(routes[0]==routes[1]&&routes[2]==routes[3]&&routes[0]!=routes[2]&&routes[2]!=routes[4],"expected groups 2,2,1 on three healthy entries: "+string.Join(',',routes));Check(result.ProxyPoolEvicted==0&&result.ProxyMaxUses==2,"healthy rotation must not quarantine entries");Check(reg.MoveCalls==2&&reg.RebindCalls==0,$"healthy rotation refreshed headers: move={reg.MoveCalls} rebind={reg.RebindCalls}");}
  }
  static async Task StageContexts()
  {
