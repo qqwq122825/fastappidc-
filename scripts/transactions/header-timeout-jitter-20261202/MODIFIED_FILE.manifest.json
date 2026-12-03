@@ -25,14 +25,14 @@
     {
       "role": "DIFF_FILE",
       "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\DIFF_FILE.patch.gz",
-      "sha256": "25657f1ffe09f9acc3f368b2f4023b88eb5a9202b76a91d77cb5a9739a81485c",
-      "bytes": 196365
+      "sha256": "480e06995e3f0199b29651120068507c6362df2aac8b622c0a4b108a93c3a2ce",
+      "bytes": 21853
     },
     {
       "role": "VERIFICATION",
       "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\VERIFICATION.txt",
-      "sha256": "46b86661eafa9a07866135025d8e4041bfac41d72cd80f27f59a1bbb83c2073a",
-      "bytes": 28467
+      "sha256": "914febc0deedae8131b0ee463dfb116696c805a4e9b6aa69d93acf532e74b265",
+      "bytes": 73609
     },
     {
       "role": "ROLLBACK",
@@ -177,5 +177,123 @@
       "sha256": "92bbae3665acf266b56625efc82f1f6f5e25e1f6721ae7faa5cd9c59edeae1bb",
       "bytes": 11336
     }
-  ]
+  ],
+  "supplementalRevisions": [
+    {
+      "date": "2026-12-03",
+      "buildId": "20261203-worker-session-r15",
+      "baselineCommit": "7637fa4398f7d8bc42845069967f3aa5f5997582",
+      "baselineTree": "443be83697cdb34783255dacdcee0cbd03d83da2",
+      "modifiedCommit": "d93fe72804120e2be704643464c1f5fb049a439a",
+      "modifiedTree": "9e5aab3ffecf4c9e779858ac9271243a6194f718",
+      "mechanism": "Worker-scoped reusable Apple HTTP transport; defaults 100/15/0; healthy SOCKS route rotation every6 accounts; 10s connect ceiling; live request-stage counters.",
+      "changedBranch": "IAccountVerifierSessionFactory; FileSimulationRequest DeviceMaxUses/DeviceCooldownSeconds/ProxyMaxUses; AppleHttp.ConnectTimeout; RequestStageRunner.ActivityChanged/DataFileView.ActiveStages",
+      "acceptance": {
+        "baseline": "SESSION=False DEVICE=15 COOLDOWN=3 HEADER=15 PROXY_USES= CONNECT_CAP= LIVE_STAGES=False; 148/148",
+        "modified": "SESSION=True DEVICE=100 COOLDOWN=0 HEADER=15 PROXY_USES=6 CONNECT_CAP=10 LIVE_STAGES=True; 151/151",
+        "rollback": "baseline behavior restored; tree exact; 148/148",
+        "reapplied": "modified tree exact",
+        "package": "PASS",
+        "standaloneSmoke": "PASS"
+      },
+      "package": {
+        "path": "D:\\c#gsa\\dist\\NodeController.device-pool.exe",
+        "sha256": "c148a7b1773d6d6853a29ffeda1c265bac7768c32204245e5e3d284f644599aa",
+        "bytes": 65549299
+      },
+      "sourceFiles": [
+        {
+          "path": "src/Node.Contracts/FileModels.cs",
+          "sha256": "6d52ab9817e7e52450d58aef346a1ee0d64ad9680ef0b369e69179f7d0828d0c",
+          "bytes": 12643
+        },
+        {
+          "path": "src/Node.Contracts/Models.cs",
+          "sha256": "924bcb7b3cb1561ec255f6a59915e397ec7d9164bdeccb1d8da45f7f6e4fa4f5",
+          "bytes": 5196
+        },
+        {
+          "path": "src/Node.Engine/Apple/AppleGsaVerifier.cs",
+          "sha256": "49850c51b670aa6e7d13fbab0c8fa09e84ba31825293995c34695f79ecc63a93",
+          "bytes": 16260
+        },
+        {
+          "path": "src/Node.Engine/Apple/AppleHttp.cs",
+          "sha256": "33ede46c318a6901223f1a6e38fc097536ef7a81b1dd6e5c81778258d981b314",
+          "bytes": 5206
+        },
+        {
+          "path": "src/Node.Engine/Apple/AppleIdmsaVerifier.cs",
+          "sha256": "8673a541cbf78dc681fccd6fb5ca802919d127bf173d9f7a88fef98d798ed0ae",
+          "bytes": 16261
+        },
+        {
+          "path": "src/Node.Engine/DataFileWorkspace.Simulation.cs",
+          "sha256": "1df8cb82e98ff8b9e76385068e32b6fc2613dd0472dac1cdcfccb396583b2b0d",
+          "bytes": 70884
+        },
+        {
+          "path": "src/Node.Engine/Verification/RequestStageRunner.cs",
+          "sha256": "383f2ca199a28496fb13e015cd7f52b31683bfc1301ad315cf47f3302166d401",
+          "bytes": 4347
+        },
+        {
+          "path": "src/Node.Engine/Verification/VerificationContracts.cs",
+          "sha256": "4c6bace52736d66bd7c723ea970767cd4a85ac0923d743171362f7fce23817ac",
+          "bytes": 4428
+        },
+        {
+          "path": "src/Node.Host/LauncherForm.Files.cs",
+          "sha256": "b87584886f16b144dd862ac6c938a36de58eef601056048dfb17054a7e9431b8",
+          "bytes": 17253
+        },
+        {
+          "path": "src/Node.Host/LauncherForm.Results.cs",
+          "sha256": "866c9c488a347117d2911fa3d662e50050026c28aa951ed8112b59e283c3db35",
+          "bytes": 17357
+        },
+        {
+          "path": "src/Node.Host/LauncherForm.cs",
+          "sha256": "ca755740ba8f37760e499388d865af564a7b8b0af3d552bcbadc8d6c129cff6a",
+          "bytes": 27501
+        },
+        {
+          "path": "src/Node.Host/wwwroot/file-io.js",
+          "sha256": "991b60b94ab17e69887d098b6a439dc06bc053ededd464a2bc54402859c012ef",
+          "bytes": 25553
+        },
+        {
+          "path": "src/Node.Host/wwwroot/index.html",
+          "sha256": "56b7c3989417ff823866ad91439f1361dbb1c0598d7f6335f7a3bdf8c6b3b41b",
+          "bytes": 24121
+        },
+        {
+          "path": "tests/Node.Tests/AppleProtocolTests.cs",
+          "sha256": "6f4edafc92ac021e94cf1647853d8869c7213fd7bba960f135447604f73a083d",
+          "bytes": 30655
+        },
+        {
+          "path": "tests/Node.Tests/DevicePoolTests.cs",
+          "sha256": "be1a620acc19cb2eecfe363eadbe38765d0d9207856775f67cae7c84ec512eb0",
+          "bytes": 20031
+        },
+        {
+          "path": "tests/Node.Tests/ProxyArchitectureTests.cs",
+          "sha256": "53f0a4fc17d7d5a4abfe0be8bb2d9c82de87f24e31b07086d1fbe3af97732457",
+          "bytes": 20582
+        },
+        {
+          "path": "tests/Node.Tests/RequestStageTests.cs",
+          "sha256": "80296ad9100322f0134231988f05351200516b1d75d6eb953c8a543c1bc6ab90",
+          "bytes": 9487
+        }
+      ]
+    }
+  ],
+  "latestRevision": "20261203-worker-session-r15",
+  "supplementalProbe": {
+    "path": "D:\\c#gsa\\scripts\\transactions\\header-timeout-jitter-20261202\\PROBE.ps1",
+    "sha256": "b535c4ac5b39ba091a43f31af728cc26d674b848ca2fa37b37ef52f1442a7757",
+    "bytes": 1225
+  }
 }
