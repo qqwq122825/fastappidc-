@@ -19,6 +19,7 @@ internal sealed partial class LauncherForm
     private readonly NumericUpDown startRow=new(){Minimum=0,Maximum=int.MaxValue,Value=0,Width=120,AccessibleName="从第几个开始（0=第1个）"};
     private readonly CheckBox publicHeadersThroughProxy=new(){Text="公共头走代理",AutoSize=true,Checked=true};
     private readonly NumericUpDown publicHeaderReuse=new(){Minimum=1,Maximum=1000000,Value=15,Width=120,AccessibleName="公共头使用次数"};
+    private readonly NumericUpDown proxyMaxUses=new(){Minimum=1,Maximum=1000000,Value=6,Width=120,AccessibleName="每入口账号数"};
     private readonly NumericUpDown deviceMaxUses=new(){Minimum=1,Maximum=int.MaxValue,Value=100,Width=120,AccessibleName="设备次数"};
     private readonly NumericUpDown deviceCooldownSeconds=new(){Minimum=0,Maximum=3600,Value=0,Width=120,AccessibleName="设备冷却 / 秒（0关闭）"};
     private readonly CheckBox skipAfterAccountSuccess = new() { Text = "成功账号自动跳过", AutoSize = true, Checked = false };
@@ -52,7 +53,7 @@ internal sealed partial class LauncherForm
         add(new Label { Text = "并发数", AutoSize = true }, 14); add(mockConcurrency, 5);add(new Label{Text="每个任务线程自行注册设备并请求公共头；无额外并发限制。",AutoSize=true,MaximumSize=new Size(278,0)},5);
         add(new Label { Text = "账号请求重试（额外次数）", AutoSize = true }, 8);add(retryCount,5);
         add(new Label { Text = "每阶段超时 / 秒", AutoSize = true }, 8);add(timeoutSeconds,5);
-        add(publicHeadersThroughProxy,10);add(new Label{Text="公共头使用次数",AutoSize=true},5);add(publicHeaderReuse,5);add(new Label{Text="设备次数",AutoSize=true},10);add(deviceMaxUses,5);add(new Label{Text="设备冷却 / 秒（0关闭）",AutoSize=true},10);add(deviceCooldownSeconds,5);add(skipAfterAccountSuccess,10);add(verifyWeb,10);add(debugMode,10);add(openDiagnostics,8);
+        add(publicHeadersThroughProxy,10);add(new Label{Text="公共头使用次数",AutoSize=true},5);add(publicHeaderReuse,5);add(new Label{Text="每入口账号数",AutoSize=true},10);add(proxyMaxUses,5);add(new Label{Text="设备次数",AutoSize=true},10);add(deviceMaxUses,5);add(new Label{Text="设备冷却 / 秒（0关闭）",AutoSize=true},10);add(deviceCooldownSeconds,5);add(skipAfterAccountSuccess,10);add(verifyWeb,10);add(debugMode,10);add(openDiagnostics,8);
         openDiagnostics.Click+=(_,_)=>OpenTaskDiagnostics();
         openDataFile.Click += async (_, _) =>
         {
@@ -77,7 +78,7 @@ internal sealed partial class LauncherForm
             operationResult.Text = "正在提取首批IP；返回后立即共享给全部并发，不等待等量IP…";
             var requestedConcurrency=(int)mockConcurrency.Value;
             currentDataFile = await ApiAsync<DataFileView>("/files/" + currentDataFile.Id + "/simulate", HttpMethod.Post,
-                new FileSimulationRequest { KeepPreparingDevices=true,StartRow=(long)startRow.Value,PublicHeadersThroughProxy=publicHeadersThroughProxy.Checked,PublicHeaderReuse=(int)publicHeaderReuse.Value,Concurrency = requestedConcurrency, UseProxyFlow = true, ValidateRowFormat=false,SkipAfterAccountSuccess=skipAfterAccountSuccess.Checked,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,VerifyWeb=verifyWeb.Checked,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 });
+                new FileSimulationRequest { KeepPreparingDevices=true,StartRow=(long)startRow.Value,PublicHeadersThroughProxy=publicHeadersThroughProxy.Checked,PublicHeaderReuse=(int)publicHeaderReuse.Value,ProxyMaxUses=(int)proxyMaxUses.Value,Concurrency = requestedConcurrency, UseProxyFlow = true, ValidateRowFormat=false,SkipAfterAccountSuccess=skipAfterAccountSuccess.Checked,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,VerifyWeb=verifyWeb.Checked,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 });
             if(currentDataFile is not null)operationResult.Text=FilePhaseText(currentDataFile)+(currentDataFile.Concurrency<requestedConcurrency?$" · 已按账号数将并发 {requestedConcurrency} 降为 {currentDataFile.Concurrency}":"");
             dataPage = 1; fileRowsStamp = ""; await PollDataFileAsync();
         }
@@ -100,7 +101,7 @@ internal sealed partial class LauncherForm
         try
         {
             var view = await ApiAsync<DataFileView>("/files/current"); if (view is null || expected != baseUrl || inputEpoch!=fileSelectionEpoch || IsDisposed || Disposing) return;
-            if(view.UseDevicePool&&view.State=="Running"){deviceMaxUses.Value=Math.Clamp(view.DeviceMaxUses,1,int.MaxValue);deviceCooldownSeconds.Value=Math.Clamp(view.DeviceCooldownMs/1000,0,3600);}
+            if(view.UseDevicePool&&view.State=="Running"){deviceMaxUses.Value=Math.Clamp(view.DeviceMaxUses,1,int.MaxValue);deviceCooldownSeconds.Value=Math.Clamp(view.DeviceCooldownMs/1000,0,3600);proxyMaxUses.Value=Math.Clamp(view.ProxyMaxUses,1,1000000);}
             var changed = currentDataFile?.Id != view.Id; currentDataFile = view;
             if (changed) { dataPage = 1; fileRowsStamp = ""; SetResultsView(true); }
             if (!dataResultsView) return;

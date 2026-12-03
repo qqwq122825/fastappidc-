@@ -20,6 +20,7 @@ public sealed partial class DataFileWorkspace
         if(options.DeviceCooldownSeconds is <0 or >3600)throw new ArgumentException("设备冷却秒数必须为0..3600，0表示关闭。");
         if(options.DeviceMaxUses<1)throw new ArgumentException("设备使用次数必须为正整数。");
         if(options.PublicHeaderReuse<1)throw new ArgumentException("公共头使用次数必须为正整数。");
+        if(options.ProxyMaxUses<1)throw new ArgumentException("每入口账号数必须为正整数。");
         if(options.PublicHeadersThroughProxy&&!options.UseProxyFlow)throw new ArgumentException("公共头走代理需要启用SOCKS5代理流程。");
         if(options.ProxyTtlSeconds is <1 or >3600)throw new ArgumentException("IP TTL无效。");
         if (options.ProxyTimeoutSeconds is < 1 or > 60 || options.ProxyRetryCount is < 0 or > 5) throw new ArgumentException();
@@ -43,7 +44,7 @@ public sealed partial class DataFileWorkspace
                 Devices=options.UseDevicePool?DevicePoolFor(owner,options.Concurrency,options.DeviceCooldownSeconds):null,
                 Cancellation = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token), LivePool=livePool,Refill=refill, ProxyNodes = options.UseProxyFlow ? proxyNodes!.Select(p => p with { }).ToList() : [],
                 View = new() { StartRow=options.StartRow,PublicHeadersThroughProxy=options.PublicHeadersThroughProxy,PublicHeaderReuse=options.PublicHeaderReuse,ResumeVersion=0,WebReviewContractVersion=2,UseDevicePool=options.UseDevicePool,DeviceIndexVersion=options.UseDevicePool?1:0,SkipAfterAccountSuccess=options.SkipAfterAccountSuccess,VerificationEvidenceVersion=1,VerificationDurationVersion=1,SrpComputeDurationVersion=1,SrpBackend=SrpModularArithmetic.BackendName,DeviceMaxUses=options.UseDevicePool?options.DeviceMaxUses:0,Id = id, Name = source.View.Name, Source = source.View.Source, State = "Running",CreatedUtc=created.ToString("O"),ResultDirectory=relative, Mode = options.UseProxyFlow ? "ProxyGreetingMock_NoConnectTarget_NoGoogle" : "LocalMock_AccountPassword_NoNetwork", ProxyFlow = options.UseProxyFlow, ProxyNodeCount = options.UseProxyFlow ? proxyNodes!.Count : 0,
-                    ProxyActiveNodeCount=plan?.ActiveNodes??0,ProxySlotsPerNodeMin=plan?.Minimum??0,ProxySlotsPerNodeMax=plan?.Maximum??0,ProxyAssignmentVersion=options.UseProxyFlow?2:0,DebugMode=options.DebugMode,ProxyTtlSeconds=options.ProxyTtlSeconds,ProxyPoolTarget=livePool?.Target??0,ProxyPoolAvailable=livePool?.Snapshot().Available??0,
+                    ProxyActiveNodeCount=plan?.ActiveNodes??0,ProxySlotsPerNodeMin=plan?.Minimum??0,ProxySlotsPerNodeMax=plan?.Maximum??0,ProxyAssignmentVersion=options.UseProxyFlow?2:0,DebugMode=options.DebugMode,ProxyTtlSeconds=options.ProxyTtlSeconds,ProxyMaxUses=options.ProxyMaxUses,ProxyPoolTarget=livePool?.Target??0,ProxyPoolAvailable=livePool?.Snapshot().Available??0,
                     TotalBytes = source.View.TotalBytes, TotalRows = source.View.TotalRows>0?SelectedRows(source.View.TotalRows):0, RowsRead=SelectedRows(source.View.RowsRead.GetValueOrDefault()), PreflightBytes=source.View.PreflightBytes, PreflightRows=source.View.PreflightRows,HeaderEncoding=source.View.HeaderEncoding,DetectedRecordFormat=source.View.DetectedRecordFormat,SpeedAverageSeconds=1, Counts = Categories.ToDictionary(c => c, _ => 0L), Concurrency = options.Concurrency,
                     MockDelayMs = options.DelayMs, MockMinDelayMs = options.DelayMs > 0 ? options.DelayMs : options.MinDelayMs, MockMaxDelayMs = options.DelayMs > 0 ? options.DelayMs : options.MaxDelayMs, MockSuccessPercent = options.SuccessPercent, MockSeed = options.Seed, RowFormatValidation=options.ValidateRowFormat, QueueCapacity = Math.Max(100_000,options.Concurrency * 2),
                     ProcessorCount = Environment.ProcessorCount } };
@@ -428,6 +429,7 @@ public sealed partial class DataFileWorkspace
         {
             DevicePool.Lease? held=prepared;var deviceCatalogId=0;var workerProxyAddress=workerProxy?.Value.Address??"";var pendingRegistrationTimeout=preparedTimeout;
             var verifierSession=(verifier as IAccountVerifierSessionFactory)?.CreateSession();
+            var workerProxyUses=0;var rotateWorkerProxy=false;
             async Task<string> FreshPreparationProxy(CancellationToken ct)
             {
                 await WaitForResumeAsync(job,ct);
@@ -484,6 +486,7 @@ public sealed partial class DataFileWorkspace
             async Task RotateProxyAsync(bool deleteDevice,long row,int attempt,string reason,bool evict=true)
             {
                 var previous=workerProxy;if(previous is not null){if(evict)job.LivePool!.Evict(previous);previous.Dispose();workerProxy=null;}
+                workerProxyUses=0;rotateWorkerProxy=false;
                 workerProxy=await AcquireVerifiedProxyAsync(row,attempt,reason);workerProxyAddress=workerProxy?.Value.Address??"";
                 if(held is null)return;
                 if(deleteDevice)
@@ -500,6 +503,7 @@ public sealed partial class DataFileWorkspace
             {
                 // Retire failed state without preparing an unused next attempt.
                 var previous=workerProxy;workerProxy=null;workerProxyAddress="";
+                workerProxyUses=0;rotateWorkerProxy=false;
                 if(previous is not null){job.LivePool!.Evict(previous);previous.Dispose();}
                 if(deleteDevice)held?.Delete();
             }
@@ -514,6 +518,8 @@ public sealed partial class DataFileWorkspace
                 while(await input.Reader.WaitToReadAsync(token))
                 {
                     await WaitForResumeAsync(job,token);
+                    if(options.UseProxyFlow&&rotateWorkerProxy)
+                        await RotateProxyAsync(false,0,1,"EntryUseLimit",evict:false);
                     // A worker may only claim an account after its proxy, device and
                     // public headers are ready. Preparation failures therefore cannot
                     // create a result row with an empty device snapshot.
@@ -551,7 +557,7 @@ public sealed partial class DataFileWorkspace
                     }
                     await WaitForResumeAsync(job,token);
                     if(!input.Reader.TryRead(out var received))continue;
-                    var item=received with{DeviceIndex=deviceCatalogId,DeviceUsed=held?.Used??0,DeviceLimit=held is null?0:options.DeviceMaxUses};var result=item.Status==0?item:item with{Status=11,Reason=(byte)(item.Status==6?6:item.Status+2)};
+                    var item=received with{DeviceIndex=deviceCatalogId,DeviceUsed=held?.Used??0,DeviceLimit=held is null?0:options.DeviceMaxUses};var result=item.Status==0?item:item with{Status=11,Reason=(byte)(item.Status==6?6:item.Status+2)};var usedWorkerProxy=false;
                     if(item.Status==0)
                     {
                         if(accountSuccess is not null&&item.AccountKey is { } key&&accountSuccess.FindSuccess(key) is var known&&known>0){await output.Writer.WriteAsync(Skip(item),token);continue;}
@@ -594,7 +600,7 @@ public sealed partial class DataFileWorkspace
                                     var request=new AccountVerificationRequest(new(job.SourcePath,item.Row,item.Offset,item.Length),held?.Device,lease?.Value.Address??"",delay,options.Seed,options.SuccessPercent,requestStages);
                                     using var requestTrace=requestStages.BeginScope(item.Row,attempt+1,attemptProxyAddress);
                                     var verificationStarted=Stopwatch.GetTimestamp();
-                                    try{verification=await (verifierSession?.VerifyAsync(request,token)??verifier.VerifyAsync(request,token));item=item with{SrpComputeMicroseconds=checked(item.SrpComputeMicroseconds+verification.SrpComputeMicroseconds)};}
+                                    try{usedWorkerProxy=options.UseProxyFlow;verification=await (verifierSession?.VerifyAsync(request,token)??verifier.VerifyAsync(request,token));item=item with{SrpComputeMicroseconds=checked(item.SrpComputeMicroseconds+verification.SrpComputeMicroseconds)};}
                                     finally{var verificationMs=Stopwatch.GetElapsedTime(verificationStarted).TotalMilliseconds;RecordStage("PrimaryVerification",verificationStarted);item=item with{VerificationElapsedMs=item.VerificationElapsedMs+verificationMs};held?.CompleteUse();}
                                     // Primary device use ends HERE. Web uses its own HTTP session,
                                     // not a device, and device cooldown overlaps the Web phase.
@@ -656,6 +662,7 @@ public sealed partial class DataFileWorkspace
                         finally{Interlocked.Decrement(ref inFlight);}
                     }
                     await output.Writer.WriteAsync(result,token);
+                    if(usedWorkerProxy&&workerProxy is not null&&++workerProxyUses>=options.ProxyMaxUses)rotateWorkerProxy=true;
                 }
             }
             catch(RequestStageTimeoutException timeout)when(!token.IsCancellationRequested)

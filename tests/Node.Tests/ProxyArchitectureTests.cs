@@ -18,6 +18,7 @@ internal static class ProxyArchitectureTests
   yield return ("Connection test extracts exactly1 without changing saved URL and independently checks Google/exit",Connectivity);
   yield return ("Public header use16 refreshes exactly once before dispatch, preserving generation evidence",Headers16);
   yield return ("Header reuse option change is honored even in direct-header mode",HeaderOptionChange);
+  yield return ("One worker rotates a healthy SOCKS5 entry after the configured account limit",HealthyEntryRotation);
   yield return ("Per-stage timeout traces retain concurrent row and IP:port context without raw exception secrets",StageContexts);
   yield return ("Cached17 recover header preparation while3 missing devices cannot stop their work",Cached17);
   yield return ("Preparation timeout at accountRetry0 changes route and keeps preparing",PreparationRetry);
@@ -69,6 +70,16 @@ internal static class ProxyArchitectureTests
   public Task RetireAsync(RegisteredDevice d,CancellationToken t)=>Task.CompletedTask;
  }
  static async Task HeaderOptionChange(){var reg=new OptionRegistrar();var pool=new DevicePool(reg,TimeSpan.Zero);await using(var first=await pool.RentAsync(new("self","a",0,PublicHeaderReuse:15),15,default)){}await using var second=await pool.RentAsync(new("self","b",0,PublicHeaderReuse:1),15,default);Check(reg.Calls==2&&((Bound)second.Device.State!).ReuseLimit==1,"direct header reuse option ignored");}
+ sealed class RouteVerifier:IAccountVerifier
+ {
+  public ConcurrentQueue<string> Routes=[];
+  public Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token){Routes.Enqueue(request.ProxyAddress);return Task.FromResult(new AccountVerificationResult(AccountOutcome.PasswordCorrect,Evidence:new(200,"FIXTURE_OK",IsSimulated:true)));}
+ }
+ static async Task HealthyEntryRotation()
+ {
+  await using var first=new Socks();await using var second=new Socks();await using var third=new Socks();var verifier=new RouteVerifier();var (lab,ready)=await Workspace(new OptionRegistrar(),verifier,5);
+  using(lab){var options=Options(1) with{UseProxyFlow=true,ProxyMaxUses=2,DeviceMaxUses=100};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address},new(){Address=third.Address}]).Id);var routes=verifier.Routes.ToArray();Check(result.State=="Completed"&&routes.Length==5,"rotation fixture did not finish");Check(routes[0]==routes[1]&&routes[2]==routes[3]&&routes[0]!=routes[2]&&routes[2]!=routes[4],"expected groups 2,2,1 on three healthy entries: "+string.Join(',',routes));Check(result.ProxyPoolEvicted==0&&result.ProxyMaxUses==2,"healthy rotation must not quarantine entries");}
+ }
  static async Task StageContexts()
  {
   var records=new List<object>();var runner=new RequestStageRunner(TimeSpan.FromMilliseconds(40));Observe(runner,records);

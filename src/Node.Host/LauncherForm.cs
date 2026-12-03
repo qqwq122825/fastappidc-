@@ -80,7 +80,7 @@ internal sealed partial class LauncherForm : Form
         clearDataButton.Enabled=running&&!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&!busy&&currentDataFile?.State!="Running";
         if(clearingData)openDataFile.Enabled=false;else openDataFile.Enabled=running&&!registeringFile&&currentDataFile?.State!="Running";
         cancelBatch.Enabled = running && !busy && (dataResultsView ? activeExportId.Length > 0 || (!fileExporting && currentDataFile?.State == "Running") : !testPending && localNetworkBusy);
-        startRow.Enabled=publicHeadersThroughProxy.Enabled=publicHeaderReuse.Enabled=skipAfterAccountSuccess.Enabled=verifyWeb.Enabled=deviceCooldownSeconds.Enabled=deviceMaxUses.Enabled=!clearingData&&!fileStarting&&currentDataFile?.State!="Running";
+        startRow.Enabled=publicHeadersThroughProxy.Enabled=publicHeaderReuse.Enabled=proxyMaxUses.Enabled=skipAfterAccountSuccess.Enabled=verifyWeb.Enabled=deviceCooldownSeconds.Enabled=deviceMaxUses.Enabled=!clearingData&&!fileStarting&&currentDataFile?.State!="Running";
         refreshBatch.Enabled = running && !busy;
     }
 

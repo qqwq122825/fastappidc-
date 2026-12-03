@@ -116,6 +116,7 @@ public sealed record DataFileView
     public int ProxyAssignmentVersion { get; init; }
     public bool DebugMode { get; init; }
     public int ProxyTtlSeconds { get; init; } = 60;
+    public int ProxyMaxUses { get; init; } = 6;
     public int ProxyPoolTarget { get; init; }
     public int ProxyPoolAvailable { get; init; }
     public int ProxyPoolExpired { get; init; }
@@ -201,6 +202,8 @@ public sealed record FileSimulationRequest
     public bool VerifyWeb { get; init; }
     // Main UI always60s; short values are available only for finite offline fixtures.
     public int ProxyTtlSeconds { get; init; } = 60;
+    // One worker keeps one SOCKS5 entry for this many completed account requests.
+    public int ProxyMaxUses { get; init; } = 6;
     public long InitialProxyAgeMs { get; init; }
     // Legacy API/fixtures may opt into row format validation. The main UI uses false.
     public bool ValidateRowFormat { get; init; } = true;
