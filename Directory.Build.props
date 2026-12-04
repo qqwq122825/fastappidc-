@@ -4,6 +4,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <Deterministic>true</Deterministic>
-    <Version>0.1.0</Version>
+    <Version>2026.12.4.1</Version>
+    <BuildDateUtc8>$([System.DateTime]::UtcNow.AddHours(8).ToString('yyyy-MM-dd'))</BuildDateUtc8>
   </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="BuildDateUtc8" Value="$(BuildDateUtc8)" />
+  </ItemGroup>
 </Project>

@@ -12,6 +12,12 @@ if ($LASTEXITCODE -ne 0) { throw "Publish failed: $LASTEXITCODE" }
 $exe = Join-Path $OutputDirectory 'NodeController.exe'
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Published EXE is missing.' }
 $hash = Get-Sha256 $exe
+$versionInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+$releaseVersion = $versionInfo.FileVersion
+$productVersion = $versionInfo.ProductVersion
+if ($productVersion -notmatch '\+([0-9a-fA-F]{7})') { throw 'Missing real source revision in EXE ProductVersion.' }
+$releaseCommit = $Matches[1].ToLowerInvariant()
+$packageName = "NodeController-v$releaseVersion-$releaseCommit-win-x64"
 
 # Fresh folder containing ONLY the EXE: prove no sibling SDK/runtime/DLL is needed.
 # Isolate all settings so a developer's real API credentials never enter the package.
@@ -22,13 +28,14 @@ $copy = Join-Path $standalone 'NodeController.exe'
 Copy-Item -LiteralPath $exe -Destination $copy
 $stdout = Join-Path $scratch 'stdout.txt'
 $stderr = Join-Path $scratch 'stderr.txt'
-$variables = @('NODE_HOST_TOKEN','NODE_DATA_DIR','DOTNET_ROOT','DOTNET_MULTILEVEL_LOOKUP')
+$variables = @('NODE_HOST_TOKEN','NODE_SETTINGS_DIR','NODE_DATA_DIR','DOTNET_ROOT','DOTNET_MULTILEVEL_LOOKUP')
 $saved = @{}
 foreach ($name in $variables) { $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 $process = $null
 try {
     $env:NODE_HOST_TOKEN = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
     $env:NODE_DATA_DIR = Join-Path $scratch 'isolated-data'
+    $env:NODE_SETTINGS_DIR = Join-Path $scratch 'isolated-settings'
     $env:DOTNET_ROOT = Join-Path $scratch 'runtime-not-installed'
     $env:DOTNET_MULTILEVEL_LOOKUP = '0'
     $process = Start-Process -FilePath $copy -ArgumentList '--serve' -WorkingDirectory $standalone -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -65,6 +72,10 @@ try {
     $dbBytes = [IO.File]::ReadAllBytes($database)
     if ([Text.Encoding]::ASCII.GetString($dbBytes,0,15) -ne 'SQLite format 3') { throw 'SQLite file header invalid.' }
     $health = Request-Local '/health' | ConvertFrom-Json
+    if ($health.version -ne $releaseVersion -or $health.commitId -ne $releaseCommit -or $health.buildId -notlike "*v$releaseVersion*") { throw 'PE/runtime build identity mismatch.' }
+    $releaseDate = $health.buildDate.Replace('-', '')
+    $packageName = "NodeController-v$releaseVersion-$releaseDate-$releaseCommit-win-x64"
+    Write-Output ('BUILD_ID=' + $health.buildId)
     if ($health.pid -ne $process.Id) { throw 'Standalone health PID mismatch.' }
     $html = Request-Local '/'
     if ($html -notmatch 'id="sourceUrl" type="text"') { throw 'Embedded plaintext API UI is missing.' }
@@ -86,6 +97,9 @@ $readme = @'
 NodeController / Windows x64 / .NET 10 self-contained EXE
 
 Close the old EXE before upgrade. Keep the existing data directory.
+Default Windows settings: C:\NodeController\settings (shared across EXE versions/directories; save all task parameters; source start row is remembered). Database and task/error logs stay under this EXE directory/data.
+Local/remote use ONE port (default8776). External OFF binds127.0.0.1 only; ON binds all interfaces on the same port, retaining authentication and local-admin isolation. No firewall change.
+Both native and browser tables preview at most100 rows. Use the exact full-email query button for other records; preview is not all records in memory. Export remains complete.
 New task business records are stored in data/tasks/.../results.sqlite (including plaintext account/password, result, stage0=init/1=complete, HTTP/EC/HSC/AU and timing/counters).
 Software failures are recorded in errors.txt even when Debug is OFF. Entries contain task/physical-line/stage, classification, exception chain/system codes and sanitized raw error (max2048 characters). Pure timeouts use counters; explicit business rejections are not software exceptions.
 Debug adds per-attempt device/proxy/timing traces and safe SPD classification facts, never session keys, decrypted SPD or authentication secrets.
@@ -95,9 +109,9 @@ Do not share results.sqlite, account files, device material, settings or busines
 The package contains no real accounts, device identities, saved settings or runtime data. Automated acceptance uses synthetic/loopback fixtures only; real Apple/provider acceptance is not claimed.
 Run --serve for the embedded HTTP server; GUI requires Windows desktop. Restrict remote access to trusted networks.
 '@
-[IO.File]::WriteAllText((Join-Path $OutputDirectory 'README.txt'), $readme, [Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText((Join-Path $OutputDirectory 'README.txt'), ($readme + "`nVersion: $releaseVersion`nCommit: $releaseCommit`nProductVersion: $productVersion`n"), [Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $OutputDirectory 'SHA256SUMS.txt'), ($hash + '  NodeController.exe' + "`n"), [Text.Encoding]::ASCII)
-$zip = Join-Path (Join-Path $root 'artifacts') 'NodeController-server-win-x64.zip'
+$zip = Join-Path (Join-Path $root 'artifacts') ($packageName + '.zip')
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zipStream = [IO.File]::Open($zip, [IO.FileMode]::Create, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
@@ -123,4 +137,8 @@ Write-Output ('EXE=' + $exe)
 Write-Output ('EXE_SHA256=' + $hash)
 Write-Output ('SERVER_ZIP=' + $zip)
 Write-Output ('ZIP_SHA256=' + (Get-Sha256 $zip))
+if ($env:GITHUB_OUTPUT) {
+    Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ('package_name=' + $packageName)
+    Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ('package_path=' + $zip)
+}
 Write-Output 'PACKAGE=PASS'

@@ -185,6 +185,9 @@ public sealed record DataFileRow
 }
 public sealed record DataFilePage
 {
+    public bool Preview {get;init;}
+    public bool HasMore {get;init;}
+    public string Query {get;init;}="";
     public long Total { get; init; }
     public long Page { get; init; }
     public int PageSize { get; init; }

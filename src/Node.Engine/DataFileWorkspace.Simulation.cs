@@ -33,7 +33,7 @@ public sealed partial class DataFileWorkspace
         try
         {
             var id = Guid.NewGuid().ToString("N");var created=DateTimeOffset.UtcNow;var local=created.ToOffset(TimeSpan.FromHours(8));var relative=Path.Combine("tasks",local.ToString("yyyy-MM-dd"),local.ToString("HH-mm-ss-fff")+"_"+id);var folder=Path.Combine(Path.GetDirectoryName(root)!,relative);Directory.CreateDirectory(folder);var selectedFirstRow=options.StartRow<=0?1:options.StartRow;long SelectedRows(long physicalRows)=>Math.Max(0,physicalRows-selectedFirstRow+1);
-            File.WriteAllText(Path.Combine(folder,"README.txt"),"历史任务结果（只读，不支持重新校验）\n时间目录按UTC+8命名。job.json为任务元数据，rows.bin和*.idx为结果索引，调试开启时有attempts.jsonl/idx。\n原始TXT未复制；预览和导出仍需原文件保持原位且内容不变。请通过程序历史任务查看、筛选和导出，不要手动修改索引。\n");
+            File.WriteAllText(Path.Combine(folder,"README.txt"),"历史任务结果（只读，不支持重新校验）\n时间目录按UTC+8命名。job.json为任务元数据，rows.bin和*.idx为结果索引，调试开启时有attempts.jsonl/idx。\n新任务业务结果在 results.sqlite；预览最多100条，更多请按完整邮箱查询。账号密码/详情导出不再依赖原TXT；旧历史或原格式字节导出仍需原文件。请通过程序历史任务查看、筛选和导出，不要手动修改索引。\n");
             ExpiringProxyPool? livePool=null;
             if(options.UseProxyFlow)
             {
@@ -323,7 +323,7 @@ public sealed partial class DataFileWorkspace
                     CpuPeakPercent = cpuPeak, EffectiveCpuCores = elapsed > 0 ? (cpu - initialCpu) / elapsed : 0, ProcessThreads = process.Threads.Count };
                 // Always keep one bounded terminal report. Debug mode only controls
                 // high-volume per-attempt traces; failures must remain diagnosable.
-                if (state != "Running") WriteTerminalDiagnostics(state, error,terminalError);
+                if (state != "Running") { job.LiveResults.Clear();WriteTerminalDiagnostics(state, error,terminalError); }
                 Save(job);
                 if (state != "Running") { scanGate.Release(); gateReleased = true; }
             }

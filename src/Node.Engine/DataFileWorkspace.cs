@@ -260,6 +260,25 @@ public sealed partial class DataFileWorkspace : IDisposable
         finally { records?.Dispose(); foreach (var stream in categories) stream.Dispose(); hash.Dispose(); if (!gateReleased) scanGate.Release(); }
     }
     private static string Category(string category) => category == "all" || Categories.Contains(category) ? category : throw new ArgumentException("Unknown category.");
+    public DataFilePage Preview(string owner,string id,string category,string query="")
+    {
+        Category(category);query=(query??"").Trim();
+        if(query.Length>254||query.Length>0&&!System.Text.RegularExpressions.Regex.IsMatch(query,@"^[^@\s]+@[^@\s]+$",System.Text.RegularExpressions.RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))throw new ArgumentException("请输入完整邮箱（最长254字符），不支持模糊搜索。");
+        var watch=Stopwatch.StartNew();var job=Find(owner,id);var view=Get(owner,id);List<DataFileRow> rows;bool more;
+        if(view.SqliteResultsVersion>0)
+        {
+            rows=view.RowsCommitted==0?[]:SqliteResultStore.Read(job.Folder,category,0,101,-1,Math.Max(1,view.StartRow)+view.RowsCommitted-1,query);
+            more=rows.Count>100;if(more)rows.RemoveAt(100);
+            var proxies=history.ProxyAddresses(owner,id,rows.Select(row=>row.ProxyCatalogId).ToArray());var devices=history.DeviceDetails(owner,id,rows.Select(row=>row.DeviceCatalogId).ToArray());
+            for(var i=0;i<rows.Count;i++){var row=rows[i];rows[i]=row with{ProxyAddress=proxies.GetValueOrDefault(row.ProxyCatalogId,"")};if(devices.TryGetValue(row.DeviceCatalogId,out var device))rows[i]=rows[i] with{DeviceId=device.Id,DeviceModel=device.Model,DeviceOsVersion=device.OsVersion};}
+        }
+        else
+        {
+            if(query.Length>0)throw new InvalidOperationException("旧二进制历史没有邮箱索引；不会执行海量模糊扫描，请导出后查询。");
+            var legacy=Page(owner,id,category,1,100);rows=legacy.Rows.Take(100).ToList();more=legacy.Total>rows.Count;
+        }
+        return new(){Preview=true,HasMore=more,Query=query,Total=rows.Count,Rows=rows,Page=1,PageSize=100,LiveCapacity=100,ReturnedTotal=view.RowsCommitted,QueryMs=watch.Elapsed.TotalMilliseconds};
+    }
     public DataFilePage Page(string owner, string id, string category, long page, int size)
     {
         Category(category); if (page < 1 || size is < 1 or > 500) throw new ArgumentException("Invalid page.");

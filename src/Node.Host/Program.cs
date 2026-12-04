@@ -7,6 +7,10 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if(args.Contains("--settings-contract",StringComparer.Ordinal))
+        {Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(SettingsContract.Run()));return;}
+        if(args.Contains("--version",StringComparer.Ordinal))
+        {Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new Node.Contracts.HealthInfo()));return;}
         if (args.Contains("--serve", StringComparer.Ordinal))
         {
             try { Backend.RunAsync(args).GetAwaiter().GetResult(); }
@@ -20,6 +24,8 @@ internal static class Program
         }
         if(args.Contains("--request-stage-contract",StringComparer.Ordinal)){Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(RequestStagePreview.RunAsync().GetAwaiter().GetResult()));return;}
         ApplicationConfiguration.Initialize();
+        if(args.Contains("--preview-ui-contract",StringComparer.Ordinal))
+        {using var form=new LauncherForm();Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(form.PreviewUiContract()));return;}
         if(args.Contains("--device-ui-contract",StringComparer.Ordinal))
         {
             using var form=new LauncherForm();Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(form.DeviceUiContract(args.Contains("--screenshot",StringComparer.Ordinal)?args[Array.IndexOf(args,"--screenshot")+1]:null)));return;

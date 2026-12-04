@@ -112,6 +112,7 @@ internal static class DataFileEndpoints
             var page = long.TryParse(c.Request.Query["page"], out var p) ? p : 1;
             var size = int.TryParse(c.Request.Query["size"], out var s) ? s : 100;
             var category = c.Request.Query["category"].FirstOrDefault() ?? "all";
+            if(c.Request.Query["preview"].FirstOrDefault() is "true" or "1")return Results.Json(lab.Preview(Owner(c),id,category,c.Request.Query["query"].FirstOrDefault()??""));
             return Results.Json(lab.Page(Owner(c), id, category, page, size));
         }));
         app.MapPost("/files/{id}/export-ticket", (string id, HttpContext c) => Safe(() =>

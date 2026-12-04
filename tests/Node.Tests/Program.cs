@@ -9,6 +9,14 @@ using Node.Probes;
 
 var tests = new List<(string Name, Func<Task> Run)>
 {
+    ("Build identity uses PE version, UTC+8 build date and real source revision, not r18 text",()=>RunSync(()=>
+    {
+        var health=new HealthInfo();Equal(HealthInfo.CurrentVersion,health.Version,"runtime version");
+        True(Version.TryParse(health.Version,out var version)&&version.Major==2026,"real PE version");
+        True(DateOnly.TryParseExact(health.BuildDate,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out _),"recorded build date");
+        True(health.CommitId.Length==7&&health.CommitId.All(Uri.IsHexDigit),"Git source revision");
+        True(health.BuildId.Contains("v"+health.Version)&&health.BuildId.Contains(health.CommitId)&&!health.BuildId.Contains("r18"),"display identity");
+    })),
     ("Account/password TXT exports all205 and filtered rows without metadata, normalizes delimiter", async () =>
     {
         var dir=Path.Combine(Path.GetTempPath(),"node-export-format-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"synthetic.txt");
@@ -498,6 +506,7 @@ tests.AddRange(DevicePoolTests.Cases());
 tests.AddRange(RequestStageTests.Cases());
 tests.AddRange(AccountSkipTests.Cases());
 tests.AddRange(SoftwareErrorTests.Cases());
+tests.AddRange(PreviewTests.Cases());
 tests.AddRange(AppleProtocolTests.Cases());
 tests.AddRange(TimeoutRecoveryTests.Cases());
 tests.AddRange(BugfixRegressionTests.Cases());

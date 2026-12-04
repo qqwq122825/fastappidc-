@@ -43,8 +43,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Export regression failed: $LASTEXITCODE" }
       - name: Verify hourly display (per-second speed unchanged)
         shell: pwsh
-        run: node scripts/check_hourly_speed_ui.js src/Node.Host/wwwroot/index.html
+        run: |
+          node scripts/check_hourly_speed_ui.js src/Node.Host/wwwroot/index.html
+          node scripts/check_preview_ui.js .
       - name: Test, publish standalone EXE and smoke test
+        id: package
         shell: pwsh
         run: ./scripts/Package-Server.ps1 -OutputDirectory ./artifacts/win-x64
       - name: Verify native hourly display in packaged EXE
@@ -61,6 +64,8 @@ jobs:
           $raw = Get-Content $stdout -Raw -Encoding utf8
           Write-Output $raw
           $contract = $raw | ConvertFrom-Json
+          $expectedVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion
+          if ($contract.uiDisplayCopy.title -notlike "*v$expectedVersion*") { throw 'Window title lacks the real version.' }
           $phases = @($contract.averageSpeedPhases)
           if ($phases.Count -ne 6) { throw 'Missing speed phases' }
           $rates = @('—', '—', '40.0', '50.0', '50.0', '55.5')
@@ -75,14 +80,34 @@ jobs:
             }
           }
           Write-Output 'NATIVE_HOURLY=PASS; original per-second rates unchanged'
+      - name: Verify preview100 and global settings contracts
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path ./artifacts/win-x64/NodeController.exe).Path
+          foreach ($flag in @('--preview-ui-contract', '--settings-contract')) {
+            $stdout = Join-Path $env:RUNNER_TEMP ($flag.TrimStart('-') + '.json')
+            $stderr = $stdout + '.stderr'
+            $process = Start-Process -FilePath $exe -ArgumentList $flag -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            if ($process.ExitCode -ne 0) { Get-Content $stderr; throw "Contract failed: $flag" }
+            $raw = Get-Content $stdout -Raw -Encoding utf8
+            Write-Output $raw
+            $value = $raw | ConvertFrom-Json
+            if ($flag -eq '--preview-ui-contract' -and ($value.firstRows -ne 100 -or $value.queryRows -ne 17 -or $value.resetRows -ne 100 -or $value.historyRows -ne 100 -or -not $value.noPager)) { throw 'Preview UI bounds failed.' }
+            if ($flag -eq '--settings-contract' -and ($value.defaultPort -ne 8776 -or $value.defaultDirectory -ne 'C:\NodeController\settings' -or -not $value.allFieldsRoundTrip -or -not $value.crossVersionSettings -or -not $value.writeFailureReported -or -not $value.legacyUnchanged)) { throw 'Global settings contract failed.' }
+          }
+      - name: Verify single local/external port and authorization boundary
+        shell: pwsh
+        run: |
+          python scripts/check_single_port.py artifacts/win-x64/NodeController.exe
+          if ($LASTEXITCODE -ne 0) { throw "Single-port acceptance failed: $LASTEXITCODE" }
       - name: Upload Windows EXE
         uses: actions/upload-artifact@v4
         with:
-          name: NodeController-win-x64
+          name: ${{ steps.package.outputs.package_name }}
+          # One versioned artifact ZIP; its root has EXE/README/checksum, no duplicate inner ZIP.
           path: |
             artifacts/win-x64/NodeController.exe
-            artifacts/win-x64/SHA256SUMS.txt
             artifacts/win-x64/README.txt
-            artifacts/NodeController-server-win-x64.zip
+            artifacts/win-x64/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14

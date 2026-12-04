@@ -78,10 +78,23 @@ public sealed record CpuResult
 
 public sealed record HealthInfo
 {
-    public const string CurrentBuild="20261203-start-read-shards-r18";
+    private static readonly System.Reflection.Assembly BuildAssembly=typeof(HealthInfo).Assembly;
+    public static string CurrentVersion {get;}=System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyFileVersionAttribute>(BuildAssembly)?.Version??"UNKNOWN";
+    public static string CurrentCommit {get;}=ReadCommit();
+    public static string CurrentBuildDate {get;}=System.Reflection.CustomAttributeExtensions.GetCustomAttributes<System.Reflection.AssemblyMetadataAttribute>(BuildAssembly).FirstOrDefault(value=>value.Key=="BuildDateUtc8")?.Value??"UNKNOWN";
+    public static string CurrentBuild {get;}=$"v{CurrentVersion} · {CurrentBuildDate} · {CurrentCommit}";
+    private static string ReadCommit()
+    {
+        var version=System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(BuildAssembly)?.InformationalVersion??"";
+        var at=version.IndexOf('+');if(at<0||version.Length-at<8)return "UNKNOWN";
+        var revision=version[(at+1)..];return revision[..7];
+    }
     public string BuildId {get;init;}=CurrentBuild;
+    public int ListenPort {get;init;}
     public int Pid { get; init; }
-    public string Version { get; init; } = "0.1.0";
+    public string Version { get; init; } = CurrentVersion;
+    public string CommitId {get;init;}=CurrentCommit;
+    public string BuildDate {get;init;}=CurrentBuildDate;
     public int ProcessorCount { get; init; } = Environment.ProcessorCount;
 }
 
@@ -136,6 +149,15 @@ public sealed record ProxyPoolImportResult
 
 public sealed record ProxyApiSettings
 {
+    public int ListenPort {get;init;}=8776;
+    public long StartRow {get;init;}
+    public bool PublicHeadersThroughProxy {get;init;}=true;
+    public int PublicHeaderReuse {get;init;}=15;
+    public int ProxyMaxUses {get;init;}=6;
+    public int DeviceMaxUses {get;init;}=100;
+    public int DeviceCooldownSeconds {get;init;}
+    public bool SkipAfterAccountSuccess {get;init;}
+    public bool DebugMode {get;init;}
     public string SourceUrl { get; init; } = "";
     public ProxyKind ProxyKind { get; init; } = ProxyKind.Socks5;
     public int Concurrency { get; init; } = 20;

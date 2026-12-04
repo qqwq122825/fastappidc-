@@ -16,10 +16,11 @@ public static class Backend
 {
     public static async Task RunAsync(string[] args)
     {
-        var port = ReadPort(args, "--port", 0, allowZero: true);
+        var settingsStore = new ProxyApiSettingsStore();
+        var savedPort=settingsStore.Load("self").ListenPort;
+        var port = ReadPort(args,"--port",ReadPort(args,"--http-port",savedPort,allowZero:true),allowZero:true);
         var external = args.Contains("--external", StringComparer.Ordinal);
-        var externalPort = ReadPort(args, "--http-port", 8080, allowZero: false);
-        if (external && port != 0 && port == externalPort) throw new ArgumentException("Control and external ports must differ.");
+        if(args.Contains("--port",StringComparer.Ordinal)&&args.Contains("--http-port",StringComparer.Ordinal)&&port!=ReadPort(args,"--http-port",port,allowZero:true))throw new ArgumentException("本地和外部共用同一端口；--port 与旧 --http-port 参数不能不同。");
         var adminToken = Environment.GetEnvironmentVariable("NODE_HOST_TOKEN");
         if (string.IsNullOrWhiteSpace(adminToken)) adminToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         if (adminToken.Length < 16 || adminToken.Length > 1024) throw new ArgumentException("Invalid local control token configuration.");
@@ -35,16 +36,14 @@ public static class Backend
             options.AddServerHeader = false;
             options.Limits.MaxRequestBodySize = 300 * 1024;
             options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(10);
-            options.Listen(IPAddress.Loopback, port);
-            if (external) options.ListenAnyIP(externalPort);
+            if(external)options.ListenAnyIP(port);else options.Listen(IPAddress.Loopback,port);
         });
         var app = builder.Build();
         var coordinators = new Dictionary<string, RunCoordinator>(StringComparer.Ordinal);
         var pools = new Dictionary<string, ProxyPoolService>(StringComparer.Ordinal);
-        var settingsStore = new ProxyApiSettingsStore();
         var fileDataRoot = Environment.GetEnvironmentVariable("NODE_DATA_DIR");
         var dataRoot = string.IsNullOrWhiteSpace(fileDataRoot) ? Path.Combine(AppContext.BaseDirectory, "data") : fileDataRoot;
-        // NODE_APPLE_MODE=real (default) drives the live GSA/IDMSA protocols; simulate keeps the
+        // NODE_APPLE_MODE=real (default) drives the live GSA protocol; simulate keeps the
         // seeded local lab. Real mode never fabricates an Apple verdict.
         var appleMode = (Environment.GetEnvironmentVariable("NODE_APPLE_MODE") ?? "real").Trim().ToLowerInvariant();
         using var fileWorkspace = appleMode is "simulate" or "sim" or "mock"
@@ -71,7 +70,7 @@ public static class Backend
             context.Response.Headers["Cache-Control"] = "no-store";
             context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
             var onControl = context.Connection.LocalPort == controlPort &&
-                context.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote);
+                context.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote.IsIPv4MappedToIPv6?remote.MapToIPv4():remote);
             if (onControl &&
                 (context.Request.Host.Port != controlPort ||
                  context.Request.Host.Host is not ("127.0.0.1" or "localhost")))
@@ -92,7 +91,7 @@ public static class Backend
                 context.Items["owner"] = "self";
                 context.Items["admin"] = true;
             }
-            else if (external && context.Connection.LocalPort == externalPort)
+            else if (external && context.Connection.LocalPort == controlPort)
             {
                 string? owner = null;
                 // Visit every configured key, even after a match; avoid prefix/length comparisons.
@@ -136,7 +135,7 @@ public static class Backend
         });
         app.MapGet("/devices/pool", () => Results.Json(fileWorkspace.DevicePoolState()));
         app.MapGet("/health", () => new HealthInfo
-        { Pid = Environment.ProcessId, Version = "0.1.0", ProcessorCount = Environment.ProcessorCount });
+        { Pid = Environment.ProcessId, ListenPort=controlPort, Version = HealthInfo.CurrentVersion, ProcessorCount = Environment.ProcessorCount });
         // Global display-only state: no owner, task inputs, credentials or task results are exposed.
         app.MapGet("/activity", () =>
         {
@@ -185,14 +184,14 @@ public static class Backend
         {
             try { return Results.Json(settingsStore.Load((string)context.Items["owner"]!)); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException or JsonException or ArgumentException)
-            { return Results.Json(new { error = "无法读取配置文件或迁移旧配置；请检查程序目录写权限，必要时重新保存。" }, statusCode: 503); }
+            { return Results.Json(new { error = "无法读取配置文件或迁移旧配置；请检查全局配置目录的写入权限，必要时重新保存。" }, statusCode: 503); }
         });
         app.MapPost("/proxy-api/settings", (ProxyApiSettings settings, HttpContext context) =>
         {
-            try { settingsStore.Save((string)context.Items["owner"]!, settings); return Results.Json(new { saved = true }); }
+            try { settingsStore.Save((string)context.Items["owner"]!, settings); return Results.Json(new { saved = true, directory=settingsStore.DirectoryPath }); }
             catch (ArgumentException error) { return Results.Json(new { error = error.Message }, statusCode: 400); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
-            { return Results.Json(new { error = "配置保存失败；没有提取 API 或发出检测请求。" }, statusCode: 503); }
+            { return Results.Json(new { error = "配置保存失败；请检查 C:\\NodeController 的写入权限。没有提取 API 或发出检测请求。" }, statusCode: 503); }
         });
         app.MapPost("/proxy-api/connectivity", async (ProxyApiSettings settings,HttpContext context) =>
         {
@@ -365,12 +364,12 @@ public static class Backend
             await app.StartAsync();
             var server = app.Services.GetRequiredService<IServer>();
             var addresses = server.Features.Get<IServerAddressesFeature>()?.Addresses ?? [];
-            var controlUrl = addresses.Select(value => new Uri(value)).First(uri => uri.Scheme == "http" && uri.IsLoopback);
+            var controlUrl = addresses.Select(value => new Uri(value)).First(uri => uri.Scheme == "http");
             controlPort = controlUrl.Port;
             Console.WriteLine("READY " + JsonSerializer.Serialize(new
             {
-                url = $"http://127.0.0.1:{controlPort}", pid = Environment.ProcessId, version = "0.1.0",
-                externalUrl = external ? $"http://{Dns.GetHostName()}:{externalPort}" : ""
+                url = $"http://127.0.0.1:{controlPort}", pid = Environment.ProcessId, version = HealthInfo.CurrentVersion,buildId=HealthInfo.CurrentBuild,commitId=HealthInfo.CurrentCommit,buildDate=HealthInfo.CurrentBuildDate,
+                externalUrl = external ? $"http://{Dns.GetHostName()}:{controlPort}" : ""
             }));
             await app.WaitForShutdownAsync();
         }

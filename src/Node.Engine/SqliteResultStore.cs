@@ -24,7 +24,8 @@ internal sealed class SqliteResultStore : IDisposable
               stage INTEGER CHECK(stage IS NULL OR stage IN (0,1)),http INTEGER,ec INTEGER,hsc TEXT,au TEXT,code TEXT NOT NULL,
               simulated INTEGER NOT NULL,elapsed_ms INTEGER NOT NULL,srp_us INTEGER NOT NULL,timeout_count INTEGER NOT NULL,
               source_offset INTEGER NOT NULL,source_length INTEGER NOT NULL,device_used INTEGER NOT NULL,device_limit INTEGER NOT NULL,error_offset INTEGER,reason_code INTEGER NOT NULL,proxy_id INTEGER NOT NULL,device_id INTEGER NOT NULL,debug_reason TEXT,debug_timeout TEXT);
-            CREATE INDEX results_by_status ON results(result,line); PRAGMA user_version=1;
+            CREATE INDEX results_by_status ON results(result,line);
+            CREATE INDEX results_by_account ON results(account,line); PRAGMA user_version=1;
             """;cmd.ExecuteNonQuery();
         }
         transaction=db.BeginTransaction();insert=db.CreateCommand();insert.Transaction=transaction;
@@ -64,10 +65,12 @@ internal sealed class SqliteResultStore : IDisposable
     public void Flush(){errors?.Flush(true);diagnostics?.Flush(true);transaction.Commit();transaction.Dispose();transaction=db.BeginTransaction();insert.Transaction=transaction;}
     public void Dispose(){transaction.Dispose();insert.Dispose();db.Dispose();errors?.Dispose();diagnostics?.Dispose();}
     public static long Count(string folder){using var db=Open(folder,true);using var cmd=db.CreateCommand();cmd.CommandText="SELECT count(*) FROM results";return (long)cmd.ExecuteScalar()!;}
-    public static List<DataFileRow> Read(string folder,string category,long offset,int limit,long afterLine=-1,long maximumLine=long.MaxValue)
+    public static List<DataFileRow> Read(string folder,string category,long offset,int limit,long afterLine=-1,long maximumLine=long.MaxValue,string query="")
     {
+        if(query.Length>0)EnsureAccountIndex(folder);
         using var db=Open(folder,true);using var cmd=db.CreateCommand();
-        cmd.CommandText="SELECT * FROM results WHERE ($category='all' OR result=$category) AND line>$after AND line<=$maximum ORDER BY line LIMIT $limit OFFSET $offset";
+        cmd.CommandText="SELECT * FROM results WHERE ($category='all' OR result=$category) AND line>$after AND line<=$maximum"+(query.Length>0?" AND account=$query":"")+" ORDER BY line LIMIT $limit OFFSET $offset";
+        if(query.Length>0)cmd.Parameters.AddWithValue("$query",query);
         cmd.Parameters.AddWithValue("$maximum",maximumLine);cmd.Parameters.AddWithValue("$after",afterLine);cmd.Parameters.AddWithValue("$category",category);cmd.Parameters.AddWithValue("$limit",limit);cmd.Parameters.AddWithValue("$offset",offset);
         using var reader=cmd.ExecuteReader();var rows=new List<DataFileRow>();
         while(reader.Read())
@@ -76,6 +79,12 @@ internal sealed class SqliteResultStore : IDisposable
             rows.Add(new(){LineNumber=reader.GetInt64(0),Account=reader.IsDBNull(1)?"":reader.GetString(1),Password=reader.IsDBNull(2)?"":reader.GetString(2),Status=status,Stage=reader.IsDBNull(4)?null:reader.GetInt32(4),HttpStatus=reader.IsDBNull(5)?null:reader.GetInt32(5),Ec=reader.IsDBNull(6)?null:reader.GetInt64(6),Hsc=reader.IsDBNull(7)?null:reader.GetString(7),Au=reader.IsDBNull(8)?null:reader.GetString(8),BusinessCode=reader.GetString(9),HttpIsSimulated=reader.GetInt32(10)!=0,VerificationElapsedMs=reader.GetInt32(11),SrpComputeMicroseconds=reader.GetInt32(12),TimeoutCount=reader.GetInt32(13),ByteOffset=reader.GetInt64(14),ByteLength=reader.GetInt64(15),DeviceUsed=reader.GetInt32(16),DeviceMaxUses=reader.GetInt32(17),ProxyCatalogId=reader.GetInt32(20),DeviceCatalogId=reader.GetInt32(21),TimeoutDetail=timeout,SoftwareError=failure,Reason=failure?.Reason??reason,Detail=failure?.Reason??reason});
         }
         return rows;
+    }
+    private static void EnsureAccountIndex(string folder)
+    {
+        using(var read=Open(folder,true)){using var check=read.CreateCommand();check.CommandText="SELECT count(*) FROM sqlite_master WHERE type='index' AND name='results_by_account'";if((long)check.ExecuteScalar()!>0)return;}
+        // Old SQL histories get this performance index on demand; no business rows rewritten.
+        using var write=Open(folder,false);using var create=write.CreateCommand();create.CommandText="CREATE INDEX IF NOT EXISTS results_by_account ON results(account,line)";create.ExecuteNonQuery();
     }
     private static string BusinessReason(string status)=>status switch{"PasswordCorrect"=>"密码正确","PasswordIncorrect"=>"密码错误","TwoFactor"=>"需要二次验证","Locked"=>"账号锁定","NotActivated"=>"未激活","NotExists"=>"账号不存在","Skipped"=>"该账号已验证成功，已跳过","Timeout"=>"请求超时",_=>"其他"};
     private static SoftwareError ReadError(string folder,long offset)

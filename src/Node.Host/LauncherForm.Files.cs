@@ -24,6 +24,10 @@ internal sealed partial class LauncherForm
     private readonly NumericUpDown deviceCooldownSeconds=new(){Minimum=0,Maximum=3600,Value=0,Width=120,AccessibleName="设备冷却 / 秒（0关闭）"};
     private readonly CheckBox skipAfterAccountSuccess = new() { Text = "成功账号自动跳过", AutoSize = true, Checked = false };
     private readonly Button fileDetails=new(){Text="导出业务详情TXT",AutoSize=true};
+    private readonly TextBox resultEmail=new(){Width=230,PlaceholderText="完整邮箱精确查询（最多100条）",MaxLength=254};
+    private readonly Button searchResultEmail=new(){Text="查询",AutoSize=true};
+    private string resultQuery="";
+    private readonly Button saveTaskConfiguration=new(){Text="保存任务配置（全局目录）",AutoSize=true};
     private bool fileStarting;
     private ProgressBar fileProcessBar => runProgress;
     private ProgressBar fileExportBar => runProgress;
@@ -53,7 +57,11 @@ internal sealed partial class LauncherForm
         add(new Label { Text = "并发数", AutoSize = true }, 14); add(mockConcurrency, 5);add(new Label{Text="每个任务线程自行注册设备并请求公共头；无额外并发限制。",AutoSize=true,MaximumSize=new Size(278,0)},5);
         add(new Label { Text = "账号请求重试（额外次数）", AutoSize = true }, 8);add(retryCount,5);
         add(new Label { Text = "每阶段超时 / 秒", AutoSize = true }, 8);add(timeoutSeconds,5);
-        add(publicHeadersThroughProxy,10);add(new Label{Text="公共头使用次数",AutoSize=true},5);add(publicHeaderReuse,5);add(new Label{Text="每入口账号数",AutoSize=true},10);add(proxyMaxUses,5);add(new Label{Text="设备次数",AutoSize=true},10);add(deviceMaxUses,5);add(new Label{Text="设备冷却 / 秒（0关闭）",AutoSize=true},10);add(deviceCooldownSeconds,5);add(skipAfterAccountSuccess,10);add(debugMode,10);add(openDiagnostics,8);add(fileDetails,8);
+        add(publicHeadersThroughProxy,10);add(new Label{Text="公共头使用次数",AutoSize=true},5);add(publicHeaderReuse,5);add(new Label{Text="每入口账号数",AutoSize=true},10);add(proxyMaxUses,5);add(new Label{Text="设备次数",AutoSize=true},10);add(deviceMaxUses,5);add(new Label{Text="设备冷却 / 秒（0关闭）",AutoSize=true},10);add(deviceCooldownSeconds,5);add(skipAfterAccountSuccess,10);add(debugMode,10);add(openDiagnostics,8);add(fileDetails,8);add(saveTaskConfiguration,8);
+        saveTaskConfiguration.Click+=async(_,_)=>{try{await SaveSettingsAsync();}catch{}};
+        filePrevious.Visible=fileNext.Visible=false;
+        searchResultEmail.Click+=async(_,_)=>{var input=resultEmail.Text.Trim();if(!ValidPreviewEmail(input)){operationResult.Text="请输入完整邮箱，不支持模糊查询；留空可恢复预览。";return;}resultQuery=input;fileRowsStamp="";fileGrid.Rows.Clear();await PollDataFileAsync();};
+        resultEmail.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;searchResultEmail.PerformClick();}};
         fileDetails.Click+=async(_,_)=>await ExportDataFileAsync(true);
         openDiagnostics.Click+=(_,_)=>OpenTaskDiagnostics();
         openDataFile.Click += async (_, _) =>
@@ -95,9 +103,11 @@ internal sealed partial class LauncherForm
         catch { FileInputError("未就绪：请检查文件可读、UTF-8账号----密码格式，以及当前是否有任务运行。"); }
         finally { registeringFile = false; openDataFile.Enabled = true; UpdateButtons(); }
     }
+    private static bool ValidPreviewEmail(string value)=>value.Length<=254&&(value.Length==0||System.Text.RegularExpressions.Regex.IsMatch(value,@"^[^@\s]+@[^@\s]+$",System.Text.RegularExpressions.RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)));
     private void ResetTaskDefaults()
     {
-        startRow.Value=0;publicHeaderReuse.Value=15;proxyMaxUses.Value=6;deviceMaxUses.Value=100;deviceCooldownSeconds.Value=0;
+        // Global task parameters are intentionally retained when selecting a new file.
+        resultQuery="";resultEmail.Text="";
     }
     private async Task PollDataFileAsync()
     {
@@ -118,16 +128,17 @@ internal sealed partial class LauncherForm
                 :FilePhaseText(view);
             fileSimulate.Enabled = !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && view.State != "Running";
             cancelBatch.Enabled = activeExportId.Length > 0 || (!fileExporting && view.State == "Running"); fileExport.Enabled = !fileInputFailed && !fileExporting && view.State != "Running" && view.RowsCommitted > 0;
-            var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)]; var stamp = $"{view.Id}/{view.State}/{view.RowsCommitted}/{view.RowsFinished}/{dataPage}/{category}";
+            var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)]; var stamp = $"{view.Id}/{view.State}/{view.RowsCommitted}/{view.RowsFinished}/{dataPage}/{category}/{resultQuery}";
             if (stamp != fileRowsStamp)
             {
-                var requestedPage = dataPage;
-                var page = await ApiAsync<DataFilePage>($"/files/{view.Id}/rows?page={dataPage}&size=100&category={category}");
-                if (page is null || expected != baseUrl || inputEpoch!=fileSelectionEpoch || requestedPage != dataPage || !dataResultsView || IsDisposed || Disposing) return;
+                var requestedPage = dataPage;var askedQuery=resultQuery;
+                var page = await ApiAsync<DataFilePage>($"/files/{view.Id}/rows?page=1&size=100&category={category}&preview=true&query={Uri.EscapeDataString(askedQuery)}");
+                if (page is null || expected != baseUrl || inputEpoch!=fileSelectionEpoch || requestedPage != dataPage || askedQuery!=resultQuery || category!=FileCategories[Math.Max(0,fileCategory.SelectedIndex)] || !dataResultsView || IsDisposed || Disposing) return;
                 fileGrid.Rows.Clear();
-                foreach (var row in page.Rows) fileGrid.Rows.Add(FileCells(row));
+                foreach (var row in page.Rows.Take(100)) fileGrid.Rows.Add(FileCells(row));
                 var pages = Math.Max(1, (page.Total + 99) / 100);
-                if(page.LiveCache){dataPage=1;filePageInfo.Text=$"实时缓存 {page.Total:N0}/{page.LiveCapacity:N0} 条 · 累计返回 {page.ReturnedTotal:N0} · 查询 {page.QueryMs:N1}ms";filePrevious.Enabled=fileNext.Enabled=false;}
+                if(page.Preview){dataPage=1;filePageInfo.Text=$"预览 {Math.Min(100,page.Rows.Count)}/100 条{(page.HasMore?"（还有更多）":"")} · 更多结果请输入完整邮箱查询 · {page.QueryMs:N1}ms";filePrevious.Enabled=fileNext.Enabled=false;}
+                else if(page.LiveCache){dataPage=1;filePageInfo.Text=$"实时缓存 {page.Total:N0}/{page.LiveCapacity:N0} 条 · 累计返回 {page.ReturnedTotal:N0} · 查询 {page.QueryMs:N1}ms";filePrevious.Enabled=fileNext.Enabled=false;}
                 else{filePageInfo.Text = $"第 {dataPage:N0}/{pages:N0} 页 · {page.Total:N0} 行 · 查询 {page.QueryMs:N1}ms"; filePrevious.Enabled = dataPage > 1; fileNext.Enabled = dataPage < pages;}
                 fileRowsStamp = stamp;
             }
