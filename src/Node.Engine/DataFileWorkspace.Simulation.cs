@@ -91,6 +91,8 @@ public sealed partial class DataFileWorkspace
             InvalidOperationException when message=="Verifier must finish before device return."=>"设备验证尚未结束，不能归还设备槽。",
             InvalidOperationException when message=="Verifier returned invalid outcome."=>"校验器返回了不支持的结果分类。",
             RequestStageTimeoutException=>message,
+            InvalidOperationException when message.StartsWith("开始位置第",StringComparison.Ordinal)=>message,
+            InvalidOperationException when message.StartsWith("数据文件没有",StringComparison.Ordinal)=>message,
             InvalidOperationException=>"任务状态异常"+(message.Length==0?"。":"："+message),
             IOException=>"文件或网络I/O失败"+(message.Length==0?"。":"："+message),
             _=>error.GetType().Name+(message.Length==0?"":"："+message)
@@ -120,7 +122,7 @@ public sealed partial class DataFileWorkspace
         // The surrounding catch filter already excludes an explicit task/EOF cancellation;
         // HTTP 401/403/429, provider payload errors and transport failures therefore stay
         // worker-local and retry with the existing jittered backoff.
-        return error is not (OutOfMemoryException or AccessViolationException);
+        return !SoftwareDiagnostics.IsUnrecoverable(error);
     }
     private static readonly VerificationEvidence AccountAlreadySucceeded=new(null,"ACCOUNT_ALREADY_SUCCEEDED","未执行","该账号已验证成功，已跳过");
     private readonly record struct MockLine(long Row, long Offset, long Length, long Span, int Status, byte Reason = 0, int ProxyIndex = -1, int DeviceIndex = 0,int DeviceUsed=0,int DeviceLimit=0,VerificationEvidence? Evidence=null,AccountKey? AccountKey=null,double VerificationElapsedMs=0,int TimeoutCount=0,int SrpComputeMicroseconds=0);
@@ -131,7 +133,7 @@ public sealed partial class DataFileWorkspace
         const int LoadChunkRows=100_000;
         var token = failure.Token; var capacity = Math.Max(LoadChunkRows,options.Concurrency * 2);
         AccountSuccessIndex? accountSuccess=null;
-        var requestStages=new RequestStageRunner(TimeSpan.FromSeconds(options.ProxyTimeoutSeconds));RequestStageTimeoutException? registrationTimeout=null;Exception? proxyPreparationFailure=null;
+        var requestStages=new RequestStageRunner(TimeSpan.FromSeconds(options.ProxyTimeoutSeconds));RequestStageTimeoutException? registrationTimeout=null;Exception? proxyPreparationFailure=null,sourceFailure=null;
         var deviceCatalogue=options.UseDevicePool?new DeviceCatalogue(history,job.Owner,job.View.Id,capacity):null;
         var trace=options.DebugMode?Channel.CreateBounded<ProxyAttemptTrace>(new BoundedChannelOptions(capacity){SingleReader=true,FullMode=BoundedChannelFullMode.Wait}):null;
         long tracesWritten=0;
@@ -394,10 +396,13 @@ public sealed partial class DataFileWorkspace
                 }
                 if (cr) await Finish(1); else if (length > 0) await Finish(0);
                 VerifySource(job); sha = baseBytes==0?Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant():"";
+                if(number<firstRow)throw new InvalidOperationException(number==0
+                    ?"数据文件没有可验证的账号行，请检查TXT内容。"
+                    :$"开始位置第 {firstRow:N0} 个超过文件总数 {number:N0} 个；请填写 0 或 1–{number:N0}。");
                 lock(sync)job.View=job.View with{RowsRead=producedRows,TotalRows=producedRows};
                 PublishReadRows(); input.Writer.TryComplete();initialBatchReady.TrySetResult();
             }
-            catch (Exception e) { input.Writer.TryComplete(e);initialBatchReady.TrySetException(e); failure.Cancel(); throw; }
+            catch (Exception e) { sourceFailure=e;input.Writer.TryComplete(e);initialBatchReady.TrySetException(e); failure.Cancel(); throw; }
         }
         MockLine Skip(MockLine item)=>item with{Status=Array.IndexOf(Categories,"Skipped"),Reason=0,ProxyIndex=-1,DeviceIndex=0,DeviceUsed=0,DeviceLimit=0,Evidence=AccountAlreadySucceeded};
         async Task<DevicePool.Lease?> PrepareDevice(int slot,string proxyAddress)
@@ -700,7 +705,7 @@ public sealed partial class DataFileWorkspace
                 // A claimed row must always return exactly one result. Publish an explicit
                 // "no business conclusion" row before the supervisor restarts this slot; a silently
                 // dropped row would block the ordered commit prefix for every later row.
-                var fallback=lost with{Status=11,Reason=17,Evidence=new VerificationEvidence(null,"ROW_NOT_RETURNED","未执行","第"+lost.Row+"行处理中断（"+RequestStageRunner.SafeReason(error)+"），未获得业务结论；可重跑该行。"){SoftwareError=new(){Category="Internal",ErrorType="ROW_NOT_RETURNED",Reason="第"+lost.Row+"行处理中断（"+RequestStageRunner.SafeReason(error)+"），未获得业务结论。"}}};
+                var fallback=lost with{Status=11,Reason=17,Evidence=new VerificationEvidence(null,"ROW_NOT_RETURNED","未执行","第"+lost.Row+"行处理中断（"+RequestStageRunner.SafeReason(error)+"），未获得业务结论；可重跑该行。")};
                 try{await output.Writer.WriteAsync(fallback,CancellationToken.None);}catch{}
                 throw;
             }
@@ -831,7 +836,7 @@ public sealed partial class DataFileWorkspace
             bool PublishUnreturned(long row,byte reason,string detail)
             {
                 if(!TryLocate(row,out var offset,out var length,out var span))return false;
-                var placeholder=new MockLine(row,offset,length,span,Array.IndexOf(Categories,"Other"),reason,Evidence:new VerificationEvidence(null,"ROW_NOT_RETURNED","未执行",detail){SoftwareError=new(){Category="Internal",ErrorType="ROW_NOT_RETURNED",Reason=detail}});
+                var placeholder=new MockLine(row,offset,length,span,Array.IndexOf(Categories,"Other"),reason,Evidence:new VerificationEvidence(null,"ROW_NOT_RETURNED","未执行",detail));
                 WriteRow(placeholder);
                 Interlocked.Increment(ref recoveredRows);
                 // The operator must see the placeholder move through the same counters as a real result.
@@ -859,7 +864,7 @@ public sealed partial class DataFileWorkspace
                 var returned=Interlocked.Increment(ref finishedRows);
                 Interlocked.Increment(ref liveCounts[result.Status]);
                 var issue=result.Status is 10 or 11
-                    ?Categories[result.Status]+"："+DisplayReason(result.Evidence,result.Reason,result.Evidence?.SoftwareError is null?"":"原始响应见 errors.txt")
+                    ?Categories[result.Status]+"："+DisplayReason(result.Evidence,result.Reason,result.Evidence?.SoftwareError?.Category=="Fatal"?"原始响应见 errors.txt":"")
                     :"";
                 lock(sync)if(job.View.State=="Running")
                 {
@@ -968,7 +973,7 @@ public sealed partial class DataFileWorkspace
                 finally { output.Writer.TryComplete(); }
             });
             await Task.WhenAll(producer, finishWorkers, writer);
-            token.ThrowIfCancellationRequested();if(rows==0&&firstRow>1)committed=job.View.TotalBytes;if (committed != job.View.TotalBytes) throw new InvalidDataException("Uncommitted result gap.");
+            token.ThrowIfCancellationRequested();if (committed != job.View.TotalBytes) throw new InvalidDataException("Uncommitted result gap.");
             await DrainSidecars();sqlResults?.Flush();evidenceStore?.Flush(true);deviceIndex?.Flush(true);durationIndex?.Flush(true);records.Flush(true); foreach (var stream in categoryStreams) stream.Flush(true); Commit("Completed");
         }
         catch (Exception error)
@@ -977,7 +982,7 @@ public sealed partial class DataFileWorkspace
             {
                 await DrainSidecars();
                 var cancelled=job.Cancellation.IsCancellationRequested;
-                var cause=(Exception?)registrationTimeout??proxyPreparationFailure??error;
+                var cause=sourceFailure??(Exception?)registrationTimeout??proxyPreparationFailure??error;
                 if(!cancelled)sqlResults?.LogTaskFailure(cause);
                 var recovered=Interlocked.Read(ref recoveredRows);
                 var terminal=cancelled

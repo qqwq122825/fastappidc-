@@ -10,7 +10,7 @@ internal static class SoftwareErrorTests
 {
     public static IEnumerable<(string Name,Func<Task> Run)> Cases()
     {
-        yield return("SQLite owns credentials/results/stages; normal software errors are TXT and survive source removal",async()=>
+        yield return("SQLite keeps account outcomes while recoverable failures do not create fatal errors.txt",async()=>
         {
             var root=Path.Combine(Path.GetTempPath(),"software-errors-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
             try
@@ -25,14 +25,10 @@ internal static class SoftwareErrorTests
                         Check(job.State=="Completed"&&job.RowsCommitted==4&&job.SqliteResultsVersion==1,"SQL completed");
                         var rows=lab.Page("self",id,"all",1,100).Rows;
                         Check(rows[0].Stage==1&&rows[0].Account=="fixture1@example.test"&&rows[0].Password=="Synthetic-Pass-1"&&rows[0].SoftwareError is null,"business stored, no software error");
-                        Check(rows[1] is {Stage:0,HttpStatus:503,TimeoutCount:0,SoftwareError:not null}&&rows[1].Reason.Contains("HTTP 503"),"normal 503 retained, not a timeout count");
-                        Check(rows[2].SoftwareError is {NativeErrorCode:5}&&rows[2].SoftwareError!.ExceptionChain.Contains("Win32Exception"),"native code + nested chain");
-                        Check(rows[2].SoftwareError!.RawError.Length<=2048&&rows[2].SoftwareError!.RawErrorTruncated,"raw capped");
+                        Check(rows[1] is {Stage:0,HttpStatus:503,TimeoutCount:0,SoftwareError:null}&&rows[1].Reason.Contains("HTTP 503"),"normal 503 stays on the result and is not a fatal log");
+                        Check(rows[2].SoftwareError is null&&rows[2].Reason.Length>0&&!rows[2].Reason.Contains("Synthetic-Pass-3"),"recoverable IO reason stays redacted on the result without a fatal log");
                         Check(rows[3].TimeoutCount==1&&rows[3].SoftwareError is null,"pure timeout count only");
-                        var log=await File.ReadAllTextAsync(Path.Combine(folder,"errors.txt"));
-                        Check(log.Split('\n',StringSplitOptions.RemoveEmptyEntries).Length==3,"header and two software errors only");
-                        Check(log.Split('\n',StringSplitOptions.RemoveEmptyEntries).Skip(1).All(line=>line.Split('\t')[14].Length<=2048),"literal TXT raw field capped without backslash expansion");
-                        Check(log.Contains("init")&&log.Contains("complete")&&log.Contains("HTTP 503")&&!log.Contains("Synthetic-Pass")&&!log.Contains("SecretCookie")&&!log.Contains("SecretToken"),"queryable stages, secrets absent");
+                        Check(!File.Exists(Path.Combine(folder,"errors.txt")),"recoverable HTTP/network/timeout outcomes create no fatal log");
                         Check(File.Exists(Path.Combine(folder,"attempts.jsonl"))==debug,"debug is additive only");
                         using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite")+";Pooling=False");db.Open();using var command=db.CreateCommand();command.CommandText="SELECT password FROM results WHERE line=1";Check((string)command.ExecuteScalar()! =="Synthetic-Pass-1","password really in SQLite");
                     }
@@ -45,6 +41,25 @@ internal static class SoftwareErrorTests
                         exported=await Export(reopened,id,"accountPassword");var text=await File.ReadAllTextAsync(reopened.ExportDownloadPath("self",exported.Id));Check(text.Contains("fixture1@example.test----Synthetic-Pass-1\r\n")&&!text.Contains("阶段"),"original account/password export shape");
                     }
                 }
+            }
+            finally{Directory.Delete(root,true);}
+        });
+        yield return("Unrecoverable program exception stops the task and writes one fatal errors.txt record",async()=>
+        {
+            var root=Path.Combine(Path.GetTempPath(),"fatal-errors-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+            try
+            {
+                var source=Path.Combine(root,"fixture.txt");await File.WriteAllLinesAsync(source,Enumerable.Range(1,3).Select(i=>$"fatal{i}@example.test----Secret-{i}"));
+                var data=Path.Combine(root,"data");string folder;DataFileView job;
+                using(var lab=new DataFileWorkspace(data,accountVerifier:new FatalVerifier()))
+                {
+                    var ready=lab.StartLocal("self",source,true);job=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=1,ValidateRowFormat=false,ProxyRetryCount=0}).Id);folder=Path.Combine(data,job.ResultDirectory);
+                    Check(job.State=="Failed","fatal program exception stops the task: "+job.State);
+                }
+                var path=Path.Combine(folder,"errors.txt");Check(File.Exists(path),"fatal log created");var log=await File.ReadAllTextAsync(path);var lines=log.Split('\n',StringSplitOptions.RemoveEmptyEntries);
+                Check(lines.Length==2&&log.Contains("Fatal")&&log.Contains("IndexOutOfRangeException"),"one fatal record plus header");
+                Check(!log.Contains("fatal2@example.test")&&!log.Contains("Secret-2"),"fatal log contains no account/password");
+                Check(SoftwareDiagnostics.IsUnrecoverable(new IndexOutOfRangeException())&&!SoftwareDiagnostics.IsUnrecoverable(new IOException("recoverable")),"fatal classifier boundary");
             }
             finally{Directory.Delete(root,true);}
         });
@@ -76,5 +91,10 @@ internal static class SoftwareErrorTests
             if(line==3){var error=new IOException("Synthetic-Pass-3 token=SecretToken cookie=SecretCookie "+string.Concat(Enumerable.Repeat(@"C:\fixture\reason\",400)),new Win32Exception(5,"access denied"));return Task.FromResult(new AccountVerificationResult(AccountOutcome.Other,Evidence:SoftwareDiagnostics.FromException(error,1)));}
             return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,Evidence:SoftwareDiagnostics.FromException(new TimeoutException(),0)));
         }
+    }
+    private sealed class FatalVerifier:IAccountVerifier
+    {
+        public Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
+            =>request.Record.LineNumber==2?Task.FromException<AccountVerificationResult>(new IndexOutOfRangeException("synthetic fatal bounds fault")):Task.FromResult(new AccountVerificationResult(AccountOutcome.PasswordCorrect,Evidence:new(200,"EC:0")));
     }
 }

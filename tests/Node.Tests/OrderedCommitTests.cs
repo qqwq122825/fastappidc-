@@ -76,14 +76,14 @@ internal static class OrderedCommitTests
         Check(row.Stage==0,"stage init is preserved");
         Check(row.Reason.Contains("-23778")&&row.Reason.Contains("Try again"),"server text stays visible: "+row.Reason);
         Check(!row.Reason.Contains("软件错误"),"no generic replacement text: "+row.Reason);
-        Check(row.Reason.Contains("errors.txt"),"raw response pointer is appended");
+        Check(!row.Reason.Contains("errors.txt"),"business response is shown directly without a fatal-log pointer");
         gate.TrySetResult();
         var done=await Terminal(lab,started.Id);
         Check(done.State=="Completed"&&done.RowsCommitted==4,"task completes");
         var durable=lab.Page("self",done.Id,"all",1,100).Rows.Single(x=>x.LineNumber==2);
         Check(durable.Reason.Contains("-23778")&&durable.BusinessCode=="EC:-23778","durable row keeps code and text too");
         var errors=Path.Combine(Path.Combine(root,"data"),done.ResultDirectory,"errors.txt");
-        Check(File.Exists(errors)&&(await File.ReadAllTextAsync(errors)).Contains("-23778"),"unrecognized code is still recorded in errors.txt");
+        Check(!File.Exists(errors),"business codes do not create the fatal program-error log");
     }
 
     private static async Task StartRowRecovery()

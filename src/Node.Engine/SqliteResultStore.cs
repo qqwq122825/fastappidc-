@@ -38,17 +38,18 @@ internal sealed class SqliteResultStore : IDisposable
     public void Append(long line,AccountCredentials? credentials,string result,long offset,long length,VerificationEvidence? evidence,int timeouts,int elapsed,int srp,int used,int limit,int reason=0,int proxy=0,int device=0)
     {
         evidence??=new();
-        if(!debug&&evidence.SoftwareError is null)
+        var retainReason=debug||result is "Other" or "Timeout"||evidence.SoftwareError is not null;
+        if(!retainReason)
         {
             var compact=evidence with{Reason="",TimeoutDetail="",SpdDiagnostic=""};
             if(!compactTemplates.TryGetValue(compact,out evidence))
             {evidence=SoftwareDiagnostics.Sanitize(compact);if(compactTemplates.Count<256)compactTemplates.Add(compact,evidence);}
         }
         else evidence=SoftwareDiagnostics.Sanitize(evidence,credentials?.Account??"",credentials?.Password??"");
-        var errorOffset=evidence.SoftwareError is {} failure?Log(line,evidence,failure):null;
+        var errorOffset=evidence.SoftwareError is {Category:"Fatal"} failure?Log(line,evidence,failure):null;
         if(debug&&evidence.SpdDiagnostic.Length>0)
         {diagnostics??=new(Path.Combine(folder,"diagnostics.txt"),FileMode.CreateNew,FileAccess.Write,FileShare.Read);Write(diagnostics,$"{task}\t{line}\t{Stage(evidence.Stage)}\t{evidence.SpdDiagnostic}\n");}
-        object?[] values=[line,credentials?.Account,credentials?.Password,result,evidence.Stage,evidence.HttpStatus,evidence.Ec,evidence.Hsc,evidence.Au,evidence.BusinessCode,evidence.IsSimulated?1:0,elapsed,srp,timeouts,offset,length,used,limit,errorOffset,reason,proxy,device,debug?evidence.Reason:null,debug?evidence.TimeoutDetail:null];
+        object?[] values=[line,credentials?.Account,credentials?.Password,result,evidence.Stage,evidence.HttpStatus,evidence.Ec,evidence.Hsc,evidence.Au,evidence.BusinessCode,evidence.IsSimulated?1:0,elapsed,srp,timeouts,offset,length,used,limit,errorOffset,reason,proxy,device,retainReason&&evidence.Reason.Length>0?evidence.Reason:null,debug?evidence.TimeoutDetail:null];
         for(var i=0;i<values.Length;i++)insert.Parameters[i].Value=values[i]??DBNull.Value;insert.ExecuteNonQuery();
     }
     private long? Log(long line,VerificationEvidence evidence,SoftwareError failure)

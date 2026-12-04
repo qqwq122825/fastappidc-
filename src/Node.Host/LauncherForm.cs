@@ -77,7 +77,6 @@ internal sealed partial class LauncherForm : Form
         sourceUrl.Enabled = concurrency.Enabled = !busy && !saving && !networkBusy;
         retryCount.Enabled = timeoutSeconds.Enabled = !busy && !saving && !networkBusy;
         debugMode.Enabled=historyList.Enabled=!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&currentDataFile?.State!="Running";
-        openDiagnostics.Enabled=TaskDiagnosticsPath() is not null;
         historyButton.Enabled=running&&!clearingData;pauseTask.Enabled=running&&!fileStarting&&!viewingHistory&&currentDataFile is {State:"Running"};pauseTask.Text=currentDataFile?.Paused==true?"继续":"暂停";
         clearDataButton.Enabled=running&&!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&!busy&&currentDataFile?.State!="Running";
         if(clearingData)openDataFile.Enabled=false;else openDataFile.Enabled=running&&!registeringFile&&currentDataFile?.State!="Running";

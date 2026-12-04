@@ -35,6 +35,10 @@ public static class SoftwareDiagnostics
     public static bool IsTimeout(Exception error)
         =>error is TimeoutException or OperationCanceledException||error is SocketException {SocketErrorCode:SocketError.TimedOut}||
           (error is AggregateException aggregate?aggregate.InnerExceptions.Any(IsTimeout):error.InnerException is {} inner&&IsTimeout(inner));
+    public static bool IsUnrecoverable(Exception error)
+        =>error is IndexOutOfRangeException or NullReferenceException or AccessViolationException or InvalidProgramException or
+          OutOfMemoryException or StackOverflowException or ArrayTypeMismatchException or RankException or BadImageFormatException||
+          (error is AggregateException aggregate?aggregate.InnerExceptions.Any(IsUnrecoverable):error.InnerException is {} inner&&IsUnrecoverable(inner));
     public static VerificationEvidence FromException(Exception error,int? stage=null,params string[] secrets)
     {
         stage??=error is RequestStageTimeoutException timed?timed.Stage switch{"GSA/init"=>0,"GSA/complete"=>1,_=>(int?)null}:null;
@@ -43,10 +47,11 @@ public static class SoftwareDiagnostics
         while(pending.Count>0&&nodes.Count<32){var node=pending.Dequeue();if(nodes.Contains(node))continue;nodes.Add(node);if(node is AggregateException aggregate){foreach(var child in aggregate.InnerExceptions)pending.Enqueue(child);}else if(node.InnerException is {} inner)pending.Enqueue(inner);}
         var http=nodes.OfType<HttpRequestException>().FirstOrDefault(x=>x.StatusCode is not null)?.StatusCode;
         var native=nodes.OfType<Win32Exception>().FirstOrDefault()?.NativeErrorCode;
-        var category=nodes.Any(x=>x is System.Security.Authentication.AuthenticationException)?"TLS":nodes.Any(x=>x is SocketException or HttpRequestException or IOException)?"Network":error is InvalidDataException or FormatException or System.Text.Json.JsonException?"Protocol":"Software";
+        var fatal=IsUnrecoverable(error);
+        var category=fatal?"Fatal":nodes.Any(x=>x is System.Security.Authentication.AuthenticationException)?"TLS":nodes.Any(x=>x is SocketException or HttpRequestException or IOException)?"Network":error is InvalidDataException or FormatException or System.Text.Json.JsonException?"Protocol":"Software";
         var chain=string.Join(" -> ",nodes.Select(x=>$"{Redact(x.GetType().FullName,128)}(HResult={x.HResult}"+(x is Win32Exception nativeError?$";NativeErrorCode={nativeError.NativeErrorCode}":"")+$"): {Redact(x.Message,256,secrets)}"))+(pending.Count>0?" -> [chain truncated]":"");
-        return new(http is null?null:(int)http,"SOFTWARE_"+category.ToUpperInvariant(),Reason:Redact(error.Message,512,secrets))
-        {Stage=stage,SoftwareError=new(){Category=category,ErrorType=error.GetType().FullName??error.GetType().Name,HResult=error.HResult,NativeErrorCode=native,ExceptionChain=Redact(chain,16384,secrets),Reason=Redact(error.Message,512,secrets),RawError=Redact(error.Message,2048,secrets),RawErrorTruncated=error.Message.Length>2048}};
+        var evidence=new VerificationEvidence(http is null?null:(int)http,(fatal?"FATAL_":"SOFTWARE_")+category.ToUpperInvariant(),Reason:Redact(error.Message,512,secrets)){Stage=stage};
+        return fatal?evidence with{SoftwareError=new(){Category="Fatal",ErrorType=error.GetType().FullName??error.GetType().Name,HResult=error.HResult,NativeErrorCode=native,ExceptionChain=Redact(chain,16384,secrets),Reason=Redact(error.Message,512,secrets),RawError=Redact(error.Message,2048,secrets),RawErrorTruncated=error.Message.Length>2048}}:evidence;
     }
     public static VerificationEvidence? Final(AccountVerificationResult result)
     {
@@ -56,8 +61,7 @@ public static class SoftwareDiagnostics
         // Explicit business verdicts, including password rejection/2FA, are NOT software errors.
         if(result.Outcome is not (AccountOutcome.Other or AccountOutcome.Timeout))return evidence;
         if(evidence?.IsSimulated==true)return evidence;
-        evidence??=new VerificationEvidence(Reason:"验证未完成，未获得明确业务结果。");
-        return evidence with{SoftwareError=new(){Category=evidence.HttpStatus>=400?"HTTP":"Software",ErrorType=evidence.BusinessCode,Reason=evidence.Reason,RawError=evidence.Reason}};
+        return evidence??new VerificationEvidence(Reason:"验证未完成，未获得明确业务结果。");
     }
     public static VerificationEvidence Sanitize(VerificationEvidence evidence,params string[] secrets)
     {

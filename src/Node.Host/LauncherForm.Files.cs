@@ -79,13 +79,12 @@ internal sealed partial class LauncherForm
         add(new Label { Text = "并发数", AutoSize = true }, 14); add(mockConcurrency, 5);add(new Label{Text="每个任务线程自行注册设备并请求公共头；无额外并发限制。",AutoSize=true,MaximumSize=new Size(278,0)},5);
         add(new Label { Text = "账号请求重试（额外次数）", AutoSize = true }, 8);add(retryCount,5);
         add(new Label { Text = "每阶段超时 / 秒", AutoSize = true }, 8);add(timeoutSeconds,5);
-        add(publicHeadersThroughProxy,10);add(new Label{Text="公共头使用次数",AutoSize=true},5);add(publicHeaderReuse,5);add(new Label{Text="每入口账号数",AutoSize=true},10);add(proxyMaxUses,5);add(new Label{Text="设备次数",AutoSize=true},10);add(deviceMaxUses,5);add(new Label{Text="设备冷却 / 秒（0关闭）",AutoSize=true},10);add(deviceCooldownSeconds,5);add(skipAfterAccountSuccess,10);add(debugMode,10);add(openDiagnostics,8);add(fileDetails,8);add(saveTaskConfiguration,8);
+        add(publicHeadersThroughProxy,10);add(new Label{Text="公共头使用次数",AutoSize=true},5);add(publicHeaderReuse,5);add(new Label{Text="每入口账号数",AutoSize=true},10);add(proxyMaxUses,5);add(new Label{Text="设备次数",AutoSize=true},10);add(deviceMaxUses,5);add(new Label{Text="设备冷却 / 秒（0关闭）",AutoSize=true},10);add(deviceCooldownSeconds,5);add(skipAfterAccountSuccess,10);add(debugMode,10);add(fileDetails,8);add(saveTaskConfiguration,8);
         saveTaskConfiguration.Click+=async(_,_)=>{try{await SaveSettingsAsync();}catch{}};
         filePrevious.Visible=fileNext.Visible=false;
         searchResultEmail.Click+=async(_,_)=>{var input=resultEmail.Text.Trim();if(!ValidPreviewEmail(input)){operationResult.Text="请输入完整邮箱，不支持模糊查询；留空可恢复预览。";return;}resultQuery=input;fileRowsStamp="";fileGrid.Rows.Clear();await PollDataFileAsync();};
         resultEmail.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;searchResultEmail.PerformClick();}};
         fileDetails.Click+=async(_,_)=>await ExportDataFileAsync(true);
-        openDiagnostics.Click+=(_,_)=>OpenTaskDiagnostics();
         openDataFile.Click += async (_, _) =>
         {
             using var picker = new OpenFileDialog { Filter = "TXT 数据文件|*.txt", Multiselect = false, Title = "选择本地数据文件（原位只读）" };
