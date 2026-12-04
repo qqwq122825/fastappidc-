@@ -46,6 +46,8 @@ jobs:
         run: |
           node scripts/check_hourly_speed_ui.js src/Node.Host/wwwroot/index.html
           node scripts/check_preview_ui.js .
+          node scripts/check_summary_counts_ui.js .
+          node scripts/check_category_cache_ui.js .
       - name: Test, publish standalone EXE and smoke test
         id: package
         shell: pwsh

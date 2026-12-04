@@ -46,11 +46,33 @@ internal sealed partial class LauncherForm
     private long dataPage = 1;
     private bool filePolling, registeringFile;
     private string fileRowsStamp = "";
+    private string previewCacheTask="";
+    private readonly Dictionary<string,DataFilePage> categoryPreviewCache=new();
+    private void EnsurePreviewCacheTask(string id)
+    {
+        var key=baseUrl+"/"+id;if(previewCacheTask==key)return;
+        previewCacheTask=key;categoryPreviewCache.Clear();
+        foreach(var category in FileCategories)categoryPreviewCache[category]=new(){Preview=true};
+    }
+    private void ShowCachedCategory()
+    {
+        fileGrid.Rows.Clear();if(currentDataFile is null||resultQuery.Length!=0)return;
+        EnsurePreviewCacheTask(currentDataFile.Id);
+        var category=FileCategories[Math.Max(0,fileCategory.SelectedIndex)];
+        if(categoryPreviewCache.TryGetValue(category,out var cached))ShowPreviewPage(cached);
+    }
+    private void ShowPreviewPage(DataFilePage page)
+    {
+        fileGrid.Rows.Clear();foreach(var row in page.Rows.Take(100))fileGrid.Rows.Add(FileCells(row));
+        dataPage=1;filePageInfo.Text=$"{(page.LiveCache?"实时分类缓存":"预览")} {Math.Min(100,page.Rows.Count)}/100 条{(page.HasMore?"（还有更多）":"")} · 更多结果请输入完整邮箱查询 · {page.QueryMs:N1}ms";
+        filePrevious.Enabled=fileNext.Enabled=false;
+    }
     private string nativeSourcePath = "";
     private static readonly string[] FileCategories = ["all", "PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked", "TwoFactor", "NotExists", "Timeout", "Other"];
 
     private void AddFileInput(Action<Control, int> add)
     {
+        FormClosed+=(_,_)=>metricCountTips.Dispose();
         add(new Label { Text = "数据文件", AutoSize = true, ForeColor = Color.SlateGray }, 20);
         add(openDataFile, 7); add(dataDropZone, 6); add(dataFileInfo, 5);
         add(new Label { Text = "从第几个开始（0=第1个）", AutoSize = true }, 10);add(startRow,5);add(new Label{Text="填100即从第100个账号开始。",AutoSize=true,MaximumSize=new Size(285,0),ForeColor=Color.SlateGray},3);
@@ -117,7 +139,7 @@ internal sealed partial class LauncherForm
         {
             var view = await ApiAsync<DataFileView>("/files/current"); if (view is null || expected != baseUrl || inputEpoch!=fileSelectionEpoch || IsDisposed || Disposing) return;
             if(view.UseDevicePool&&view.State=="Running"){deviceMaxUses.Value=Math.Clamp(view.DeviceMaxUses,1,int.MaxValue);deviceCooldownSeconds.Value=Math.Clamp(view.DeviceCooldownMs/1000,0,3600);proxyMaxUses.Value=Math.Clamp(view.ProxyMaxUses,1,1000000);}
-            var changed = currentDataFile?.Id != view.Id; currentDataFile = view;
+            var changed = currentDataFile?.Id != view.Id; currentDataFile = view;EnsurePreviewCacheTask(view.Id);
             if (changed) { dataPage = 1; fileRowsStamp = ""; SetResultsView(true); }
             if (!dataResultsView) return;
             var percent = view.TotalBytes > 0 ? view.BytesRead * 100d / view.TotalBytes : view.State == "Completed" ? 100 : 0;
@@ -134,10 +156,12 @@ internal sealed partial class LauncherForm
                 var requestedPage = dataPage;var askedQuery=resultQuery;
                 var page = await ApiAsync<DataFilePage>($"/files/{view.Id}/rows?page=1&size=100&category={category}&preview=true&query={Uri.EscapeDataString(askedQuery)}");
                 if (page is null || expected != baseUrl || inputEpoch!=fileSelectionEpoch || requestedPage != dataPage || askedQuery!=resultQuery || category!=FileCategories[Math.Max(0,fileCategory.SelectedIndex)] || !dataResultsView || IsDisposed || Disposing) return;
+                page=page with{Rows=page.Rows.Take(100).ToList()};
+                if(askedQuery.Length==0)categoryPreviewCache[category]=page;
                 fileGrid.Rows.Clear();
                 foreach (var row in page.Rows.Take(100)) fileGrid.Rows.Add(FileCells(row));
                 var pages = Math.Max(1, (page.Total + 99) / 100);
-                if(page.Preview){dataPage=1;filePageInfo.Text=$"预览 {Math.Min(100,page.Rows.Count)}/100 条{(page.HasMore?"（还有更多）":"")} · 更多结果请输入完整邮箱查询 · {page.QueryMs:N1}ms";filePrevious.Enabled=fileNext.Enabled=false;}
+                if(page.Preview){dataPage=1;filePageInfo.Text=$"{(page.LiveCache?"实时分类缓存":"预览")} {Math.Min(100,page.Rows.Count)}/100 条{(page.HasMore?"（还有更多）":"")} · 更多结果请输入完整邮箱查询 · {page.QueryMs:N1}ms";filePrevious.Enabled=fileNext.Enabled=false;}
                 else if(page.LiveCache){dataPage=1;filePageInfo.Text=$"实时缓存 {page.Total:N0}/{page.LiveCapacity:N0} 条 · 累计返回 {page.ReturnedTotal:N0} · 查询 {page.QueryMs:N1}ms";filePrevious.Enabled=fileNext.Enabled=false;}
                 else{filePageInfo.Text = $"第 {dataPage:N0}/{pages:N0} 页 · {page.Total:N0} 行 · 查询 {page.QueryMs:N1}ms"; filePrevious.Enabled = dataPage > 1; fileNext.Enabled = dataPage < pages;}
                 fileRowsStamp = stamp;

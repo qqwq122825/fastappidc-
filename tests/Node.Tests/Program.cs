@@ -507,6 +507,7 @@ tests.AddRange(RequestStageTests.Cases());
 tests.AddRange(AccountSkipTests.Cases());
 tests.AddRange(SoftwareErrorTests.Cases());
 tests.AddRange(PreviewTests.Cases());
+tests.AddRange(CategoryCacheTests.Cases());
 tests.AddRange(AppleProtocolTests.Cases());
 tests.AddRange(TimeoutRecoveryTests.Cases());
 tests.AddRange(BugfixRegressionTests.Cases());

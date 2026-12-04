@@ -38,8 +38,8 @@ internal sealed partial class LauncherForm
         var titles=new[]{"总数","完成","剩余","速度","密码正确","密码错误","未激活","锁定","双重验证","不存在","超时","其他"};
         var complete=view.ValidationStarted?(view.State=="Running"?Math.Max(view.RowsCommitted,view.RowsFinished):view.RowsCommitted):0;
         var total=Math.Max(view.RowsRead??view.TotalRows,complete);
-        var values=new[]{total.ToString("N0")+(partialTotal?"+":""),complete.ToString("N0"),view.ValidationStarted?Math.Max(0,total-complete).ToString("N0")+(partialTotal?"+":""):"0",view.ValidationStarted?view.RowsPerSecond.ToString("N1"):"—"}.Concat(keys.Select(k=>view.Counts.GetValueOrDefault(k).ToString("N0"))).ToArray();
-        for(var i=0;i<MetricKeys.Length;i++){metricTitles[MetricKeys[i]].Text=titles[i];metricLabels[MetricKeys[i]].Text=values[i];metricCells[MetricKeys[i]].Visible=true;}
+        var values=new[]{DashboardNumbers.Count(total)+(partialTotal?"+":""),DashboardNumbers.Count(complete),view.ValidationStarted?DashboardNumbers.Count(Math.Max(0,total-complete))+(partialTotal?"+":""):"0",view.ValidationStarted?view.RowsPerSecond.ToString("N1"):"—"}.Concat(keys.Select(k=>DashboardNumbers.Count(view.Counts.GetValueOrDefault(k)))).ToArray();
+        for(var i=0;i<MetricKeys.Length;i++){metricTitles[MetricKeys[i]].Text=titles[i];metricLabels[MetricKeys[i]].Text=values[i];metricCells[MetricKeys[i]].Visible=true;var exact=i==0?total:i==1?complete:i==2?Math.Max(0,total-complete):i>=4?view.Counts.GetValueOrDefault(keys[i-4]):0;metricCountTips.SetToolTip(metricLabels[MetricKeys[i]],i==3?"条/秒（原始速度）":exact.ToString("N0",System.Globalization.CultureInfo.InvariantCulture)+" 条");}
         hourlyRateCaption.Text=view.ValidationStarted?$"每小时处理量（按累计平均折算）：{view.RowsPerSecond*3600d:N0} 条/小时":"每小时处理量：—";
         if(fileExporting)return;
         var percent=view.ValidationStarted&&total>0?complete*100d/total:view.TotalBytes>0?view.BytesRead*100d/view.TotalBytes:view.State=="Completed"?100:0;

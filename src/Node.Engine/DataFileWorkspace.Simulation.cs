@@ -323,7 +323,7 @@ public sealed partial class DataFileWorkspace
                     CpuPeakPercent = cpuPeak, EffectiveCpuCores = elapsed > 0 ? (cpu - initialCpu) / elapsed : 0, ProcessThreads = process.Threads.Count };
                 // Always keep one bounded terminal report. Debug mode only controls
                 // high-volume per-attempt traces; failures must remain diagnosable.
-                if (state != "Running") { job.LiveResults.Clear();WriteTerminalDiagnostics(state, error,terminalError); }
+                if (state != "Running") { job.LiveResults.Clear();job.LiveByCategory.Clear();WriteTerminalDiagnostics(state, error,terminalError); }
                 Save(job);
                 if (state != "Running") { scanGate.Release(); gateReleased = true; }
             }
@@ -747,6 +747,8 @@ public sealed partial class DataFileWorkspace
                     lock(sync)if(job.View.State=="Running")
                     {
                         job.LiveResults.Enqueue(result);while(job.LiveResults.Count>LiveResultCapacity)job.LiveResults.Dequeue();
+                        if(!job.LiveByCategory.TryGetValue(result.Status,out var categoryCache))job.LiveByCategory[result.Status]=categoryCache=new();
+                        categoryCache.Enqueue(result);while(categoryCache.Count>LiveResultCapacity)categoryCache.Dequeue();
                         job.View=job.View with
                         {
                             RowsFinished=returned,

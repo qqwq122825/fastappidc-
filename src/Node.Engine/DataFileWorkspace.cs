@@ -265,19 +265,24 @@ public sealed partial class DataFileWorkspace : IDisposable
         Category(category);query=(query??"").Trim();
         if(query.Length>254||query.Length>0&&!System.Text.RegularExpressions.Regex.IsMatch(query,@"^[^@\s]+@[^@\s]+$",System.Text.RegularExpressions.RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))throw new ArgumentException("请输入完整邮箱（最长254字符），不支持模糊搜索。");
         var watch=Stopwatch.StartNew();var job=Find(owner,id);var view=Get(owner,id);List<DataFileRow> rows;bool more;
+        if(view.State=="Running")VerifySource(job);
+        var live=view.State=="Running"?LivePage(owner,id,job,view,category,1,100,watch,query):null;
+        if(live is not null&&query.Length==0)return live with{Preview=true,Query=query,HasMore=(category=="all"?view.RowsFinished:view.Counts.GetValueOrDefault(category))>live.Rows.Count};
         if(view.SqliteResultsVersion>0)
         {
             rows=view.RowsCommitted==0?[]:SqliteResultStore.Read(job.Folder,category,0,101,-1,Math.Max(1,view.StartRow)+view.RowsCommitted-1,query);
-            more=rows.Count>100;if(more)rows.RemoveAt(100);
+            if(live is not null)
+                rows=rows.Concat(live.Rows).GroupBy(row=>row.LineNumber).Select(group=>group.First()).OrderBy(row=>row.LineNumber).Take(101).ToList();
+            more=rows.Count>100||live?.HasMore==true;if(rows.Count>100)rows.RemoveAt(100);
             var proxies=history.ProxyAddresses(owner,id,rows.Select(row=>row.ProxyCatalogId).ToArray());var devices=history.DeviceDetails(owner,id,rows.Select(row=>row.DeviceCatalogId).ToArray());
-            for(var i=0;i<rows.Count;i++){var row=rows[i];rows[i]=row with{ProxyAddress=proxies.GetValueOrDefault(row.ProxyCatalogId,"")};if(devices.TryGetValue(row.DeviceCatalogId,out var device))rows[i]=rows[i] with{DeviceId=device.Id,DeviceModel=device.Model,DeviceOsVersion=device.OsVersion};}
+            for(var i=0;i<rows.Count;i++){var row=rows[i];rows[i]=row with{ProxyAddress=proxies.GetValueOrDefault(row.ProxyCatalogId,row.ProxyAddress)};if(devices.TryGetValue(row.DeviceCatalogId,out var device))rows[i]=rows[i] with{DeviceId=device.Id,DeviceModel=device.Model,DeviceOsVersion=device.OsVersion};}
         }
         else
         {
             if(query.Length>0)throw new InvalidOperationException("旧二进制历史没有邮箱索引；不会执行海量模糊扫描，请导出后查询。");
             var legacy=Page(owner,id,category,1,100);rows=legacy.Rows.Take(100).ToList();more=legacy.Total>rows.Count;
         }
-        return new(){Preview=true,HasMore=more,Query=query,Total=rows.Count,Rows=rows,Page=1,PageSize=100,LiveCapacity=100,ReturnedTotal=view.RowsCommitted,QueryMs=watch.Elapsed.TotalMilliseconds};
+        return new(){Preview=true,LiveCache=live is not null,HasMore=more,Query=query,Total=rows.Count,Rows=rows,Page=1,PageSize=100,LiveCapacity=100,ReturnedTotal=live is not null?view.RowsFinished:view.RowsCommitted,QueryMs=watch.Elapsed.TotalMilliseconds};
     }
     public DataFilePage Page(string owner, string id, string category, long page, int size)
     {
@@ -326,20 +331,31 @@ public sealed partial class DataFileWorkspace : IDisposable
         var firstPhysicalLine=Math.Max(1,view.StartRow);for(var i=0;i<result.Count;i++)result[i]=result[i] with{LineNumber=firstPhysicalLine+result[i].LineNumber-1};
         return new() { Total = total, Page = page, PageSize = size, Rows = result, QueryMs = clock.Elapsed.TotalMilliseconds };
     }
-    private DataFilePage LivePage(string owner,string id,Job job,DataFileView view,string category,long page,int size,Stopwatch clock)
+    private DataFilePage LivePage(string owner,string id,Job job,DataFileView view,string category,long page,int size,Stopwatch clock,string query="")
     {
-        MockLine[] snapshot;
-        lock(sync)snapshot=job.LiveResults.Where(item=>category=="all"||Categories[item.Status]==category).TakeLast(Math.Min(size,LiveResultCapacity)).ToArray();
+        MockLine[] snapshot;bool terminal;
+        lock(sync)
+        {
+            terminal=job.View.State!="Running";
+            // Separate bounded queues prevent common categories from evicting rare ones.
+            IEnumerable<MockLine> candidates=category=="all"
+                ?query.Length==0?job.LiveResults:job.LiveByCategory.Values.SelectMany(queue=>queue).OrderBy(item=>item.Row)
+                :job.LiveByCategory.TryGetValue(Array.IndexOf(Categories,category),out var selected)?selected:Enumerable.Empty<MockLine>();
+            snapshot=(query.Length==0?candidates.TakeLast(Math.Min(size,LiveResultCapacity)):candidates).ToArray();
+        }
+        if(terminal)return query.Length>0?Preview(owner,id,category,query):Page(owner,id,category,page,size);
         if(page!=1)return new(){Total=snapshot.Length,Page=page,PageSize=size,LiveCache=true,LiveCapacity=LiveResultCapacity,ReturnedTotal=view.RowsFinished,QueryMs=clock.Elapsed.TotalMilliseconds};
-        var rows=new List<DataFileRow>(snapshot.Length);var proxyIds=new List<int>(snapshot.Length);var deviceIds=new List<int>(snapshot.Length);var preview=new byte[1024];
+        var more=false;var rows=new List<DataFileRow>(Math.Min(snapshot.Length,LiveResultCapacity));var proxyIds=new List<int>(snapshot.Length);var deviceIds=new List<int>(snapshot.Length);var preview=new byte[1024];
         using var source=new FileStream(job.SourcePath,FileMode.Open,FileAccess.Read,FileShare.Read);
         foreach(var item in snapshot)
         {
             source.Position=item.Offset;var take=(int)Math.Min(item.Length,preview.Length);if(take>0)source.ReadExactly(preview.AsSpan(0,take));
             var bomSkip=item.Row==1&&take>=3&&preview[0]==239&&preview[1]==187&&preview[2]==191?3:0;var account="";var password="";
             if(AccountPasswordFormat.TrySplit(preview.AsSpan(bomSkip,take-bomSkip),out var separator,out var delimiter)){account=Encoding.UTF8.GetString(preview,bomSkip,separator);password=Encoding.UTF8.GetString(preview,bomSkip+separator+delimiter,take-bomSkip-separator-delimiter);}else account=Encoding.UTF8.GetString(preview,bomSkip,take-bomSkip);
+            if(query.Length>0&&!string.Equals(account,query,StringComparison.Ordinal))continue;
+            if(rows.Count>=Math.Min(size,LiveResultCapacity)){more=true;break;}
             var evidence=item.Evidence is null?null:SoftwareDiagnostics.Sanitize(item.Evidence,account,password);if(evidence?.SoftwareError is not null)evidence=evidence with{Reason="软件错误，脱敏详情见 errors.txt",SoftwareError=null};var reason=evidence?.Reason??MockDetail(item.Reason);var timeout=evidence?.TimeoutDetail??(item.Status==10?MockDetail(item.Reason):"");
-            rows.Add(new(){Stage=evidence?.Stage,Ec=evidence?.Ec,Hsc=evidence?.Hsc,Au=evidence?.Au,SoftwareError=evidence?.SoftwareError,Account=account,Password=password,HttpStatus=evidence?.HttpStatus,HttpIsSimulated=evidence?.IsSimulated??false,BusinessCode=evidence?.BusinessCode??"",WebReview=evidence?.WebReview??"未执行",Reason=reason,TimeoutDetail=timeout,VerificationElapsedMs=(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),SrpComputeMicroseconds=item.SrpComputeMicroseconds,TimeoutCount=item.TimeoutCount,DeviceUsed=item.DeviceUsed,DeviceMaxUses=item.DeviceLimit,LineNumber=item.Row,Status=Categories[item.Status],ByteOffset=item.Offset,ByteLength=item.Length,Detail=reason,Preview=Encoding.UTF8.GetString(preview,0,take).TrimStart('\uFEFF'),Truncated=item.Length>take});
+            rows.Add(new(){ProxyCatalogId=item.ProxyIndex,DeviceCatalogId=item.DeviceIndex,Stage=evidence?.Stage,Ec=evidence?.Ec,Hsc=evidence?.Hsc,Au=evidence?.Au,SoftwareError=evidence?.SoftwareError,Account=account,Password=password,HttpStatus=evidence?.HttpStatus,HttpIsSimulated=evidence?.IsSimulated??false,BusinessCode=evidence?.BusinessCode??"",WebReview=evidence?.WebReview??"未执行",Reason=reason,TimeoutDetail=timeout,VerificationElapsedMs=(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),SrpComputeMicroseconds=item.SrpComputeMicroseconds,TimeoutCount=item.TimeoutCount,DeviceUsed=item.DeviceUsed,DeviceMaxUses=item.DeviceLimit,LineNumber=item.Row,Status=Categories[item.Status],ByteOffset=item.Offset,ByteLength=item.Length,Detail=reason,Preview=Encoding.UTF8.GetString(preview,0,take).TrimStart('\uFEFF'),Truncated=item.Length>take});
             proxyIds.Add(item.ProxyIndex);deviceIds.Add(item.DeviceIndex);
         }
         var addresses=history.ProxyAddresses(owner,id,proxyIds);var devices=history.DeviceDetails(owner,id,deviceIds);
@@ -348,7 +364,7 @@ public sealed partial class DataFileWorkspace : IDisposable
             if(proxyIds[i]>0)rows[i]=rows[i] with{ProxyAddress=addresses.GetValueOrDefault(proxyIds[i],"")};
             if(deviceIds[i]>0&&devices.TryGetValue(deviceIds[i],out var device))rows[i]=rows[i] with{DeviceId=device.Id,DeviceModel=device.Model,DeviceOsVersion=device.OsVersion};
         }
-        return new(){Total=snapshot.Length,Page=1,PageSize=size,Rows=rows,LiveCache=true,LiveCapacity=LiveResultCapacity,ReturnedTotal=view.RowsFinished,QueryMs=clock.Elapsed.TotalMilliseconds};
+        return new(){Total=rows.Count,HasMore=more,Query=query,Page=1,PageSize=size,Rows=rows,LiveCache=true,LiveCapacity=LiveResultCapacity,ReturnedTotal=view.RowsFinished,QueryMs=clock.Elapsed.TotalMilliseconds};
     }
     public async Task<long> ExportAsync(string owner, string id, string category, Stream output, CancellationToken token, Action<long, long>? progress = null)
     {
@@ -403,7 +419,7 @@ public sealed partial class DataFileWorkspace : IDisposable
         public string Owner = "", Folder = "", SourcePath = ""; public long ModifiedTicks;public TaskCompletionSource? PauseSignal;
         public DevicePool? Devices;public DevicePoolSnapshot? DeviceBaseline;public long DeviceUses;
         public ExpiringProxyPool? LivePool;public Func<CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? Refill;
-        public Job? PreflightSource;public List<ProxyPoolNode> ProxyNodes = [];public Queue<MockLine> LiveResults=[]; public DataFileView View = new(); public CancellationTokenSource? Cancellation;
+        public Job? PreflightSource;public List<ProxyPoolNode> ProxyNodes = [];public Queue<MockLine> LiveResults=[];public Dictionary<int,Queue<MockLine>> LiveByCategory=[]; public DataFileView View = new(); public CancellationTokenSource? Cancellation;
     }
     private sealed record Persisted { public FileSimulationRequest? Options{get;init;} public string Owner{get;init;}="";public List<ProxyPoolNode> ProxyNodes { get; init; } = []; public DataFileView View { get; init; } = new(); public string SourcePath { get; init; } = ""; public long ModifiedTicks { get; init; } }
 }

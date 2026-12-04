@@ -388,7 +388,7 @@ internal sealed partial class LauncherForm : Form
         }
         finally
         {
-            process.Dispose(); child = null; baseUrl = ""; adminKey = "";
+            process.Dispose(); child = null; baseUrl = ""; adminKey = "";categoryPreviewCache.Clear();previewCacheTask="";
             nodeRows.Clear(); grid.Rows.Clear(); lastRunId = lastStatusStamp = "";
             localNetworkBusy = testPending = false; lastActivity = null;activityFailures=0;
             tableTitle.Text = "结果"; activity.Text = "服务已停止";

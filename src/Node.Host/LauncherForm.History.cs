@@ -51,7 +51,7 @@ internal sealed partial class LauncherForm
         try
         {
             await ApiAsync<object>("/files/clear",HttpMethod.Post,new ClearDataRequest{Confirm=true});
-            currentDataFile=null;nativeSourcePath="";viewingHistory=false;fileInputFailed=false;dataPage=1;fileRowsStamp="";activeExportId="";
+            categoryPreviewCache.Clear();previewCacheTask="";currentDataFile=null;nativeSourcePath="";viewingHistory=false;fileInputFailed=false;dataPage=1;fileRowsStamp="";activeExportId="";
             historyItems.Clear();loadingHistory=true;historyList.Items.Clear();loadingHistory=false;historyOffset=0;
             fileGrid.Rows.Clear();filePageInfo.Text="第1页 · 0行";filePrevious.Enabled=fileNext.Enabled=fileExport.Enabled=false;runProgress.Value=0;
             foreach(var key in MetricKeys)metricLabels[key].Text=key==MetricKeys[3]?"—":"0";

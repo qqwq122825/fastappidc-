@@ -89,6 +89,7 @@ internal sealed partial class LauncherForm
     }
     private void ApplyEmptySummary()
     {
+        categoryPreviewCache.Clear();previewCacheTask="";
         foreach(var key in MetricKeys)metricLabels[key].Text=key==MetricKeys[3]?"—":"0";runProgress.Value=0;progressCaption.Text="未选择任务";tableTitle.Text="当前任务结果";UpdateButtons();
     }
     internal object HistoryPageContract(string? screenshot=null)
