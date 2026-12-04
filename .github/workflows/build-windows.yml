@@ -31,6 +31,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
+      - name: Verify normal-mode storage budget (synthetic data only)
+        shell: pwsh
+        run: |
+          dotnet run --project tests/Storage.Tests/Storage.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw "Storage regression failed: $LASTEXITCODE" }
       - name: Verify export names and counts (synthetic data only)
         shell: pwsh
         run: |

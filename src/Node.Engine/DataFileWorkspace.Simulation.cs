@@ -182,7 +182,7 @@ public sealed partial class DataFileWorkspace
         }
         void PublishPool()
         {
-            PublishPreflightProgress();PublishDevices(job);lock(sync)job.View=job.View with{ActiveStages=ActiveStageSnapshot()};if(accountSuccess is not null)lock(sync)job.View=job.View with{AccountsSucceeded=accountSuccess.SucceededAccounts,AccountSuccessWriteMs=accountSuccess.WriteMilliseconds,AccountSuccessWritten=accountSuccess.WrittenAccounts,AccountSuccessPendingPeak=accountSuccess.PendingPeak};
+            PublishPreflightProgress();PublishDevices(job);lock(sync)job.View=job.View with{ActiveStages=ActiveStageSnapshot(),DebugAttemptsWritten=Interlocked.Read(ref tracesWritten)};if(accountSuccess is not null)lock(sync)job.View=job.View with{AccountsSucceeded=accountSuccess.SucceededAccounts,AccountSuccessWriteMs=accountSuccess.WriteMilliseconds,AccountSuccessWritten=accountSuccess.WrittenAccounts,AccountSuccessPendingPeak=accountSuccess.PendingPeak};
             if(job.LivePool is null)return;var pool=job.LivePool.Snapshot();lock(sync)job.View=job.View with{ProxyNodeCount=pool.Available,ProxyPoolAvailable=pool.Available,ProxyPoolTarget=pool.Target,ProxyPoolExpired=pool.Expired,ProxyPoolEvicted=pool.Evicted,ProxyPoolRefills=pool.Refills,ProxyPoolState=pool.State,ProxyPoolError=pool.Error,DebugAttemptsWritten=Interlocked.Read(ref tracesWritten)};
         }
         var input = Channel.CreateBounded<MockLine>(new BoundedChannelOptions(capacity) { SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });

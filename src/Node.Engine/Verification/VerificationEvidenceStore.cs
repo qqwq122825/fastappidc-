@@ -7,6 +7,12 @@ namespace Node.Engine.Verification;
 /// Empty mock evidence is an8B -1 offset, not a JSON object per row.</summary>
 internal sealed class VerificationEvidenceStore : IDisposable
 {
+    // Only the optional text sidecar is capped. Fixed row/category/timing indexes
+    // remain complete, so reaching this limit cannot affect results or exports.
+    private const long NormalEvidenceLimitBytes=8L*1024*1024;
+    private static readonly byte[] NormalLimitRecord=JsonSerializer.SerializeToUtf8Bytes(new VerificationEvidence(
+        BusinessCode:"NORMAL_DETAIL_LIMIT",WebReview:"",Reason:"普通模式明细已达8MiB上限；分类、耗时及导出保留，后续详细原因未记录。"));
+    private long normalLimitOffset=-1;
     private readonly FileStream index,data;private readonly byte[] position=new byte[8];
     private readonly Dictionary<VerificationEvidence,long> templates=[];
     private readonly bool detailed;
@@ -15,6 +21,14 @@ internal sealed class VerificationEvidenceStore : IDisposable
         this.detailed=detailed;
         index=new(Path.Combine(folder,"evidence.idx"),resume?FileMode.OpenOrCreate:FileMode.CreateNew,FileAccess.ReadWrite,FileShare.Read,65536);data=new(Path.Combine(folder,"evidence.jsonl"),resume?FileMode.OpenOrCreate:FileMode.CreateNew,FileAccess.ReadWrite,FileShare.Read,65536);
         if(resume){if(data.Length>0){data.Position=data.Length-1;if(data.ReadByte()!=10){var n=(int)Math.Min(16385,data.Length);var tail=new byte[n];data.Position=data.Length-n;data.ReadExactly(tail);var newline=Array.LastIndexOf(tail,(byte)10);data.SetLength(newline<0?0:data.Length-n+newline+1);}}index.Position=index.Length;data.Position=data.Length;}
+        // The limit record is always the final line; reuse it across reopenings.
+        if(!detailed&&data.Length>=NormalLimitRecord.Length+1)
+        {
+            var offset=data.Length-NormalLimitRecord.Length-1;data.Position=offset;
+            var tail=new byte[NormalLimitRecord.Length];data.ReadExactly(tail);
+            if(tail.AsSpan().SequenceEqual(NormalLimitRecord)&&data.ReadByte()==10)normalLimitOffset=offset;
+            data.Position=data.Length;
+        }
     }
     public void Append(VerificationEvidence? evidence)
     {
@@ -25,11 +39,28 @@ internal sealed class VerificationEvidenceStore : IDisposable
             if(evidence.HttpStatus is <100 or >599||evidence.BusinessCode.Length>256||evidence.WebReview.Length>256||evidence.Reason.Length>1024||evidence.TimeoutDetail.Length>1024)throw new InvalidDataException("Verifier evidence exceeds bounded result contract.");
             if(!templates.TryGetValue(evidence,out offset))
             {
-                var bytes=JsonSerializer.SerializeToUtf8Bytes(evidence);if(bytes.Length>16384)throw new InvalidDataException("Verifier evidence too large.");offset=data.Position;data.Write(bytes);data.WriteByte(10);
-                if(templates.Count>=256)templates.Clear();templates[evidence]=offset;
+                var bytes=JsonSerializer.SerializeToUtf8Bytes(evidence);if(bytes.Length>16384)throw new InvalidDataException("Verifier evidence too large.");
+                if(!detailed&&(normalLimitOffset>=0||data.Length+bytes.Length+1+NormalLimitRecord.Length+1>NormalEvidenceLimitBytes))
+                    offset=NormalLimit();
+                else
+                {
+                    offset=data.Position;data.Write(bytes);data.WriteByte(10);
+                    // Keep common normal-mode templates rather than flushing all
+                    // 256 entries whenever one uncommon response appears.
+                    if(detailed&&templates.Count>=256)templates.Clear();
+                    if(templates.Count<256)templates[evidence]=offset;
+                }
             }
         }
         BinaryPrimitives.WriteInt64LittleEndian(position,offset);index.Write(position);
+    }
+    private long NormalLimit()
+    {
+        if(normalLimitOffset>=0)return normalLimitOffset;
+        // Never rewrite old history, including legacy files already over budget.
+        if(data.Length+NormalLimitRecord.Length+1>NormalEvidenceLimitBytes)return -1;
+        normalLimitOffset=data.Position;data.Write(NormalLimitRecord);data.WriteByte(10);
+        return normalLimitOffset;
     }
     private static string Compact(string value,int limit)
     {
