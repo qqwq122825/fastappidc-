@@ -31,6 +31,7 @@ internal static class SoftwareErrorTests
                         Check(rows[3].TimeoutCount==1&&rows[3].SoftwareError is null,"pure timeout count only");
                         var log=await File.ReadAllTextAsync(Path.Combine(folder,"errors.txt"));
                         Check(log.Split('\n',StringSplitOptions.RemoveEmptyEntries).Length==3,"header and two software errors only");
+                        Check(log.Split('\n',StringSplitOptions.RemoveEmptyEntries).Skip(1).All(line=>line.Split('\t')[14].Length<=2048),"literal TXT raw field capped without backslash expansion");
                         Check(log.Contains("init")&&log.Contains("complete")&&log.Contains("HTTP 503")&&!log.Contains("Synthetic-Pass")&&!log.Contains("SecretCookie")&&!log.Contains("SecretToken"),"queryable stages, secrets absent");
                         Check(File.Exists(Path.Combine(folder,"attempts.jsonl"))==debug,"debug is additive only");
                         using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite")+";Pooling=False");db.Open();using var command=db.CreateCommand();command.CommandText="SELECT password FROM results WHERE line=1";Check((string)command.ExecuteScalar()! =="Synthetic-Pass-1","password really in SQLite");
@@ -72,7 +73,7 @@ internal static class SoftwareErrorTests
             var line=request.Record.LineNumber;
             if(line==1)return Task.FromResult(new AccountVerificationResult(AccountOutcome.PasswordCorrect,Evidence:new(200,"EC:0"){Stage=1,Ec=0,Hsc="0",Au=""}));
             if(line==2)return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,Evidence:new(503,"NET_SERVER",Reason:"HTTP 503 synthetic software error"){Stage=0}));
-            if(line==3){var error=new IOException("Synthetic-Pass-3 token=SecretToken cookie=SecretCookie "+new string('错',3000),new Win32Exception(5,"access denied"));return Task.FromResult(new AccountVerificationResult(AccountOutcome.Other,Evidence:SoftwareDiagnostics.FromException(error,1)));}
+            if(line==3){var error=new IOException("Synthetic-Pass-3 token=SecretToken cookie=SecretCookie "+string.Concat(Enumerable.Repeat(@"C:\fixture\reason\",400)),new Win32Exception(5,"access denied"));return Task.FromResult(new AccountVerificationResult(AccountOutcome.Other,Evidence:SoftwareDiagnostics.FromException(error,1)));}
             return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,Evidence:SoftwareDiagnostics.FromException(new TimeoutException(),0)));
         }
     }

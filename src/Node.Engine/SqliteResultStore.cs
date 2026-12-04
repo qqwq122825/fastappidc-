@@ -46,7 +46,7 @@ internal sealed class SqliteResultStore : IDisposable
     {
         if(errors is null){errors=new(Path.Combine(folder,"errors.txt"),FileMode.CreateNew,FileAccess.Write,FileShare.Read);Write(errors,"UTC\tTaskId\tLineNumber\tStage\tCategory\tHTTP\tEC\tHSC\tAU\tErrorType\tHResult\tNativeErrorCode\tExceptionChain\tReason\tRawError\tRawErrorTruncated\n");}
         var offset=errors.Position;
-        Write(errors,string.Join('\t',new object?[]{DateTimeOffset.UtcNow.ToString("O"),task,line,Stage(evidence.Stage),failure.Category,evidence.HttpStatus,evidence.Ec,evidence.Hsc,evidence.Au,failure.ErrorType,failure.HResult,failure.NativeErrorCode,failure.ExceptionChain,failure.Reason,failure.RawError,failure.RawErrorTruncated}.Select(x=>Cell(x?.ToString()??"")))+"\n");return offset;
+        Write(errors,string.Join('\t',new object?[]{DateTimeOffset.UtcNow.ToString("O"),task,line,Stage(evidence.Stage),failure.Category,evidence.HttpStatus,evidence.Ec,evidence.Hsc,evidence.Au,failure.ErrorType,failure.HResult,failure.NativeErrorCode,failure.ExceptionChain,failure.Reason,failure.RawError,failure.RawErrorTruncated}.Select(x=>string.Concat((x?.ToString()??"").Select(c=>char.IsControl(c)?' ':c))))+"\n");return offset;
     }
     public void LogTaskFailure(Exception error)
     {var evidence=SoftwareDiagnostics.FromException(error);if(evidence.SoftwareError is {} failure)Log(0,evidence,failure);errors?.Flush(true);}
