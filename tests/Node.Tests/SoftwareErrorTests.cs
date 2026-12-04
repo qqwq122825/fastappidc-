@@ -33,7 +33,7 @@ internal static class SoftwareErrorTests
                         Check(log.Split('\n',StringSplitOptions.RemoveEmptyEntries).Length==3,"header and two software errors only");
                         Check(log.Contains("init")&&log.Contains("complete")&&log.Contains("HTTP 503")&&!log.Contains("Synthetic-Pass")&&!log.Contains("SecretCookie")&&!log.Contains("SecretToken"),"queryable stages, secrets absent");
                         Check(File.Exists(Path.Combine(folder,"attempts.jsonl"))==debug,"debug is additive only");
-                        using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite"));db.Open();using var command=db.CreateCommand();command.CommandText="SELECT password FROM results WHERE line=1";Check((string)command.ExecuteScalar()! =="Synthetic-Pass-1","password really in SQLite");
+                        using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite")+";Pooling=False");db.Open();using var command=db.CreateCommand();command.CommandText="SELECT password FROM results WHERE line=1";Check((string)command.ExecuteScalar()! =="Synthetic-Pass-1","password really in SQLite");
                     }
                     File.Delete(source);
                     using(var reopened=new DataFileWorkspace(data))
@@ -57,7 +57,7 @@ internal static class SoftwareErrorTests
         yield return("SQLite timeout counter is not limited to the legacy 255-byte cache",()=>
         {
             var folder=Path.Combine(Path.GetTempPath(),"timeout-int-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
-            try{var type=typeof(DataFileWorkspace).Assembly.GetType("Node.Engine.SqliteResultStore")!;using(var store=(IDisposable)Activator.CreateInstance(type,folder,"fixture",false)!){type.GetMethod("Append")!.Invoke(store,[1L,new AccountCredentials("a","p"),"PasswordCorrect",0L,4L,new VerificationEvidence(200){Stage=1},300,1,0,0,0,0,-1,0]);type.GetMethod("Flush")!.Invoke(store,[]);}using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite"));db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT timeout_count FROM results";Check((long)cmd.ExecuteScalar()! ==300,"300 persisted exactly");}finally{Directory.Delete(folder,true);}return Task.CompletedTask;
+            try{var type=typeof(DataFileWorkspace).Assembly.GetType("Node.Engine.SqliteResultStore")!;using(var store=(IDisposable)Activator.CreateInstance(type,folder,"fixture",false)!){type.GetMethod("Append")!.Invoke(store,[1L,new AccountCredentials("a","p"),"PasswordCorrect",0L,4L,new VerificationEvidence(200){Stage=1},300,1,0,0,0,0,-1,0]);type.GetMethod("Flush")!.Invoke(store,[]);}using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite")+";Pooling=False");db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT timeout_count FROM results";Check((long)cmd.ExecuteScalar()! ==300,"300 persisted exactly");}finally{Directory.Delete(folder,true);}return Task.CompletedTask;
         });
     }
     private static async Task<DataFileView> Wait(DataFileWorkspace lab,string id)

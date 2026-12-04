@@ -50,7 +50,7 @@ try {
    if(bounded&&debug&&job.DebugAttemptsWritten!=new FileInfo(Path.Combine(resultFolder,"attempts.idx")).Length/8)throw new Exception("debug trace count mismatch");
    var page=lab.Page("self",id,"all",1,100);if(page.Rows.Count!=100||page.Rows[0].Account!="fixture0@example.test")throw new Exception("page regression");
   }
-  using(var db=new SqliteConnection("Data Source="+Path.Combine(data,"history.sqlite"))){db.Open();foreach(var table in new[]{"tasks","proxy_entries","device_entries"}){using var cmd=db.CreateCommand();cmd.CommandText="SELECT count(*) FROM "+table;Console.WriteLine($"SQLITE debug={debug} table={table} rows={cmd.ExecuteScalar()}");}}
+  using(var db=new SqliteConnection("Data Source="+Path.Combine(data,"history.sqlite")+";Pooling=False")){db.Open();foreach(var table in new[]{"tasks","proxy_entries","device_entries"}){using var cmd=db.CreateCommand();cmd.CommandText="SELECT count(*) FROM "+table;Console.WriteLine($"SQLITE debug={debug} table={table} rows={cmd.ExecuteScalar()}");}}
   var after=SHA256.HashData(await File.ReadAllBytesAsync(source));if(!hash.SequenceEqual(after))throw new Exception("source changed");
  }
 

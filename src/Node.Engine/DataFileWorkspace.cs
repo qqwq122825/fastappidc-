@@ -371,7 +371,13 @@ public sealed partial class DataFileWorkspace : IDisposable
         }
         await CopyRange(); await output.FlushAsync(token); VerifySource(job); ExportCommitted(); return written;
     }
-    public void Dispose() { stopping.Cancel(); }
+    public void Dispose()
+    {
+        stopping.Cancel();Task[] running;lock(sync)running=jobs.Values.Where(job=>job.Runner is not null).Select(job=>job.Runner!).ToArray();
+        // A published terminal state can precede the runner's finally block. Wait for
+        // SQLite/file writers to close before callers move/delete a task directory.
+        try{Task.WhenAll(running).GetAwaiter().GetResult();}catch(Exception error)when(error is not (OutOfMemoryException or AccessViolationException)){}
+    }
     private sealed class Job
     {
         public FileSimulationRequest? RunOptions;public Task? Runner;
