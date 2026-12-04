@@ -4,7 +4,7 @@ internal sealed partial class LauncherForm
 {
  internal object PreviewUiContract()
  {
-  activityTimer.Stop();var calls=new List<string>();var view=new DataFileView{Id="preview-fixture",State="Completed",SqliteResultsVersion=1,RowsCommitted=150000,Mode="LocalMock_AccountPassword_NoNetwork",Counts=new(){["PasswordCorrect"]=150000}};
+  activityTimer.Stop();var calls=new List<string>();var view=new DataFileView{Id="preview-fixture",State="Completed",Concurrency=1,SqliteResultsVersion=1,RowsCommitted=150000,Mode="LocalMock_AccountPassword_NoNetwork",Counts=new(){["PasswordCorrect"]=150000}};
   baseUrl="http://127.0.0.1/";currentDataFile=view;SetResultsView(true);
   contractApi=(path,body)=>
   {
