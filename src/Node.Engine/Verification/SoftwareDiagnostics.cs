@@ -44,9 +44,9 @@ public static class SoftwareDiagnostics
         var http=nodes.OfType<HttpRequestException>().FirstOrDefault(x=>x.StatusCode is not null)?.StatusCode;
         var native=nodes.OfType<Win32Exception>().FirstOrDefault()?.NativeErrorCode;
         var category=nodes.Any(x=>x is System.Security.Authentication.AuthenticationException)?"TLS":nodes.Any(x=>x is SocketException or HttpRequestException or IOException)?"Network":error is InvalidDataException or FormatException or System.Text.Json.JsonException?"Protocol":"Software";
-        var chain=string.Join(" -> ",nodes.Select(x=>$"{x.GetType().FullName}(HResult={x.HResult}): {x.Message}"))+(pending.Count>0?" -> [chain truncated]":"");
+        var chain=string.Join(" -> ",nodes.Select(x=>$"{Redact(x.GetType().FullName,128)}(HResult={x.HResult}"+(x is Win32Exception nativeError?$";NativeErrorCode={nativeError.NativeErrorCode}":"")+$"): {Redact(x.Message,256,secrets)}"))+(pending.Count>0?" -> [chain truncated]":"");
         return new(http is null?null:(int)http,"SOFTWARE_"+category.ToUpperInvariant(),Reason:Redact(error.Message,512,secrets))
-        {Stage=stage,SoftwareError=new(){Category=category,ErrorType=error.GetType().FullName??error.GetType().Name,HResult=error.HResult,NativeErrorCode=native,ExceptionChain=Redact(chain,4096,secrets),Reason=Redact(error.Message,512,secrets),RawError=Redact(error.Message,2048,secrets),RawErrorTruncated=error.Message.Length>2048}};
+        {Stage=stage,SoftwareError=new(){Category=category,ErrorType=error.GetType().FullName??error.GetType().Name,HResult=error.HResult,NativeErrorCode=native,ExceptionChain=Redact(chain,16384,secrets),Reason=Redact(error.Message,512,secrets),RawError=Redact(error.Message,2048,secrets),RawErrorTruncated=error.Message.Length>2048}};
     }
     public static VerificationEvidence? Final(AccountVerificationResult result)
     {
@@ -62,6 +62,6 @@ public static class SoftwareDiagnostics
     public static VerificationEvidence Sanitize(VerificationEvidence evidence,params string[] secrets)
     {
         var error=evidence.SoftwareError;
-        return evidence with{BusinessCode=Redact(evidence.BusinessCode,256,secrets),Reason=Redact(evidence.Reason,1024,secrets),TimeoutDetail=Redact(evidence.TimeoutDetail,1024,secrets),Hsc=evidence.Hsc is null?null:Redact(evidence.Hsc,96,secrets),Au=evidence.Au is null?null:Redact(evidence.Au,96,secrets),SpdDiagnostic=Redact(evidence.SpdDiagnostic,1024,secrets),SoftwareError=error is null?null:error with{Category=Redact(error.Category,64,secrets),ErrorType=Redact(error.ErrorType,256,secrets),Reason=Redact(error.Reason,512,secrets),ExceptionChain=Redact(error.ExceptionChain,4096,secrets),RawError=Redact(error.RawError,2048,secrets),RawErrorTruncated=error.RawErrorTruncated||error.RawError.Length>2048}};
+        return evidence with{BusinessCode=Redact(evidence.BusinessCode,256,secrets),Reason=Redact(evidence.Reason,1024,secrets),TimeoutDetail=Redact(evidence.TimeoutDetail,1024,secrets),Hsc=evidence.Hsc is null?null:Redact(evidence.Hsc,96,secrets),Au=evidence.Au is null?null:Redact(evidence.Au,96,secrets),SpdDiagnostic=Redact(evidence.SpdDiagnostic,1024,secrets),SoftwareError=error is null?null:error with{Category=Redact(error.Category,64,secrets),ErrorType=Redact(error.ErrorType,256,secrets),Reason=Redact(error.Reason,512,secrets),ExceptionChain=Redact(error.ExceptionChain,16384,secrets),RawError=Redact(error.RawError,2048,secrets),RawErrorTruncated=error.RawErrorTruncated||error.RawError.Length>2048}};
     }
 }

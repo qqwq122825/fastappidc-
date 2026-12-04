@@ -11,6 +11,7 @@ namespace Node.Engine;
 internal sealed class SqliteResultStore : IDisposable
 {
     private readonly SqliteConnection db;private SqliteTransaction transaction;private readonly SqliteCommand insert;
+    private readonly Dictionary<VerificationEvidence,VerificationEvidence> compactTemplates=[];
     private readonly string folder,task;private readonly bool debug;private FileStream? errors,diagnostics;
     public SqliteResultStore(string folder,string task,bool debug)
     {
@@ -35,7 +36,14 @@ internal sealed class SqliteResultStore : IDisposable
     {var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(folder,"results.sqlite"),Mode=readOnly?SqliteOpenMode.ReadOnly:SqliteOpenMode.ReadWriteCreate,Pooling=false,DefaultTimeout=30}.ToString());db.Open();return db;}
     public void Append(long line,AccountCredentials? credentials,string result,long offset,long length,VerificationEvidence? evidence,int timeouts,int elapsed,int srp,int used,int limit,int reason=0,int proxy=0,int device=0)
     {
-        evidence=SoftwareDiagnostics.Sanitize(evidence??new(),credentials?.Account??"",credentials?.Password??"");
+        evidence??=new();
+        if(!debug&&evidence.SoftwareError is null)
+        {
+            var compact=evidence with{Reason="",TimeoutDetail="",SpdDiagnostic=""};
+            if(!compactTemplates.TryGetValue(compact,out evidence))
+            {evidence=SoftwareDiagnostics.Sanitize(compact);if(compactTemplates.Count<256)compactTemplates.Add(compact,evidence);}
+        }
+        else evidence=SoftwareDiagnostics.Sanitize(evidence,credentials?.Account??"",credentials?.Password??"");
         var errorOffset=evidence.SoftwareError is {} failure?Log(line,evidence,failure):null;
         if(debug&&evidence.SpdDiagnostic.Length>0)
         {diagnostics??=new(Path.Combine(folder,"diagnostics.txt"),FileMode.CreateNew,FileAccess.Write,FileShare.Read);Write(diagnostics,$"{task}\t{line}\t{Stage(evidence.Stage)}\t{evidence.SpdDiagnostic}\n");}

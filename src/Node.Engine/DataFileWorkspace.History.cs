@@ -10,6 +10,13 @@ public sealed partial class DataFileWorkspace
         if(!exportGate.Wait(0)){scanGate.Release();throw new InvalidOperationException("请先停止导出。");}
         try
         {
+            Task[] finishing;
+            lock(sync)
+            {
+                if(jobs.Values.Any(job=>job.View.Mode=="PreflightOnly_NoBusinessValidation"&&job.Runner is { IsCompleted:false }))throw new InvalidOperationException("文件总数仍在后台分片读取，请稍后清理。");
+                finishing=jobs.Values.Where(job=>job.Runner is not null).Select(job=>job.Runner!).ToArray();
+            }
+            AwaitClosed(finishing);
             lock(sync)
             {
                 if(jobs.Values.Any(job=>job.View.Mode=="PreflightOnly_NoBusinessValidation"&&job.Runner is { IsCompleted:false }))throw new InvalidOperationException("文件总数仍在后台分片读取，请稍后清理。");
@@ -67,8 +74,13 @@ public sealed partial class DataFileWorkspace
     {
         lock(sync){if(IsBusy)throw new InvalidOperationException("任务运行中不能切换历史。");var job=Find(owner,id);Store(Path.Combine(OwnerRoot(owner),"current.json"),id);Save(job);return job.View;}
     }
+    private static void AwaitClosed(IEnumerable<Task> runners)
+    {try{Task.WhenAll(runners).GetAwaiter().GetResult();}catch(Exception error)when(error is not (OutOfMemoryException or AccessViolationException)){} }
     public object DeleteHistory(string owner,string id)
     {
+        Task? finishing;
+        lock(sync){var terminal=Find(owner,id);if(terminal.View.State=="Running")throw new InvalidOperationException("运行中的任务不能删除；请先终止。");finishing=terminal.Runner;}
+        if(finishing is not null)AwaitClosed([finishing]); // Never wait while holding sync.
         lock(sync)
         {
             var job=Find(owner,id);

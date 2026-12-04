@@ -734,6 +734,8 @@ public sealed partial class DataFileWorkspace
         {
             try
             {
+            using var resultSource=new FileStream(job.SourcePath,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.SequentialScan);
+            var credentialBytes=new byte[MaximumLineBytes];var credentialUtf8=new UTF8Encoding(false,true);
             var waiting = new Dictionary<long, MockLine>(); var record = new byte[32]; var index = new byte[8];var deviceBytes=new byte[12];var nextPhysicalRow=firstRow;
                 await foreach (var result in output.Reader.ReadAllAsync())
                 {
@@ -762,7 +764,14 @@ public sealed partial class DataFileWorkspace
                         if(sqlResults is not null)
                         {
                             AccountCredentials? credentials=null;
-                            try{credentials=await new AccountRecord(job.SourcePath,item.Row,item.Offset,item.Length).ReadCredentialsAsync(CancellationToken.None);}
+                            try
+                            {
+                                if(item.Length is <=0 or >MaximumLineBytes)throw new FormatException("Account line size invalid.");
+                                resultSource.Position=item.Offset;var length=(int)item.Length;resultSource.ReadExactly(credentialBytes.AsSpan(0,length));
+                                var bom=item.Row==1&&credentialBytes.AsSpan(0,length).StartsWith(new byte[]{239,187,191})?3:0;
+                                if(!AccountPasswordFormat.TrySplit(credentialBytes.AsSpan(bom,length-bom),out var separator,out var delimiter))throw new FormatException("Account delimiter invalid.");
+                                credentials=new(credentialUtf8.GetString(credentialBytes,bom,separator),credentialUtf8.GetString(credentialBytes,bom+separator+delimiter,length-bom-separator-delimiter));
+                            }
                             catch(Exception e)when(e is FormatException or System.Text.DecoderFallbackException){ }
                             sqlResults.Append(item.Row,credentials,Categories[item.Status],item.Offset,item.Length,item.Evidence,item.TimeoutCount,(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),item.SrpComputeMicroseconds,item.DeviceUsed,item.DeviceLimit,item.Reason,item.ProxyIndex,item.DeviceIndex);
                         }
