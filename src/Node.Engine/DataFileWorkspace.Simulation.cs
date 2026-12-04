@@ -43,7 +43,7 @@ public sealed partial class DataFileWorkspace
             var job = new Job { RunOptions=options,PreflightSource=source,Owner = owner, Folder = folder, SourcePath = source.SourcePath, ModifiedTicks = source.ModifiedTicks,
                 Devices=options.UseDevicePool?DevicePoolFor(owner,options.Concurrency,options.DeviceCooldownSeconds):null,
                 Cancellation = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token), LivePool=livePool,Refill=refill, ProxyNodes = options.UseProxyFlow ? proxyNodes!.Select(p => p with { }).ToList() : [],
-                View = new() { StartRow=options.StartRow,PublicHeadersThroughProxy=options.PublicHeadersThroughProxy,PublicHeaderReuse=options.PublicHeaderReuse,ResumeVersion=0,WebReviewContractVersion=2,UseDevicePool=options.UseDevicePool,DeviceIndexVersion=options.UseDevicePool?1:0,SkipAfterAccountSuccess=options.SkipAfterAccountSuccess,VerificationEvidenceVersion=1,VerificationDurationVersion=1,SrpComputeDurationVersion=1,SrpBackend=SrpModularArithmetic.BackendName,DeviceMaxUses=options.UseDevicePool?options.DeviceMaxUses:0,Id = id, Name = source.View.Name, Source = source.View.Source, State = "Running",CreatedUtc=created.ToString("O"),ResultDirectory=relative, Mode = options.UseProxyFlow ? "ProxyGreetingMock_NoConnectTarget_NoGoogle" : "LocalMock_AccountPassword_NoNetwork", ProxyFlow = options.UseProxyFlow, ProxyNodeCount = options.UseProxyFlow ? proxyNodes!.Count : 0,
+                View = new() { StartRow=options.StartRow,PublicHeadersThroughProxy=options.PublicHeadersThroughProxy,PublicHeaderReuse=options.PublicHeaderReuse,ResumeVersion=0,SqliteResultsVersion=1,WebReviewContractVersion=0,UseDevicePool=options.UseDevicePool,DeviceIndexVersion=options.UseDevicePool?1:0,SkipAfterAccountSuccess=options.SkipAfterAccountSuccess,VerificationEvidenceVersion=1,VerificationDurationVersion=1,SrpComputeDurationVersion=1,SrpBackend=SrpModularArithmetic.BackendName,DeviceMaxUses=options.UseDevicePool?options.DeviceMaxUses:0,Id = id, Name = source.View.Name, Source = source.View.Source, State = "Running",CreatedUtc=created.ToString("O"),ResultDirectory=relative, Mode = options.UseProxyFlow ? "ProxyGreetingMock_NoConnectTarget_NoGoogle" : "LocalMock_AccountPassword_NoNetwork", ProxyFlow = options.UseProxyFlow, ProxyNodeCount = options.UseProxyFlow ? proxyNodes!.Count : 0,
                     ProxyActiveNodeCount=plan?.ActiveNodes??0,ProxySlotsPerNodeMin=plan?.Minimum??0,ProxySlotsPerNodeMax=plan?.Maximum??0,ProxyAssignmentVersion=options.UseProxyFlow?2:0,DebugMode=options.DebugMode,ProxyTtlSeconds=options.ProxyTtlSeconds,ProxyMaxUses=options.ProxyMaxUses,ProxyPoolTarget=livePool?.Target??0,ProxyPoolAvailable=livePool?.Snapshot().Available??0,
                     TotalBytes = source.View.TotalBytes, TotalRows = source.View.TotalRows>0?SelectedRows(source.View.TotalRows):0, RowsRead=SelectedRows(source.View.RowsRead.GetValueOrDefault()), PreflightBytes=source.View.PreflightBytes, PreflightRows=source.View.PreflightRows,HeaderEncoding=source.View.HeaderEncoding,DetectedRecordFormat=source.View.DetectedRecordFormat,SpeedAverageSeconds=1, Counts = Categories.ToDictionary(c => c, _ => 0L), Concurrency = options.Concurrency,
                     MockDelayMs = options.DelayMs, MockMinDelayMs = options.DelayMs > 0 ? options.DelayMs : options.MinDelayMs, MockMaxDelayMs = options.DelayMs > 0 ? options.DelayMs : options.MaxDelayMs, MockSuccessPercent = options.SuccessPercent, MockSeed = options.Seed, RowFormatValidation=options.ValidateRowFormat, QueueCapacity = Math.Max(100_000,options.Concurrency * 2),
@@ -70,13 +70,13 @@ public sealed partial class DataFileWorkspace
         // Timeout is a measured network outcome, never a synthetic account result.
         return rest < 60 ? "PasswordIncorrect" : rest < 70 ? "NotActivated" : rest < 80 ? "Locked" : rest < 88 ? "TwoFactor" : rest < 94 ? "NotExists" : "Other";
     }
-    private static string MockDetail(int code) => code switch
+    internal static string MockDetail(int code) => code switch
     {
         1 => "代理连接/协商失败（历史记录归超时）", 2 => "代理连接超时", 3 => "空行（归其他）", 4 => "UTF-8错误（归其他）", 5 => "行过长（归其他）", 6 => "格式错误（归其他）", 7 => "随机模拟超时（历史记录）", 8 => "随机模拟其他", 9 => "代理池无可用入口（非超时）", 10 => "SOCKS5协商拒绝（非超时）", 11 => "代理连接失败（非超时）", 12 => "代理读写失败（非超时）", 14=>"代理连接超时（TCP连接）",15=>"代理连接超时（SOCKS5协商）",16=>"验证阶段超时", _ => ""
     };
     private static string SafeTerminalMessage(Exception error)
     {
-        var message=(error.Message??"").Replace('\r',' ').Replace('\n',' ').Trim();
+        var message=SoftwareDiagnostics.Redact(error.Message,240).Trim();
         return message.Length>240?message[..240]+"…":message;
     }
     private static string DescribeSimulationFailure(Exception error)
@@ -225,7 +225,7 @@ public sealed partial class DataFileWorkspace
         };
         var counts = Categories.Select(_=>0L).ToArray();var liveCounts=Categories.Select(_=>0L).ToArray(); long handshakeAttempts = 0, handshakes = 0, devicePreparationFailures=0; long waitTicks = 0, waits = 0; var scheduledMin = int.MaxValue; var scheduledMax = 0; var inFlight = 0; var peak = 0; var reorderPeak = 0; var sha = "";
         var heapPeak = GC.GetTotalMemory(false); long wsPeak = 0; double cpuPeak = 0, lastCpu = initialCpu; long lastSample = 0;
-        FileStream? records = null;FileStream? deviceIndex=null;FileStream? durationIndex=null;FileStream? srpComputeIndex=null;VerificationEvidenceStore? evidenceStore=null; var categoryStreams = new List<FileStream>(); var lastCommit = 0L; var gateReleased = false;
+        FileStream? records = null;FileStream? deviceIndex=null;FileStream? durationIndex=null;FileStream? srpComputeIndex=null;VerificationEvidenceStore? evidenceStore=null;SqliteResultStore? sqlResults=null; var categoryStreams = new List<FileStream>(); var lastCommit = 0L; var gateReleased = false;
         var rate=new CompletionRateWindow();using var rateStop=CancellationTokenSource.CreateLinkedTokenSource(token);
         async Task PublishSpeedAsync()
         {
@@ -301,7 +301,7 @@ public sealed partial class DataFileWorkspace
         }
         void Commit(string state, string error = "",Exception? terminalError=null)
         {
-            var start = Stopwatch.GetTimestamp(); evidenceStore?.Flush();deviceIndex?.Flush();durationIndex?.Flush();srpComputeIndex?.Flush();records?.Flush(); foreach (var f in categoryStreams) f.Flush(); commitTicks += Stopwatch.GetTimestamp() - start;
+            var start = Stopwatch.GetTimestamp(); sqlResults?.Flush();evidenceStore?.Flush();deviceIndex?.Flush();durationIndex?.Flush();srpComputeIndex?.Flush();records?.Flush(); foreach (var f in categoryStreams) f.Flush(); commitTicks += Stopwatch.GetTimestamp() - start;
             process.Refresh(); var cpu = process.TotalProcessorTime.TotalMilliseconds; var elapsed = clock.Elapsed.TotalMilliseconds; var sampleMs = elapsed - lastSample;
             var current = sampleMs > 0 ? (cpu - lastCpu) / sampleMs / Environment.ProcessorCount * 100 : 0;
             if (sampleMs >= 250) { cpuPeak = Math.Max(cpuPeak, current); lastCpu = cpu; lastSample = (long)elapsed; }
@@ -623,20 +623,12 @@ public sealed partial class DataFileWorkspace
                                     var verificationStarted=Stopwatch.GetTimestamp();
                                     try{usedWorkerProxy=options.UseProxyFlow;verification=await (verifierSession?.VerifyAsync(request,token)??verifier.VerifyAsync(request,token));item=item with{SrpComputeMicroseconds=checked(item.SrpComputeMicroseconds+verification.SrpComputeMicroseconds)};}
                                     finally{var verificationMs=Stopwatch.GetElapsedTime(verificationStarted).TotalMilliseconds;RecordStage("PrimaryVerification",verificationStarted);item=item with{VerificationElapsedMs=item.VerificationElapsedMs+verificationMs};held?.CompleteUse();}
-                                    // Primary device use ends HERE. Web uses its own HTTP session,
-                                    // not a device, and device cooldown overlaps the Web phase.
-                                    if(options.VerifyWeb&&WebReviewCoordinator.Required(verification))
-                                    {
-                                        var reviewStarted=Stopwatch.GetTimestamp();
-                                        try { verification=await webReview.ReviewAsync(new(request.Record,request.ProxyAddress,request.Stages,verification),token); }
-                                        finally { RecordStage("WebReview",reviewStarted); }
-                                    }
                                     var recovery=verification.Recovery;
                                     if(recovery==RecoveryAction.None)
                                         recovery=verification.Outcome==AccountOutcome.Timeout||verification.Retryable
                                             ?verification.RetireDevice?RecoveryAction.ReplaceIpAndDevice:RecoveryAction.ReplaceIp
                                             :verification.RetireDevice?RecoveryAction.ReplaceDevice:RecoveryAction.None;
-                                    if(verification.Outcome==AccountOutcome.Timeout)item=item with{TimeoutCount=item.TimeoutCount+1};
+                                    if(verification.Evidence?.IsTimeout==true||verification.Evidence?.BusinessCode is "NET_TIMEOUT" or "STAGE_TIMEOUT"||verification.Outcome==AccountOutcome.Timeout&&verification.Evidence is null)item=item with{TimeoutCount=item.TimeoutCount+1};
                                     if(recovery is RecoveryAction.ReplaceIp or RecoveryAction.ReplaceIpAndDevice)
                                     {
                                         var retry=attempt<options.ProxyRetryCount;
@@ -657,12 +649,12 @@ public sealed partial class DataFileWorkspace
                                     }
                                     Interlocked.Add(ref waitTicks,Stopwatch.GetTimestamp()-begin);Interlocked.Increment(ref waits);
                                     if(verification.Outcome==AccountOutcome.PasswordCorrect&&accountSuccess is not null&&item.AccountKey is { } successfulKey)await accountSuccess.MarkSucceededAsync(successfulKey,item.Row,token);
-                                    await WaitForResumeAsync(job,token);var outcome=Array.IndexOf(Categories,verification.Outcome.ToString());if(outcome<4)throw new InvalidOperationException("Verifier returned invalid outcome.");result=item with{Status=outcome,Reason=(byte)(outcome==11?8:0),Evidence=verification.Evidence};
-                                    if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,"MockResult",attemptProxyAddress,Categories[outcome],false,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);break;
+                                    await WaitForResumeAsync(job,token);var outcome=Array.IndexOf(Categories,verification.Outcome.ToString());if(outcome<4)throw new InvalidOperationException("Verifier returned invalid outcome.");result=item with{Status=outcome,Reason=(byte)(outcome==11?8:0),Evidence=SoftwareDiagnostics.Final(verification)};
+                                    if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,"MockResult",attemptProxyAddress,Categories[outcome],false,Stopwatch.GetElapsedTime(begin).TotalMilliseconds){DeviceId=held?.Device.Id??"",DeviceModel=held?.Device.Model??"",DeviceOsVersion=held?.Device.OsVersion??""},CancellationToken.None);break;
                                 }
                                 catch(Exception error)when(!token.IsCancellationRequested&&(PreparationCanRetry(error)||error is InvalidDataException or OperationCanceledException))
                                 {
-                                    var timedOut=PreparationCanRetry(error)||error is RequestStageTimeoutException or OperationCanceledException || error is SocketException { SocketErrorCode: SocketError.TimedOut };if(timedOut)item=item with{TimeoutCount=item.TimeoutCount+1};
+                                    var timedOut=SoftwareDiagnostics.IsTimeout(error);if(timedOut)item=item with{TimeoutCount=item.TimeoutCount+1};
                                     var retry=!token.IsCancellationRequested&&attempt<options.ProxyRetryCount;var code=error is SocketException socket?"Socket:"+socket.SocketErrorCode:error is OperationCanceledException?(token.IsCancellationRequested?"Cancelled":"Timeout"):"SOCKS5/IO";
                                     if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,stage,attemptProxyAddress,code,retry,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);
                                     token.ThrowIfCancellationRequested();
@@ -675,7 +667,7 @@ public sealed partial class DataFileWorkspace
                                     }
                                     if(retry)continue;
                                     // Refusal, protocol rejection and pool exhaustion are not elapsed timeouts.
-                                    result=item with{Evidence=error is RequestStageTimeoutException timeout?new VerificationEvidence(null,"STAGE_TIMEOUT","未执行","请求阶段超时",timeout.Message,verifier is MockAccountVerifier):null,Status=timedOut?10:11,Reason=(byte)(timedOut?(stage=="TCPConnect"?14:stage=="SOCKS5Handshake"?15:stage=="AccountVerification"?16:2):stage=="AcquireProxy"?9:error is InvalidDataException?10:error is SocketException?11:12)};break;
+                                    result=item with{Evidence=SoftwareDiagnostics.FromException(error),Status=timedOut?10:11,Reason=(byte)(timedOut?(stage=="TCPConnect"?14:stage=="SOCKS5Handshake"?15:stage=="AccountVerification"?16:2):stage=="AcquireProxy"?9:error is InvalidDataException?10:error is SocketException?11:12)};break;
                                 }
                                 finally{}
                             }
@@ -748,7 +740,7 @@ public sealed partial class DataFileWorkspace
                     var returned=Interlocked.Increment(ref finishedRows);
                     Interlocked.Increment(ref liveCounts[result.Status]);
                     var issue=result.Status is 10 or 11
-                        ?Categories[result.Status]+"："+(result.Evidence?.Reason??MockDetail(result.Reason))
+                        ?Categories[result.Status]+"："+(result.Evidence?.SoftwareError is not null?"软件错误，脱敏详情见 errors.txt":SoftwareDiagnostics.Redact(result.Evidence?.Reason??MockDetail(result.Reason),256))
                         :"";
                     lock(sync)if(job.View.State=="Running")
                     {
@@ -767,6 +759,13 @@ public sealed partial class DataFileWorkspace
                     while (waiting.Remove(nextPhysicalRow, out var item))
                     {
                         BinaryPrimitives.WriteInt64LittleEndian(record, item.Offset); BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(8), item.Length); BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(16), item.Span); record[24] = (byte)item.Status; record[25] = item.Reason;
+                        if(sqlResults is not null)
+                        {
+                            AccountCredentials? credentials=null;
+                            try{credentials=await new AccountRecord(job.SourcePath,item.Row,item.Offset,item.Length).ReadCredentialsAsync(CancellationToken.None);}
+                            catch(Exception e)when(e is FormatException or System.Text.DecoderFallbackException){ }
+                            sqlResults.Append(item.Row,credentials,Categories[item.Status],item.Offset,item.Length,item.Evidence,item.TimeoutCount,(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),item.SrpComputeMicroseconds,item.DeviceUsed,item.DeviceLimit,item.Reason,item.ProxyIndex,item.DeviceIndex);
+                        }
                         evidenceStore?.Append(item.Evidence);
                         if(durationIndex is not null){BinaryPrimitives.WriteInt32LittleEndian(index,(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue));durationIndex.Write(index.AsSpan(0,4));}
                         if(srpComputeIndex is not null){BinaryPrimitives.WriteInt32LittleEndian(index,item.SrpComputeMicroseconds);srpComputeIndex.Write(index.AsSpan(0,4));}
@@ -787,6 +786,7 @@ public sealed partial class DataFileWorkspace
             {
                 var successPath=Path.Combine(job.Folder,"account-success.sqlite");accountSuccess=new(successPath);
             }
+            sqlResults=new SqliteResultStore(job.Folder,job.View.Id,options.DebugMode);
             records = new FileStream(Path.Combine(job.Folder, "rows.bin"), FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1024 * 1024);
             if(job.View.VerificationEvidenceVersion>0)evidenceStore=new(job.Folder,false,options.DebugMode);
             if(job.View.VerificationDurationVersion>0)durationIndex=new FileStream(Path.Combine(job.Folder,"verification-ms.idx"),FileMode.CreateNew,FileAccess.Write,FileShare.Read,65536);
@@ -810,7 +810,7 @@ public sealed partial class DataFileWorkspace
             });
             await Task.WhenAll(producer, finishWorkers, writer);
             token.ThrowIfCancellationRequested();if(rows==0&&firstRow>1)committed=job.View.TotalBytes;if (committed != job.View.TotalBytes) throw new InvalidDataException("Uncommitted result gap.");
-            await DrainSidecars();evidenceStore?.Flush(true);deviceIndex?.Flush(true);durationIndex?.Flush(true);records.Flush(true); foreach (var stream in categoryStreams) stream.Flush(true); Commit("Completed");
+            await DrainSidecars();sqlResults?.Flush();evidenceStore?.Flush(true);deviceIndex?.Flush(true);durationIndex?.Flush(true);records.Flush(true); foreach (var stream in categoryStreams) stream.Flush(true); Commit("Completed");
         }
         catch (Exception error)
         {
@@ -819,10 +819,11 @@ public sealed partial class DataFileWorkspace
                 await DrainSidecars();
                 var cancelled=job.Cancellation.IsCancellationRequested;
                 var cause=(Exception?)registrationTimeout??proxyPreparationFailure??error;
+                if(!cancelled)sqlResults?.LogTaskFailure(cause);
                 Commit(cancelled?"Cancelled":"Failed",cancelled?"本地模拟已取消；仅连续已提交前缀可导出。":DescribeSimulationFailure(cause),cause);
             }
             catch { lock (sync) job.View = job.View with { State = "Failed", Error = "结果或检查点写入失败；请检查磁盘。" }; }
         }
-        finally { preparationWatcherStop.Cancel();preparationStop.Cancel();await preparationWatcher;refillStop.Cancel();trace?.Writer.TryComplete();try{await refiller;await traceWriter;}catch{}rateStop.Cancel();await speedPublisher;if(accountSuccess is not null){try{await accountSuccess.DisposeAsync();}catch{}}evidenceStore?.Dispose();deviceIndex?.Dispose();durationIndex?.Dispose();srpComputeIndex?.Dispose();records?.Dispose(); foreach (var stream in categoryStreams) stream.Dispose(); if (!gateReleased) scanGate.Release(); }
+        finally { preparationWatcherStop.Cancel();preparationStop.Cancel();await preparationWatcher;refillStop.Cancel();trace?.Writer.TryComplete();try{await refiller;await traceWriter;}catch{}rateStop.Cancel();await speedPublisher;if(accountSuccess is not null){try{await accountSuccess.DisposeAsync();}catch{}}sqlResults?.Dispose();evidenceStore?.Dispose();deviceIndex?.Dispose();durationIndex?.Dispose();srpComputeIndex?.Dispose();records?.Dispose(); foreach (var stream in categoryStreams) stream.Dispose(); if (!gateReleased) scanGate.Release(); }
     }
 }

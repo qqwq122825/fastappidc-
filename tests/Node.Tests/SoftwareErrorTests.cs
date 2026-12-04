@@ -1,0 +1,79 @@
+using System.ComponentModel;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Node.Contracts;
+using Node.Engine;
+using Node.Engine.Verification;
+
+internal static class SoftwareErrorTests
+{
+    public static IEnumerable<(string Name,Func<Task> Run)> Cases()
+    {
+        yield return("SQLite owns credentials/results/stages; normal software errors are TXT and survive source removal",async()=>
+        {
+            var root=Path.Combine(Path.GetTempPath(),"software-errors-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+            try
+            {
+                foreach(var debug in new[]{false,true})
+                {
+                    var source=Path.Combine(root,"fixture.txt");await File.WriteAllLinesAsync(source,Enumerable.Range(1,4).Select(i=>$"fixture{i}@example.test----Synthetic-Pass-{i}"));
+                    var data=Path.Combine(root,debug?"debug":"normal");string id;string folder;
+                    using(var lab=new DataFileWorkspace(data,accountVerifier:new FixtureVerifier()))
+                    {
+                        var ready=lab.StartLocal("self",source,true);var job=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=2,ValidateRowFormat=false,DebugMode=debug,ProxyRetryCount=0}).Id);id=job.Id;folder=Path.Combine(data,job.ResultDirectory);
+                        Check(job.State=="Completed"&&job.RowsCommitted==4&&job.SqliteResultsVersion==1,"SQL completed");
+                        var rows=lab.Page("self",id,"all",1,100).Rows;
+                        Check(rows[0].Stage==1&&rows[0].Account=="fixture1@example.test"&&rows[0].Password=="Synthetic-Pass-1"&&rows[0].SoftwareError is null,"business stored, no software error");
+                        Check(rows[1] is {Stage:0,HttpStatus:503,TimeoutCount:0,SoftwareError:not null}&&rows[1].Reason.Contains("HTTP 503"),"normal 503 retained, not a timeout count");
+                        Check(rows[2].SoftwareError is {NativeErrorCode:5}&&rows[2].SoftwareError!.ExceptionChain.Contains("Win32Exception"),"native code + nested chain");
+                        Check(rows[2].SoftwareError!.RawError.Length<=2048&&rows[2].SoftwareError!.RawErrorTruncated,"raw capped");
+                        Check(rows[3].TimeoutCount==1&&rows[3].SoftwareError is null,"pure timeout count only");
+                        var log=await File.ReadAllTextAsync(Path.Combine(folder,"errors.txt"));
+                        Check(log.Split('\n',StringSplitOptions.RemoveEmptyEntries).Length==3,"header and two software errors only");
+                        Check(log.Contains("init")&&log.Contains("complete")&&log.Contains("HTTP 503")&&!log.Contains("Synthetic-Pass")&&!log.Contains("SecretCookie")&&!log.Contains("SecretToken"),"queryable stages, secrets absent");
+                        Check(File.Exists(Path.Combine(folder,"attempts.jsonl"))==debug,"debug is additive only");
+                        using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite"));db.Open();using var command=db.CreateCommand();command.CommandText="SELECT password FROM results WHERE line=1";Check((string)command.ExecuteScalar()! =="Synthetic-Pass-1","password really in SQLite");
+                    }
+                    File.Delete(source);
+                    using(var reopened=new DataFileWorkspace(data))
+                    {
+                        Check(reopened.Page("self",id,"all",1,100).Rows.Count==4,"read without original TXT");
+                        var exported=await Export(reopened,id,"details");var detail=await File.ReadAllTextAsync(reopened.ExportDownloadPath("self",exported.Id));
+                        Check(detail.Contains("fixture2@example.test\tSynthetic-Pass-2")&&detail.Contains("\tinit\t503\t")&&detail.Contains("\tcomplete\t"),"details export queries original business fields/stage");
+                        exported=await Export(reopened,id,"accountPassword");var text=await File.ReadAllTextAsync(reopened.ExportDownloadPath("self",exported.Id));Check(text.Contains("fixture1@example.test----Synthetic-Pass-1\r\n")&&!text.Contains("阶段"),"original account/password export shape");
+                    }
+                }
+            }
+            finally{Directory.Delete(root,true);}
+        });
+        yield return("Software redaction handles known credentials, headers, URL/XML and 2048-character raw bound",()=>
+        {
+            var raw="password=abc Authorization: Bearer SecretToken Cookie=SecretCookie https://user:pwd@host/path?key=abc <key>spd</key><data>SECRET_DATA</data> fixture@example.test exact-pass";
+            var safe=SoftwareDiagnostics.Redact(raw,2048,"exact-pass");Check(!safe.Contains("SecretCookie")&&!safe.Contains("SecretToken")&&!safe.Contains("exact-pass")&&!safe.Contains("SECRET_DATA")&&!safe.Contains("user:pwd")&&!safe.Contains("fixture@example.test"),"all sensitive forms removed: "+safe);
+            Check(SoftwareDiagnostics.Redact(new string('测',3000)).Length==2048,"2048 chars");
+            Check(typeof(DataFileWorkspace).Assembly.GetType("Node.Engine.Apple.AppleIdmsaVerifier") is null&&typeof(FileSimulationRequest).GetProperty("VerifyWeb") is null,"Web runtime and setting removed");return Task.CompletedTask;
+        });
+        yield return("SQLite timeout counter is not limited to the legacy 255-byte cache",()=>
+        {
+            var folder=Path.Combine(Path.GetTempPath(),"timeout-int-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+            try{var type=typeof(DataFileWorkspace).Assembly.GetType("Node.Engine.SqliteResultStore")!;using(var store=(IDisposable)Activator.CreateInstance(type,folder,"fixture",false)!){type.GetMethod("Append")!.Invoke(store,[1L,new AccountCredentials("a","p"),"PasswordCorrect",0L,4L,new VerificationEvidence(200){Stage=1},300,1,0,0,0,0,-1,0]);type.GetMethod("Flush")!.Invoke(store,[]);}using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite"));db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT timeout_count FROM results";Check((long)cmd.ExecuteScalar()! ==300,"300 persisted exactly");}finally{Directory.Delete(folder,true);}return Task.CompletedTask;
+        });
+    }
+    private static async Task<DataFileView> Wait(DataFileWorkspace lab,string id)
+    {var end=DateTime.UtcNow.AddSeconds(15);while(true){var view=lab.Get("self",id);if(view.State!="Running")return view;Check(DateTime.UtcNow<end,"deadline");await Task.Delay(10);}}
+    private static async Task<FileExportView> Export(DataFileWorkspace lab,string id,string format)
+    {var job=lab.StartExport("self",id,"all",format);var end=DateTime.UtcNow.AddSeconds(15);while(job.State=="Running"){Check(DateTime.UtcNow<end,"export deadline");await Task.Delay(10);job=lab.GetExport("self",job.Id);}Check(job.State=="Completed",job.Error);return job;}
+    private static void Check(bool condition,string message){if(!condition)throw new Exception(message);}
+    private sealed class FixtureVerifier:IAccountVerifier
+    {
+        public Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
+        {
+            var line=request.Record.LineNumber;
+            if(line==1)return Task.FromResult(new AccountVerificationResult(AccountOutcome.PasswordCorrect,Evidence:new(200,"EC:0"){Stage=1,Ec=0,Hsc="0",Au=""}));
+            if(line==2)return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,Evidence:new(503,"NET_SERVER",Reason:"HTTP 503 synthetic software error"){Stage=0}));
+            if(line==3){var error=new IOException("Synthetic-Pass-3 token=SecretToken cookie=SecretCookie "+new string('错',3000),new Win32Exception(5,"access denied"));return Task.FromResult(new AccountVerificationResult(AccountOutcome.Other,Evidence:SoftwareDiagnostics.FromException(error,1)));}
+            return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,Evidence:SoftwareDiagnostics.FromException(new TimeoutException(),0)));
+        }
+    }
+}

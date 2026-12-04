@@ -54,7 +54,16 @@ public readonly record struct AccountRecord(string SourcePath, long LineNumber, 
     }
 }
 public readonly record struct AccountVerificationRequest(AccountRecord Record, RegisteredDevice? Device, string ProxyAddress, int DelayMs, int Seed, int SuccessPercent,RequestStageRunner? Stages=null);
-public sealed record VerificationEvidence(int? HttpStatus=null,string BusinessCode="",string WebReview="未执行",string Reason="",string TimeoutDetail="",bool IsSimulated=false);
+public sealed record VerificationEvidence(int? HttpStatus=null,string BusinessCode="",string WebReview="未执行",string Reason="",string TimeoutDetail="",bool IsSimulated=false)
+{
+    public int? Stage {get;init;}
+    public long? Ec {get;init;}
+    public string? Hsc {get;init;}
+    public string? Au {get;init;}
+    public bool IsTimeout {get;init;}
+    public Node.Contracts.SoftwareError? SoftwareError {get;init;}
+    public string SpdDiagnostic {get;init;}="";
+}
 public enum RecoveryAction { None, ReplaceIp, ReplaceDevice, ReplaceIpAndDevice }
 // Au is a structured primary-response signal, not a substring parsed from Reason.
 public readonly record struct AccountVerificationResult(AccountOutcome Outcome, bool RetireDevice = false, VerificationEvidence? Evidence=null, string? Au=null, bool Retryable=false,RecoveryAction Recovery=RecoveryAction.None,int SrpComputeMicroseconds=0);

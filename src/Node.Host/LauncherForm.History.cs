@@ -3,8 +3,8 @@ using Node.Contracts;
 namespace Node.Host;
 internal sealed partial class LauncherForm
 {
-    private readonly CheckBox debugMode=new(){Text="调试模式（任务结束生成耗时日志）",AutoSize=true,Checked=false};
-    private readonly Button openDiagnostics=new(){Text="打开耗时日志",AutoSize=true,Enabled=false};
+    private readonly CheckBox debugMode=new(){Text="调试模式（额外记录设备/代理/请求轨迹）",AutoSize=true,Checked=false};
+    private readonly Button openDiagnostics=new(){Text="打开错误/任务日志",AutoSize=true,Enabled=false};
     private readonly Button historyButton=new(){Text="历史任务",AutoSize=true};
     private readonly Button clearDataButton=new(){Text="清理数据",AutoSize=true,ForeColor=System.Drawing.Color.Firebrick};
     private readonly Label historyContext=new(){Text="当前任务 · 选择文件开始",AutoSize=true,MaximumSize=new System.Drawing.Size(285,0),ForeColor=System.Drawing.Color.SlateGray};
@@ -15,17 +15,18 @@ internal sealed partial class LauncherForm
     private static string HistoryTime(string utc)=>DateTimeOffset.TryParse(utc,out var value)?value.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm:ss"):"旧任务";
     private string? TaskDiagnosticsPath()
     {
-        if(currentDataFile is not {DebugMode:true,State:not "Running"} view||string.IsNullOrWhiteSpace(view.ResultDirectory))return null;
+        if(currentDataFile is not {} view||string.IsNullOrWhiteSpace(view.ResultDirectory))return null;
         var configured=Environment.GetEnvironmentVariable("NODE_DATA_DIR");
         var root=Path.GetFullPath(string.IsNullOrWhiteSpace(configured)?Path.Combine(AppContext.BaseDirectory,"data"):configured);
-        var path=Path.GetFullPath(Path.Combine(root,view.ResultDirectory,"task-diagnostics.json"));
+        var errorPath=Path.GetFullPath(Path.Combine(root,view.ResultDirectory,"errors.txt"));
+        var path=File.Exists(errorPath)?errorPath:Path.GetFullPath(Path.Combine(root,view.ResultDirectory,"task-diagnostics.json"));
         return path.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&File.Exists(path)?path:null;
     }
     private void OpenTaskDiagnostics()
     {
         var path=TaskDiagnosticsPath();
-        if(path is null){operationResult.Text="耗时日志尚未生成；请勾选调试模式后运行并等待任务结束。";return;}
-        try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){UseShellExecute=true});operationResult.Text="已打开耗时日志："+path;}
+        if(path is null){operationResult.Text="暂无软件错误日志；普通模式也会记录软件错误，任务报告在结束后生成。";return;}
+        try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){UseShellExecute=true});operationResult.Text="已打开任务日志："+path;}
         catch{operationResult.Text="无法打开耗时日志，请到任务目录查看 task-diagnostics.json。";}
     }
     private async Task LoadHistoryAsync()
@@ -39,7 +40,7 @@ internal sealed partial class LauncherForm
     {
         if(loadingHistory||historyList.SelectedIndex<0||historyList.SelectedIndex>=historyItems.Count)return;
         var item=historyItems[historyList.SelectedIndex];
-        try{fileSelectionEpoch++;var selected=await ApiAsync<DataFileView>("/files/history/"+item.Id+"/select",HttpMethod.Post);nativeSourcePath=item.SourcePath;currentDataFile=selected;viewingHistory=true;fileInputFailed=!item.SourceAvailable;dataPage=1;fileRowsStamp="";fileGrid.Rows.Clear();fileCategory.SelectedIndex=0;historyContext.Text=$"历史结果 · {item.Name}\n{HistoryTime(item.CreatedUtc)} · {item.State} · 完成{item.RowsCommitted:N0}\n只读查看 / 分类 / 翻页 / 导出；新任务请重新选择TXT。";if(selected is not null){historyContext.Text+="\n目录：data/"+selected.ResultDirectory;SetResultsView(true);ApplyFileSummary(selected);}await PollDataFileAsync();UpdateButtons();if(!item.SourceAvailable){operationResult.Text="历史统计保留；源TXT已丢失，不能预览或导出。";fileExport.Enabled=false;}}
+        try{fileSelectionEpoch++;var selected=await ApiAsync<DataFileView>("/files/history/"+item.Id+"/select",HttpMethod.Post);nativeSourcePath=item.SourcePath;currentDataFile=selected;viewingHistory=true;fileInputFailed=!item.SourceAvailable&&selected?.SqliteResultsVersion!=1;dataPage=1;fileRowsStamp="";fileGrid.Rows.Clear();fileCategory.SelectedIndex=0;historyContext.Text=$"历史结果 · {item.Name}\n{HistoryTime(item.CreatedUtc)} · {item.State} · 完成{item.RowsCommitted:N0}\n只读查看 / 分类 / 翻页 / 导出；新任务请重新选择TXT。";if(selected is not null){historyContext.Text+="\n目录：data/"+selected.ResultDirectory;SetResultsView(true);ApplyFileSummary(selected);}await PollDataFileAsync();UpdateButtons();if(!item.SourceAvailable&&selected?.SqliteResultsVersion!=1){operationResult.Text="历史统计保留；源TXT已丢失，不能预览或导出。";fileExport.Enabled=false;}}
         catch{operationResult.Text="未切换历史：请先停止当前任务，或检查源文件/索引。";}
     }
     private async Task ClearDataAsync()

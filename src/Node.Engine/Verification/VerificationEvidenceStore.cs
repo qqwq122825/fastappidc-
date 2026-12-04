@@ -35,7 +35,9 @@ internal sealed class VerificationEvidenceStore : IDisposable
         long offset=-1;
         if(evidence is not null)
         {
-            if(!detailed)evidence=evidence with{BusinessCode=Compact(evidence.BusinessCode,96),WebReview=Compact(evidence.WebReview,64),Reason=Compact(evidence.Reason,160),TimeoutDetail=Compact(evidence.TimeoutDetail,160)};
+            evidence=evidence with{SoftwareError=null}; // Software failures live only in errors.txt.
+            // Normal mode stores outcomes, not per-request diagnostic prose.
+            if(!detailed)evidence=evidence with{BusinessCode=Compact(evidence.BusinessCode,96),WebReview=Compact(evidence.WebReview,64),Reason="",TimeoutDetail="",SoftwareError=null,SpdDiagnostic=""};
             if(evidence.HttpStatus is <100 or >599||evidence.BusinessCode.Length>256||evidence.WebReview.Length>256||evidence.Reason.Length>1024||evidence.TimeoutDetail.Length>1024)throw new InvalidDataException("Verifier evidence exceeds bounded result contract.");
             if(!templates.TryGetValue(evidence,out offset))
             {

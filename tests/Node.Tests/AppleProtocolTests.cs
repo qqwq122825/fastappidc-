@@ -161,7 +161,7 @@ internal static class AppleProtocolTests
             await using var stub = new GsaStub("correct", "repair");
             var result = await VerifyGsaAsync(stub);
             Check(result.Outcome == AccountOutcome.TwoFactor && result.Au == "repair", "two-factor trigger");
-            Check(WebReviewCoordinator.Required(result), "coordinator accepts the trigger");
+            Check(result.Au=="repair", "primary AU retained without any Web review");
             Check(result.Evidence!.BusinessCode == "AU:repair", "business code");
         });
 
@@ -184,54 +184,10 @@ internal static class AppleProtocolTests
             await using var stub = new GsaStub("unavailable", null);
             var result = await VerifyGsaAsync(stub);
             Check(result.Outcome == AccountOutcome.Timeout && result.Evidence is { BusinessCode: "NET_SERVER", HttpStatus: 503 } && result.Recovery==RecoveryAction.ReplaceIpAndDevice, "503 explicitly replaces both IP and device");
+            Check(result.Evidence is {Stage:0,SoftwareError:not null,IsTimeout:false},"init HTTP software error is not a timeout event");
         });
 
-        yield return ("IDMSA review: sa proves the password across a separate cookie session", async () =>
-        {
-            await using var stub = new IdmsaStub("sa");
-            var verifier = new AppleIdmsaVerifier(IdmsaSettings(stub.Prefix));
-            var result = await verifier.ReviewAsync(new WebReviewRequest(await CredentialRecordAsync(), "", new RequestStageRunner(TimeSpan.FromSeconds(10)), Primary("repair")), default);
-            Check(result.Outcome == WebReviewOutcome.Reviewed && result.Verdict == AccountOutcome.PasswordCorrect, "explicit proof " + result.Reason);
-            Check(stub.InitCalls == 1 && stub.CompleteCalls == 1, "init + complete");
-            Check(stub.SawSessionHeader, "scnt session header replayed");
-        });
-
-        yield return ("IDMSA review: hsa2 asks for a code and never claims success", async () =>
-        {
-            await using var stub = new IdmsaStub("hsa2");
-            var verifier = new AppleIdmsaVerifier(IdmsaSettings(stub.Prefix));
-            var result = await verifier.ReviewAsync(new WebReviewRequest(await CredentialRecordAsync(), "", new RequestStageRunner(TimeSpan.FromSeconds(10)), Primary("secondaryAuth")), default);
-            Check(result.Outcome == WebReviewOutcome.RequiresUserAction && result.Verdict is null, "needs user action");
-        });
-
-        yield return ("IDMSA review: explicit ec=-20101 is an Apple password rejection", async () =>
-        {
-            await using var stub = new IdmsaStub("rejected");
-            var verifier = new AppleIdmsaVerifier(IdmsaSettings(stub.Prefix));
-            var result = await verifier.ReviewAsync(new WebReviewRequest(await CredentialRecordAsync(), "", new RequestStageRunner(TimeSpan.FromSeconds(10)), Primary("repair")), default);
-            Check(result.Verdict == AccountOutcome.PasswordIncorrect, "wrong password adopted: " + result.Outcome + "/" + result.Verdict + "/" + result.Reason);
-        });
-
-        yield return ("Coordinator keeps TwoFactor unless the review carries an explicit verdict", async () =>
-        {
-            var annotated = await new WebReviewCoordinator(new FixedReviewer(new WebReviewResult(WebReviewOutcome.Reviewed, "已复核"))).ReviewAsync(
-                new WebReviewRequest(new("DOES_NOT_EXIST", 1, 0, 1), "", new RequestStageRunner(TimeSpan.FromSeconds(5)), Primary("repair")), default);
-            Check(annotated.Outcome == AccountOutcome.TwoFactor, "annotation only");
-            var proven = await new WebReviewCoordinator(new FixedReviewer(new WebReviewResult(WebReviewOutcome.Reviewed, "密码验证通过。", false, AccountOutcome.PasswordCorrect))).ReviewAsync(
-                new WebReviewRequest(new("DOES_NOT_EXIST", 1, 0, 1), "", new RequestStageRunner(TimeSpan.FromSeconds(5)), Primary("repair")), default);
-            Check(proven.Outcome == AccountOutcome.PasswordCorrect && proven.Evidence!.WebReview == "已复核", "explicit verdict applied");
-        });
     }
-
-    private static AccountVerificationResult Primary(string au) => new(AccountOutcome.TwoFactor, Evidence: new(200, "AU:" + au, "未执行", "需要二次验证"), Au: au);
-
-    private static AppleVerificationSettings IdmsaSettings(string prefix) => new()
-    {
-        AnisetteOrigins = ["http://127.0.0.1:1"],
-        DeviceDirectory = Path.Combine(Path.GetTempPath(), "apple-idmsa-" + Guid.NewGuid().ToString("N")),
-        IdmsaInit = new Uri(prefix + "init"),
-        IdmsaComplete = new Uri(prefix + "complete")
-    };
 
     private static async Task<AccountRecord> CredentialRecordAsync()
     {
@@ -304,11 +260,6 @@ internal static class AppleProtocolTests
                 "akd/1.0 CFNetwork/1494.0.7 Darwin/23.4.0", "en_US", "US"));
     }
 
-    private sealed class FixedReviewer(WebReviewResult result) : IWebReviewVerifier
-    {
-        public Task<WebReviewResult> ReviewAsync(WebReviewRequest request, CancellationToken token) => Task.FromResult(result);
-    }
-
     /// <summary>Loopback GSA: proves request building, plist parsing, SRP and verdict mapping.</summary>
     private sealed class GsaStub : IAsyncDisposable
     {
@@ -370,67 +321,6 @@ internal static class AppleProtocolTests
             }
             var document = new PlDict().Add("Response", response);
             return Task.FromResult((200, new Dictionary<string, string>(), "text/x-xml-plist", Plist.WriteXml(document)));
-        }
-
-        public ValueTask DisposeAsync() => server.DisposeAsync();
-    }
-
-    /// <summary>Loopback IDMSA: verifies the web SRP exchange, session header replay and authType mapping.</summary>
-    private sealed class IdmsaStub : IAsyncDisposable
-    {
-        private const int Iterations = 1000;
-        private const string Password = "Secret-Pass-1";
-        private readonly StubServer server;
-        private readonly string mode;
-        private readonly byte[] salt = RandomNumberGenerator.GetBytes(16);
-        private readonly BigInteger serverSecret = AppleSrpClient.ParseUnsigned(RandomNumberGenerator.GetBytes(32));
-        private readonly byte[] serverPublic;
-        private byte[]? clientKey;
-
-        public IdmsaStub(string mode)
-        {
-            this.mode = mode;
-            var verifier = AppleSrpClient.Verifier(Password, salt, Iterations, AppleSrpClient.ProtocolS2k);
-            serverPublic = AppleSrpClient.ServerPublicKey(verifier, serverSecret);
-            server = new StubServer(HandleAsync);
-        }
-
-        public string Prefix => server.Prefix;
-        public int InitCalls;
-        public int CompleteCalls;
-        public bool SawSessionHeader;
-
-        private Task<(int Status, Dictionary<string, string> Headers, string ContentType, byte[] Body)> HandleAsync(StubRequest incoming, byte[] body)
-        {
-            using var request = JsonDocument.Parse(body);
-            var payload = request.RootElement;
-            if (!payload.TryGetProperty("m1", out _)) clientKey = Convert.FromBase64String(payload.GetProperty("a").GetString()!);
-            var clientPublic = clientKey!;
-            var headers = new Dictionary<string, string>();
-            if (payload.TryGetProperty("m1", out _))
-            {
-                CompleteCalls++;
-                SawSessionHeader = incoming.Headers.ContainsKey("scnt");
-                var verifier = AppleSrpClient.Verifier(Password, salt, Iterations, AppleSrpClient.ProtocolS2k);
-                var (expectedM1, _) = AppleSrpClient.ServerProofs(Encoding.UTF8.GetBytes("person@example.test"), salt, clientPublic, serverPublic, verifier, serverSecret);
-                var providedM1 = Convert.FromBase64String(payload.GetProperty("m1").GetString()!);
-                if (mode == "rejected" || !providedM1.SequenceEqual(expectedM1))
-                    return Task.FromResult((409, headers, "application/json", JsonSerializer.SerializeToUtf8Bytes(new { serviceErrors = new[] { new { code = -20101, message = "Enter the correct password for this Apple Account" } } })));
-                var answer = mode == "hsa2" ? new { authType = "hsa2" } : new { authType = "sa" };
-                return Task.FromResult((200, headers, "application/json", JsonSerializer.SerializeToUtf8Bytes(answer)));
-            }
-            InitCalls++;
-            headers["scnt"] = "session-token-fixture";
-            headers["X-Apple-ID-Session-Id"] = "id-session-fixture";
-            var challenge = new
-            {
-                salt = Convert.ToBase64String(salt),
-                b = Convert.ToBase64String(serverPublic),
-                c = "challenge-123",
-                iteration = Iterations,
-                protocol = AppleSrpClient.ProtocolS2k
-            };
-            return Task.FromResult((200, headers, "application/json", JsonSerializer.SerializeToUtf8Bytes(challenge)));
         }
 
         public ValueTask DisposeAsync() => server.DisposeAsync();

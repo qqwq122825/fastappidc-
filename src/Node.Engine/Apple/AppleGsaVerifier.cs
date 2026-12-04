@@ -140,7 +140,13 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         var route = AppleProxyRoute.Parse(request.ProxyAddress);
         var http = session.Client(route,request.ProxyAddress,headers.UserAgent);
         var srp = new AppleSrpClient(credentials.Account, credentials.Password, paddedPublicKey: false);
-        AccountVerificationResult Timed(AccountVerificationResult result)=>result with{SrpComputeMicroseconds=srp.ComputeMicroseconds};
+        int? diagnosticStage=null;long? diagnosticEc=null;string? diagnosticHsc=null;string? diagnosticAu=null;string spdDiagnostic="";
+        AccountVerificationResult Timed(AccountVerificationResult result)
+        {
+            var evidence=SoftwareDiagnostics.Final(result)??new VerificationEvidence();
+            evidence=evidence with{Stage=diagnosticStage,Ec=diagnosticEc,Hsc=diagnosticHsc,Au=diagnosticAu,SpdDiagnostic=spdDiagnostic};
+            return result with{Evidence=SoftwareDiagnostics.Sanitize(evidence,credentials.Account,credentials.Password),SrpComputeMicroseconds=srp.ComputeMicroseconds};
+        }
         var cpd = headers.Cpd();
         var initBody = Plist.WriteXml(new PlDict()
             .Add("Header", new PlDict().Add("Version", new PlString("1.0.1")))
@@ -152,7 +158,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
                 .Add("o", new PlString("init"))));
 
         int status;
-        PlDict response;
+        PlDict response;diagnosticStage=0;
         try
         {
             (status, response) = await stages.RunAsync("GSA/init",
@@ -161,11 +167,11 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         catch (RequestStageTimeoutException) { throw; }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception error) { return Timed(Failure(error)); }
-        if (status != 200) return Timed(HttpFailure(status));
+        if (status != 200) return Timed(HttpFailure(status,response.Str("_error")));
 
         var answer = response.Dict("Response") ?? new PlDict();
         var statusNode = answer.Dict("Status") ?? new PlDict();
-        var ec = statusNode.Int("ec");
+        var ec = statusNode.Int("ec");diagnosticEc=ec;diagnosticHsc=statusNode.Str("hsc")??statusNode.Str("HSC")??answer.Str("hsc")??answer.Str("HSC");diagnosticAu=statusNode.Str("au")??answer.Str("au");
         var em = statusNode.Str("em") ?? "";
         if (ec is null || ec != 0)
         {
@@ -186,6 +192,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         catch (Exception error) when (error is InvalidDataException or ArgumentException)
         { return Timed(Result(AccountOutcome.Other, "SRP_PROTOCOL", "SRP 挑战无法处理：" + AppleVerdict.Text(error.Message, 120), status)); }
 
+        diagnosticStage=1;diagnosticEc=null;diagnosticHsc=null;diagnosticAu=null;
         var completeBody = Plist.WriteXml(new PlDict()
             .Add("Header", new PlDict().Add("Version", new PlString("1.0.1")))
             .Add("Request", new PlDict()
@@ -205,11 +212,11 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         catch (RequestStageTimeoutException) { throw; }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception error) { return Timed(Failure(error)); }
-        if (status != 200) return Timed(HttpFailure(status));
+        if (status != 200) return Timed(HttpFailure(status,final.Str("_error")));
 
         var finalResponse = final.Dict("Response") ?? new PlDict();
         var finalStatusNode = finalResponse.Dict("Status") ?? new PlDict();
-        var finalEc = finalStatusNode.Int("ec");
+        var finalEc = finalStatusNode.Int("ec");diagnosticEc=finalEc;diagnosticHsc=finalStatusNode.Str("hsc")??finalStatusNode.Str("HSC")??finalResponse.Str("hsc")??finalResponse.Str("HSC");diagnosticAu=finalStatusNode.Str("au")??finalResponse.Str("au");
         var finalEm = finalStatusNode.Str("em") ?? "";
         if (finalEc is -22025 or -22420)
             return Timed(Result(AccountOutcome.Timeout, "EC:" + finalEc, "认证未完成，无法确定密码错误。", status, finalEm));
@@ -223,6 +230,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         var au = (finalStatusNode.Str("au") ?? finalResponse.Str("au") ?? "").Trim();
         if (au.Length > 80) au = au[..80];
         var spd = AppleSpdInspector.Inspect(finalResponse.Data("spd"), srp.SessionKey, srp.SharedSecret, au);
+        spdDiagnostic=$"rule={spd.Rule}; decrypted={spd.Decrypted}; resolved={spd.Resolved}; ut={spd.Ut}; authmode={spd.AuthMode}; phone.2fa={spd.HasTwoFactorPhone}; code={spd.Code}";
         if (spd.Resolved && spd.Outcome is { } spdOutcome)
             return Timed(new AccountVerificationResult(spdOutcome,
                 Evidence: new VerificationEvidence(status, spd.Code, "未执行", spd.Reason),
@@ -272,23 +280,25 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         var status = (int)response.StatusCode;
         var payload = await AppleHttp.ReadBoundedAsync(response, 1024 * 1024, token).ConfigureAwait(false);
-        if (status != 200) return (status, new PlDict());
-        if (Plist.Parse(payload) is not PlDict root) throw new InvalidDataException("GSA 响应不是合法 plist。");
+        if (status != 200) return (status, new PlDict().Add("_error",new PlString(System.Text.Encoding.UTF8.GetString(payload))));
+        PlDict root;
+        try{root=Plist.Parse(payload) as PlDict??throw new InvalidDataException("GSA 响应不是合法 plist。");}
+        catch(Exception e)when(e is not (OperationCanceledException or OutOfMemoryException)){throw new GsaResponseException(status,System.Text.Encoding.UTF8.GetString(payload),e);}
         return (status, root);
     }
 
+    private sealed class GsaResponseException(int status,string raw,Exception inner):IOException("GSA 响应解析失败",inner)
+    {public int Status{get;}=status;public string Raw{get;}=raw;}
     private static AccountVerificationResult Failure(Exception error)
     {
-        // Provisioning/header failures are environment problems, never account verdicts.
-        if (error is InvalidOperationException)
-            return new AccountVerificationResult(AccountOutcome.Timeout,
-                RetireDevice:true,Evidence: new VerificationEvidence(null, "ANISETTE", "未执行", "注入环境不可用（Anisette provisioning 或公共头失败）。"),Retryable:true);
-        var verdict = AppleVerdict.FromTransport(error);
-        return new AccountVerificationResult(verdict.Outcome,
-            Evidence: new VerificationEvidence(null, verdict.Code, "未执行", verdict.Detail), Retryable: verdict.Outcome==AccountOutcome.Timeout);
+        var evidence=SoftwareDiagnostics.FromException(error);
+        if(error is GsaResponseException response)evidence=evidence with{HttpStatus=response.Status,SoftwareError=evidence.SoftwareError! with{Category="Protocol",RawError=response.Raw,RawErrorTruncated=response.Raw.Length>2048}};
+        var verdict=AppleVerdict.FromTransport(error);
+        if(error is InvalidOperationException)return new(AccountOutcome.Timeout,RetireDevice:true,Evidence:evidence with{BusinessCode="ANISETTE"},Retryable:true);
+        return new(verdict.Outcome,Evidence:evidence with{BusinessCode=verdict.Code},Retryable:verdict.Outcome==AccountOutcome.Timeout);
     }
 
-    private static AccountVerificationResult HttpFailure(int status)
+    private static AccountVerificationResult HttpFailure(int status,string? raw)
     {
         var kind = status switch
         {
@@ -299,14 +309,15 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
             _ => "NET_HTTP"
         };
         return new AccountVerificationResult(AccountOutcome.Timeout,
-            Evidence: new VerificationEvidence(status, kind, "未执行", $"HTTP {status}；未获得 Apple 业务结论。"), Retryable: status is 407 or 429 or >=500,
+            Evidence: new VerificationEvidence(status, kind, "未执行", $"HTTP {status}；未获得 Apple 业务结论。"){SoftwareError=new(){Category="HTTP",ErrorType="HttpResponse",Reason=$"HTTP {status}；未获得 Apple 业务结论。",RawError=raw??"",RawErrorTruncated=raw?.Length>2048}}, Retryable: status is 407 or 429 or >=500,
             Recovery:status==503?RecoveryAction.ReplaceIpAndDevice:RecoveryAction.None);
     }
 
     private static AccountVerificationResult Result(AccountOutcome outcome, string code, string detail, int status, string? appleMessage = null)
     {
         var reason = detail.Length > 0 ? detail : AppleVerdict.Text(appleMessage);
-        return new AccountVerificationResult(outcome,
-            Evidence: new VerificationEvidence(status, AppleVerdict.Text(code, 200), "未执行", AppleVerdict.Text(reason)), Retryable: code==AppleVerdict.TryAgainCode);
+        var evidence=new VerificationEvidence(status,AppleVerdict.Text(code,200),Reason:AppleVerdict.Text(reason));
+        if(outcome==AccountOutcome.Other||code==AppleVerdict.TryAgainCode)evidence=evidence with{SoftwareError=new(){Category="Protocol",ErrorType=code,Reason=reason,RawError=appleMessage??reason}};
+        return new AccountVerificationResult(outcome,Evidence:evidence,Retryable:code==AppleVerdict.TryAgainCode);
     }
 }

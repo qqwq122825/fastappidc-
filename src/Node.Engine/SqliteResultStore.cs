@@ -1,0 +1,99 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Text;
+using Microsoft.Data.Sqlite;
+using Node.Contracts;
+using Node.Engine.Verification;
+namespace Node.Engine;
+
+/// <summary>One ordered writer, prepared statements, bounded transactions. Credentials
+/// are intentionally stored here; this database and exports must be treated as sensitive.</summary>
+internal sealed class SqliteResultStore : IDisposable
+{
+    private readonly SqliteConnection db;private SqliteTransaction transaction;private readonly SqliteCommand insert;
+    private readonly string folder,task;private readonly bool debug;private FileStream? errors,diagnostics;
+    public SqliteResultStore(string folder,string task,bool debug)
+    {
+        this.folder=folder;this.task=task;this.debug=debug;
+        db=Open(folder,false);using(var cmd=db.CreateCommand())
+        {
+            cmd.CommandText="""
+            PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+            CREATE TABLE results(line INTEGER PRIMARY KEY,account TEXT,password TEXT,result TEXT NOT NULL,
+              stage INTEGER CHECK(stage IS NULL OR stage IN (0,1)),http INTEGER,ec INTEGER,hsc TEXT,au TEXT,code TEXT NOT NULL,
+              simulated INTEGER NOT NULL,elapsed_ms INTEGER NOT NULL,srp_us INTEGER NOT NULL,timeout_count INTEGER NOT NULL,
+              source_offset INTEGER NOT NULL,source_length INTEGER NOT NULL,device_used INTEGER NOT NULL,device_limit INTEGER NOT NULL,error_offset INTEGER,reason_code INTEGER NOT NULL,proxy_id INTEGER NOT NULL,device_id INTEGER NOT NULL,debug_reason TEXT,debug_timeout TEXT);
+            CREATE INDEX results_by_status ON results(result,line); PRAGMA user_version=1;
+            """;cmd.ExecuteNonQuery();
+        }
+        transaction=db.BeginTransaction();insert=db.CreateCommand();insert.Transaction=transaction;
+        insert.CommandText="INSERT INTO results VALUES($line,$account,$password,$result,$stage,$http,$ec,$hsc,$au,$code,$simulated,$elapsed,$srp,$timeouts,$offset,$length,$used,$limit,$error,$reason,$proxy,$device,$debugReason,$debugTimeout)";
+        foreach(var name in new[]{"line","account","password","result","stage","http","ec","hsc","au","code","simulated","elapsed","srp","timeouts","offset","length","used","limit","error","reason","proxy","device","debugReason","debugTimeout"})insert.Parameters.AddWithValue("$"+name,DBNull.Value);
+        insert.Prepare();
+    }
+    private static SqliteConnection Open(string folder,bool readOnly)
+    {var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(folder,"results.sqlite"),Mode=readOnly?SqliteOpenMode.ReadOnly:SqliteOpenMode.ReadWriteCreate,Pooling=false,DefaultTimeout=30}.ToString());db.Open();return db;}
+    public void Append(long line,AccountCredentials? credentials,string result,long offset,long length,VerificationEvidence? evidence,int timeouts,int elapsed,int srp,int used,int limit,int reason=0,int proxy=0,int device=0)
+    {
+        evidence=SoftwareDiagnostics.Sanitize(evidence??new(),credentials?.Account??"",credentials?.Password??"");
+        var errorOffset=evidence.SoftwareError is {} failure?Log(line,evidence,failure):null;
+        if(debug&&evidence.SpdDiagnostic.Length>0)
+        {diagnostics??=new(Path.Combine(folder,"diagnostics.txt"),FileMode.CreateNew,FileAccess.Write,FileShare.Read);Write(diagnostics,$"{task}\t{line}\t{Stage(evidence.Stage)}\t{evidence.SpdDiagnostic}\n");}
+        object?[] values=[line,credentials?.Account,credentials?.Password,result,evidence.Stage,evidence.HttpStatus,evidence.Ec,evidence.Hsc,evidence.Au,evidence.BusinessCode,evidence.IsSimulated?1:0,elapsed,srp,timeouts,offset,length,used,limit,errorOffset,reason,proxy,device,debug?evidence.Reason:null,debug?evidence.TimeoutDetail:null];
+        for(var i=0;i<values.Length;i++)insert.Parameters[i].Value=values[i]??DBNull.Value;insert.ExecuteNonQuery();
+    }
+    private long? Log(long line,VerificationEvidence evidence,SoftwareError failure)
+    {
+        if(errors is null){errors=new(Path.Combine(folder,"errors.txt"),FileMode.CreateNew,FileAccess.Write,FileShare.Read);Write(errors,"UTC\tTaskId\tLineNumber\tStage\tCategory\tHTTP\tEC\tHSC\tAU\tErrorType\tHResult\tNativeErrorCode\tExceptionChain\tReason\tRawError\tRawErrorTruncated\n");}
+        var offset=errors.Position;
+        Write(errors,string.Join('\t',new object?[]{DateTimeOffset.UtcNow.ToString("O"),task,line,Stage(evidence.Stage),failure.Category,evidence.HttpStatus,evidence.Ec,evidence.Hsc,evidence.Au,failure.ErrorType,failure.HResult,failure.NativeErrorCode,failure.ExceptionChain,failure.Reason,failure.RawError,failure.RawErrorTruncated}.Select(x=>Cell(x?.ToString()??"")))+"\n");return offset;
+    }
+    public void LogTaskFailure(Exception error)
+    {var evidence=SoftwareDiagnostics.FromException(error);if(evidence.SoftwareError is {} failure)Log(0,evidence,failure);errors?.Flush(true);}
+    private static void Write(FileStream stream,string text){var bytes=Encoding.UTF8.GetBytes(text);stream.Write(bytes);}
+    internal static string Cell(string value)=>value.Replace("\\","\\\\").Replace("\t","\\t").Replace("\r","\\r").Replace("\n","\\n");
+    internal static string Stage(int? stage)=>stage is 0?"init":stage is 1?"complete":"";
+    public void Flush(){errors?.Flush(true);diagnostics?.Flush(true);transaction.Commit();transaction.Dispose();transaction=db.BeginTransaction();insert.Transaction=transaction;}
+    public void Dispose(){transaction.Dispose();insert.Dispose();db.Dispose();errors?.Dispose();diagnostics?.Dispose();}
+    public static long Count(string folder){using var db=Open(folder,true);using var cmd=db.CreateCommand();cmd.CommandText="SELECT count(*) FROM results";return (long)cmd.ExecuteScalar()!;}
+    public static List<DataFileRow> Read(string folder,string category,long offset,int limit,long afterLine=-1,long maximumLine=long.MaxValue)
+    {
+        using var db=Open(folder,true);using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT * FROM results WHERE ($category='all' OR result=$category) AND line>$after AND line<=$maximum ORDER BY line LIMIT $limit OFFSET $offset";
+        cmd.Parameters.AddWithValue("$maximum",maximumLine);cmd.Parameters.AddWithValue("$after",afterLine);cmd.Parameters.AddWithValue("$category",category);cmd.Parameters.AddWithValue("$limit",limit);cmd.Parameters.AddWithValue("$offset",offset);
+        using var reader=cmd.ExecuteReader();var rows=new List<DataFileRow>();
+        while(reader.Read())
+        {
+            var status=reader.GetString(3);var basicReason=DataFileWorkspace.MockDetail(reader.GetInt32(19));var reason=reader.IsDBNull(22)?basicReason:reader.GetString(22);var timeout=reader.IsDBNull(23)?"":reader.GetString(23);var failure=reader.IsDBNull(18)?null:ReadError(folder,reader.GetInt64(18));
+            rows.Add(new(){LineNumber=reader.GetInt64(0),Account=reader.IsDBNull(1)?"":reader.GetString(1),Password=reader.IsDBNull(2)?"":reader.GetString(2),Status=status,Stage=reader.IsDBNull(4)?null:reader.GetInt32(4),HttpStatus=reader.IsDBNull(5)?null:reader.GetInt32(5),Ec=reader.IsDBNull(6)?null:reader.GetInt64(6),Hsc=reader.IsDBNull(7)?null:reader.GetString(7),Au=reader.IsDBNull(8)?null:reader.GetString(8),BusinessCode=reader.GetString(9),HttpIsSimulated=reader.GetInt32(10)!=0,VerificationElapsedMs=reader.GetInt32(11),SrpComputeMicroseconds=reader.GetInt32(12),TimeoutCount=reader.GetInt32(13),ByteOffset=reader.GetInt64(14),ByteLength=reader.GetInt64(15),DeviceUsed=reader.GetInt32(16),DeviceMaxUses=reader.GetInt32(17),ProxyCatalogId=reader.GetInt32(20),DeviceCatalogId=reader.GetInt32(21),TimeoutDetail=timeout,SoftwareError=failure,Reason=failure?.Reason??reason,Detail=failure?.Reason??reason});
+        }
+        return rows;
+    }
+    private static string BusinessReason(string status)=>status switch{"PasswordCorrect"=>"密码正确","PasswordIncorrect"=>"密码错误","TwoFactor"=>"需要二次验证","Locked"=>"账号锁定","NotActivated"=>"未激活","NotExists"=>"账号不存在","Skipped"=>"该账号已验证成功，已跳过","Timeout"=>"请求超时",_=>"其他"};
+    private static SoftwareError ReadError(string folder,long offset)
+    {
+        using var stream=new FileStream(Path.Combine(folder,"errors.txt"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite);stream.Position=offset;using var reader=new StreamReader(stream,Encoding.UTF8);var cells=(reader.ReadLine()??throw new InvalidDataException("Missing software error record")).Split('\t');
+        if(cells.Length!=16)throw new InvalidDataException("Invalid software error record");
+        static int? Number(string text)=>int.TryParse(text,NumberStyles.Integer,CultureInfo.InvariantCulture,out var number)?number:null;
+        return new(){Category=cells[4],ErrorType=cells[9],HResult=Number(cells[10]),NativeErrorCode=Number(cells[11]),ExceptionChain=cells[12],Reason=cells[13],RawError=cells[14],RawErrorTruncated=cells[15]=="True"};
+    }
+    public static async Task<long> Export(string folder,string category,Stream output,bool details,CancellationToken token,Action<long,long>? progress,long maximumLine=long.MaxValue)
+    {
+        long count=0,bytes=0;long offset=0;
+        async Task WriteText(string text){var data=Encoding.UTF8.GetBytes(text);await output.WriteAsync(data,token);bytes+=data.Length;}
+        if(details)await WriteText("行号\t账号\t密码\t结果\t阶段\tHTTP\tEC\tHSC\tAU\t业务码\t验证毫秒\tSRP微秒\t超时次数\t软件错误原因\r\n");
+        while(true)
+        {
+            token.ThrowIfCancellationRequested();var rows=Read(folder,category,0,500,offset-1,maximumLine);if(rows.Count==0)break;
+            foreach(var row in rows)
+            {
+                token.ThrowIfCancellationRequested();
+                if(!details&&(row.Status is "Empty" or "InvalidUtf8" or "TooLong"||row.Account.Length==0||row.Password.Length==0))throw new FormatException($"第{row.LineNumber}行不是有效账号密码，未发布TXT。");
+                await WriteText(details?string.Join('\t',new object?[]{row.LineNumber,row.Account,row.Password,row.Status,Stage(row.Stage),row.HttpStatus,row.Ec,row.Hsc,row.Au,row.BusinessCode,row.VerificationElapsedMs,row.SrpComputeMicroseconds,row.TimeoutCount,row.SoftwareError?.Reason}.Select(x=>Cell(x?.ToString()??"")))+"\r\n":row.Account+"----"+row.Password+"\r\n");
+                count++;progress?.Invoke(bytes,count);
+            }
+            offset=rows[^1].LineNumber+1;
+        }
+        return bytes;
+    }
+}

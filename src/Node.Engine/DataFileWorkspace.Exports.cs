@@ -29,8 +29,8 @@ public sealed partial class DataFileWorkspace
     }
     public FileExportView StartExport(string owner, string fileId, string category,string format="original")
     {
-        if(format is not ("original" or "accountPassword" or "accountPasswordBundle"))throw new ArgumentException("Unknown export format.");
-        Category(category); var source = Find(owner, fileId); VerifySource(source); var file = Get(owner, fileId);
+        if(format is not ("original" or "accountPassword" or "accountPasswordBundle" or "details"))throw new ArgumentException("Unknown export format.");
+        Category(category); var source = Find(owner, fileId); var file = Get(owner, fileId);if(file.SqliteResultsVersion==0||format=="original")VerifySource(source);if(format=="details"&&file.SqliteResultsVersion==0)throw new InvalidOperationException("旧历史没有结构化阶段字段；不伪造详情。");
         if(format=="accountPasswordBundle"&&category!="all")throw new ArgumentException("Bundle export only supports all categories.");
         if (file.State == "Running" || !exportGate.Wait(0)) throw new InvalidOperationException("Another export is running.");
         try
@@ -41,6 +41,7 @@ public sealed partial class DataFileWorkspace
             var name=format switch
             {
                 "accountPassword"=>AccountPasswordExportName(category,totalRows,exportTime),
+                "details"=>$"{exportTime}_{ExportCategoryName(category)}({totalRows})_业务详情.txt",
                 "accountPasswordBundle" when bundleCategories.Length>1=>$"{exportTime}_全部结果({totalRows.ToString(System.Globalization.CultureInfo.InvariantCulture)})_账号密码.zip",
                 "accountPasswordBundle" when bundleCategories.Length==1=>AccountPasswordExportName(bundleCategories[0],totalRows,exportTime),
                 "accountPasswordBundle"=>$"{exportTime}_全部结果(0)_账号密码.txt",
@@ -119,6 +120,7 @@ public sealed partial class DataFileWorkspace
                     else if(categories.Length==1)bytes=await ExportAccountPasswordAsync(owner,initial.FileId,categories[0],target,token,progress);
                     else bytes=0;
                 }
+                else if(initial.Format=="details"){var saved=Get(owner,initial.FileId);bytes=await SqliteResultStore.Export(Find(owner,initial.FileId).Folder,initial.Category,target,true,token,progress,Math.Max(1,saved.StartRow)+saved.RowsCommitted-1);}
                 else bytes = initial.Format=="accountPassword"
                     ?await ExportAccountPasswordAsync(owner,initial.FileId,initial.Category,target,token,progress)
                     :await ExportAsync(owner,initial.FileId,initial.Category,target,token,progress);
@@ -137,7 +139,7 @@ public sealed partial class DataFileWorkspace
     // No headers/status/proxy columns, no password trimming, UTF8(no BOM)+CRLF.
     private async Task<long> ExportAccountPasswordAsync(string owner,string id,string category,Stream output,CancellationToken token,Action<long,long> progress)
     {
-        var job=Find(owner,id);var view=Get(owner,id);VerifySource(job);
+        var job=Find(owner,id);var view=Get(owner,id);if(view.SqliteResultsVersion>0)return await SqliteResultStore.Export(job.Folder,category,output,false,token,progress,Math.Max(1,view.StartRow)+view.RowsCommitted-1);VerifySource(job);
         var total=category=="all"?view.RowsCommitted:view.Counts.GetValueOrDefault(category);var clock=Stopwatch.StartNew();
         using var records=new FileStream(Path.Combine(job.Folder,"rows.bin"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite,65536);
         using var index=category=="all"||total==0?null:new FileStream(Path.Combine(job.Folder,category+".idx"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite,65536);

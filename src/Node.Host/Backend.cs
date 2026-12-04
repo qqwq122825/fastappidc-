@@ -410,15 +410,14 @@ public static class Backend
     }
 
     /// <summary>Real Apple protocol composition: Anisette device slots, GSA SRP primary check,
-    /// IDMSA secondary review. No credentials are stored, logged or echoed here.</summary>
+    /// No secondary Web review. No credentials are stored, logged or echoed here.</summary>
     private static DataFileWorkspace CreateAppleWorkspace(string dataRoot)
     {
         var settings = AppleVerificationSettings.FromEnvironment(dataRoot);
         var anisette = new AppleAnisetteClient(settings);
         return new DataFileWorkspace(dataRoot,
             new AppleDeviceRegistrar(anisette),
-            new AppleGsaVerifier(settings, anisette),
-            new AppleIdmsaVerifier(settings));
+            new AppleGsaVerifier(settings, anisette));
     }
 
     private static int ReadPort(string[] args, string name, int fallback, bool allowZero)

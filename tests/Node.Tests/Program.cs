@@ -497,7 +497,7 @@ var failed = 0;
 tests.AddRange(DevicePoolTests.Cases());
 tests.AddRange(RequestStageTests.Cases());
 tests.AddRange(AccountSkipTests.Cases());
-tests.AddRange(WebReviewTests.Cases());
+tests.AddRange(SoftwareErrorTests.Cases());
 tests.AddRange(AppleProtocolTests.Cases());
 tests.AddRange(TimeoutRecoveryTests.Cases());
 tests.AddRange(BugfixRegressionTests.Cases());

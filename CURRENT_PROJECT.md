@@ -12,3 +12,14 @@
 - 原始输入`D:\c#gsa\test-inputs`未移动/删除；`D:\c#gsa\artifacts\skip-option-win-x64`中的旧程序仍在运行，未强制关闭。
 
 接口说明：`D:\c#gsa\WEB_REVIEW_INTERFACE.txt`；历史过程见`D:\c#gsa\PROJECT_LOG.md`。
+
+
+## 2026-12-04：SQLite业务记录、常开软件错误TXT、移除Web复核
+
+- 新任务以 results.sqlite 保存账号/密码/结果、物理行号、0=init/1=complete、HTTP/EC/HSC/AU、耗时和整数超时次数；任务/设备/代理目录仍由 history.sqlite 管理。保留旧二进制索引供原格式导出与兼容。
+- 普通模式也写 errors.txt（仅软件错误、脱敏原文最多2048字符、异常链/系统错误码），不把调试开关当错误记录开关；纯超时只计数。调试增加请求、设备、代理、安全SPD轨迹。
+- 新SQL任务在原TXT移除后仍能预览与导出账号密码和业务详情TXT；旧历史只读，不自动迁移、不伪造阶段。
+- Web/IDMSA实现、开关与调用链删除。旧历史字段仅保留数据兼容。
+- 本地 Release 核心测试142/142通过；存储与导出专项通过；Windows x64自包含单文件交叉发布通过。Windows隔离启动验收由本次提交的Actions完成后记录，不将Mac交叉发布视为Windows运行通过。
+- 原项目 fastappidc- 未修改；修订在 fastappidc-fixed。验收和回滚材料延续上级 export-fix-verification 四个角色，增补 software-errors-20261204 记录。
+- results.sqlite、源TXT和业务详情导出包含明文凭据，禁止把它们当日志上传排障；只分享已检查的 errors.txt 和现有run.txt/任务报告。

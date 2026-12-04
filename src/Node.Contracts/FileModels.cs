@@ -39,6 +39,7 @@ public sealed record DataFileView
     public int AccountSuccessPendingPeak { get; init; }
     public bool UseDevicePool { get; init; }
     public int DeviceIndexVersion { get; init; }
+    public int SqliteResultsVersion { get; init; }
     public int VerificationEvidenceVersion { get; init; }
     public int VerificationDurationVersion { get; init; }
     public int SrpComputeDurationVersion { get; init; }
@@ -160,6 +161,13 @@ public sealed record DataFileRow
     // public-header refresh, cooldown and Web review.
     public int VerificationElapsedMs { get; init; }
     public int SrpComputeMicroseconds { get; init; }
+    public int? Stage {get;init;}
+    public long? Ec {get;init;}
+    public string? Hsc {get;init;}
+    public string? Au {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore] public int ProxyCatalogId {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore] public int DeviceCatalogId {get;init;}
+    public SoftwareError? SoftwareError {get;init;}
     public int TimeoutCount { get; init; }
     public string DeviceId { get; init; } = "";
     public string DeviceModel { get; init; } = "";
@@ -202,8 +210,6 @@ public sealed record FileSimulationRequest
     public int DeviceMaxUses { get; init; } = 100;
     public int DeviceCooldownSeconds { get; init; } = 0;
     public bool DebugMode { get; init; }
-    // SPD is the default classifier. Enable only for an explicit secondaryAuth/repair Web review.
-    public bool VerifyWeb { get; init; }
     // Main UI always60s; short values are available only for finite offline fixtures.
     public int ProxyTtlSeconds { get; init; } = 60;
     // One worker keeps one SOCKS5 entry for this many completed account requests.
@@ -267,6 +273,9 @@ public sealed record FileExportView
 
 public sealed record ProxyAttemptTrace(long LineNumber,int Attempt,DateTimeOffset Utc,string Stage,string ProxyAddress,string Outcome,bool WillRetry,double DurationMs)
 {
+    public string DeviceId {get;init;}="";
+    public string DeviceModel {get;init;}="";
+    public string DeviceOsVersion {get;init;}="";
     public string FailureKind {get;init;}="";
     public double TimeoutSeconds {get;init;}
 }

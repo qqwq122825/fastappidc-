@@ -28,9 +28,9 @@ internal static class RequestStageTests
         {
             var (lab,ready)=Workspace(new Registrar(3,420),new Verifier(3,420));using(lab){var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=1,ProxyTimeoutSeconds=1}).Id);Check(done.State=="Completed"&&done.Counts["PasswordCorrect"]==1&&done.ElapsedMs>2000&&done.RequestStageTimeoutSeconds==1,"six sub-second requests complete even when total exceeds1s");}
         });
-        yield return ("Verification stage timeout stores exact phase and never invents HTTP status",async()=>
+        yield return ("Debug verification stage timeout stores exact phase and never invents HTTP status",async()=>
         {
-            var (lab,ready)=Workspace(new Registrar(1,1),new Verifier(2,1,2));using(lab){var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=1,ProxyTimeoutSeconds=1}).Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();Check(done.State=="Completed"&&row.Status=="Timeout"&&row.HttpStatus is null&&row.BusinessCode=="STAGE_TIMEOUT"&&row.TimeoutDetail.Contains("验证/第二步")&&row.TimeoutDetail.Contains("1秒")&&done.DeviceUsesStarted==1,"timeout evidence and use retained");}
+            var (lab,ready)=Workspace(new Registrar(1,1),new Verifier(2,1,2));using(lab){var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){DebugMode=true,UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=1,ProxyTimeoutSeconds=1}).Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();Check(done.State=="Completed"&&row.Status=="Timeout"&&row.HttpStatus is null&&row.BusinessCode=="STAGE_TIMEOUT"&&row.TimeoutDetail.Contains("验证/第二步")&&row.TimeoutDetail.Contains("1秒")&&done.DeviceUsesStarted==1,"timeout evidence and use retained");}
         });
         yield return ("Registration timeout keeps retrying before claiming an account until explicit stop",async()=>
         {

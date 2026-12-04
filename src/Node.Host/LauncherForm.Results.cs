@@ -11,7 +11,7 @@ internal sealed partial class LauncherForm
     {
         grid.CurrentCell = null; grid.Rows.Clear(); grid.Columns.Clear(); nodeRows.Clear();
         var columns = file
-            ? new (string,string,int)[] { ("number","#",60),("account","账号",160),("password","密码",160),("state","状态",110),("verificationElapsed","验证耗时",90),("srpCompute","SRP计算耗时",90),("timeoutCount","超时次数",75),("deviceId","设备ID（缩略）",135),("deviceModel","设备型号",135),("deviceOs","OS版本",140),("deviceUsage","使用",70),("http","HTTP",65),("businessCode","业务码",150),("webReview","Web复核",90),("reason","原因",180),("timeoutDetail","超时详情",200) }
+            ? new (string,string,int)[] { ("number","#",60),("account","账号",160),("password","密码",160),("state","状态",110),("verificationElapsed","验证耗时",90),("srpCompute","SRP计算耗时",90),("timeoutCount","超时次数",75),("deviceId","设备ID（缩略）",135),("deviceModel","设备型号",135),("deviceOs","OS版本",140),("deviceUsage","使用",70),("http","HTTP",65),("businessCode","业务码",150),("webReview","阶段",90),("reason","原因",180),("timeoutDetail","超时详情",200) }
             : new (string,string,int)[] { ("number","#",45),("kind","协议",70),("address","代理入口",155),("google","Google",90),("http","HTTP",60),("exit","出口 IP",145),("elapsed","耗时",85),("note","说明",170) };
         foreach (var (name,title,width) in columns) grid.Columns.Add(new DataGridViewTextBoxColumn { Name=name,HeaderText=title,Width=width,SortMode=DataGridViewColumnSortMode.NotSortable });
         if(file)

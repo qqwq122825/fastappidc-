@@ -19,7 +19,6 @@ public sealed partial class DataFileWorkspace : IDisposable
     private readonly string root;
     private readonly string tasksRoot;
     private readonly TaskHistoryStore history;
-    private readonly WebReviewCoordinator webReview;
     private readonly HashSet<string> historyImported=[];
     private readonly object sync = new();
     private readonly Dictionary<string, Job> jobs = new();
@@ -28,7 +27,7 @@ public sealed partial class DataFileWorkspace : IDisposable
     private readonly CancellationTokenSource stopping = new();
     public bool IsBusy => scanGate.CurrentCount == 0 || exportGate.CurrentCount == 0;
 
-    public DataFileWorkspace(string dataRoot,IDeviceRegistrar? deviceRegistrar=null,IAccountVerifier? accountVerifier=null,IWebReviewVerifier? webReviewVerifier=null) { registrar=deviceRegistrar??new MockDeviceRegistrar();verifier=accountVerifier??new MockAccountVerifier();webReview=new(webReviewVerifier??new NotConfiguredWebReviewVerifier());var data=Path.GetFullPath(dataRoot);root = Path.Combine(data, "file-cache");tasksRoot=Path.Combine(data,"tasks"); Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);history=new(Path.Combine(data,"history.sqlite")); }
+    public DataFileWorkspace(string dataRoot,IDeviceRegistrar? deviceRegistrar=null,IAccountVerifier? accountVerifier=null) { registrar=deviceRegistrar??new MockDeviceRegistrar();verifier=accountVerifier??new MockAccountVerifier();var data=Path.GetFullPath(dataRoot);root = Path.Combine(data, "file-cache");tasksRoot=Path.Combine(data,"tasks"); Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);history=new(Path.Combine(data,"history.sqlite")); }
     public string HistoryDatabasePath=>history.Path;
     public bool ProxyFlowBusy { get { lock (sync) return jobs.Values.Any(j => j.View.State == "Running" && j.View.ProxyFlow); } }
     private string OwnerRoot(string owner) => Path.Combine(root, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(owner))));
@@ -146,12 +145,13 @@ public sealed partial class DataFileWorkspace : IDisposable
             if (jobs.TryGetValue(owner + ":" + id, out var found)) return found;
             var folder = Folder(owner, id); var saved = Load<Persisted>(Path.Combine(folder, "job.json"));
             var view = saved.View;
-            if ((view.VerificationEvidenceVersion>0&&(view.VerificationEvidenceVersion!=1||new FileInfo(Path.Combine(folder,"evidence.idx")).Length<checked(view.RowsCommitted*8))) ||
+            if(view.RowsCommitted<0||view.Counts.Values.Sum()!=view.RowsCommitted||view.SqliteResultsVersion>0&&(view.SqliteResultsVersion!=1||SqliteResultStore.Count(folder)<view.RowsCommitted))throw new InvalidDataException("SQLite committed result prefix is incomplete.");
+            if (view.SqliteResultsVersion==0&&((view.VerificationEvidenceVersion>0&&(view.VerificationEvidenceVersion!=1||new FileInfo(Path.Combine(folder,"evidence.idx")).Length<checked(view.RowsCommitted*8))) ||
                 (view.VerificationDurationVersion>0&&(view.VerificationDurationVersion!=1||new FileInfo(Path.Combine(folder,"verification-ms.idx")).Length<checked(view.RowsCommitted*4))) || view.RowsCommitted < 0 || view.Counts.Values.Sum() != view.RowsCommitted ||
                 (view.SrpComputeDurationVersion>0&&(view.SrpComputeDurationVersion!=1||new FileInfo(Path.Combine(folder,"srp-compute-us.idx")).Length<checked(view.RowsCommitted*4))) ||
                 (view.UseDevicePool&&(view.DeviceIndexVersion!=1||new FileInfo(Path.Combine(folder,"devices.idx")).Length<checked(view.RowsCommitted*12))) ||
                 new FileInfo(Path.Combine(folder, "rows.bin")).Length < checked(view.RowsCommitted * 32) ||
-                Categories.Any(c => view.Counts.GetValueOrDefault(c) > 0 && new FileInfo(Path.Combine(folder, c + ".idx")).Length < checked(view.Counts.GetValueOrDefault(c) * 8)))
+                Categories.Any(c => view.Counts.GetValueOrDefault(c) > 0 && new FileInfo(Path.Combine(folder, c + ".idx")).Length < checked(view.Counts.GetValueOrDefault(c) * 8))))
                 throw new InvalidDataException("Committed index prefix is incomplete; refusing corrupted recovery.");
             if (view.State == "Running") view = view with { State = "Interrupted", Paused=false, Error = "进程中断；历史结果只读，请重新选择TXT并填写开始行号。" };
             var job = new Job { RunOptions=saved.Options,Owner = owner, Folder = folder, SourcePath = saved.SourcePath, ModifiedTicks = saved.ModifiedTicks, ProxyNodes = saved.ProxyNodes, View = view };
@@ -263,7 +263,21 @@ public sealed partial class DataFileWorkspace : IDisposable
     public DataFilePage Page(string owner, string id, string category, long page, int size)
     {
         Category(category); if (page < 1 || size is < 1 or > 500) throw new ArgumentException("Invalid page.");
-        var clock = Stopwatch.StartNew(); var job = Find(owner, id); var view = Get(owner, id); VerifySource(job);
+        var clock = Stopwatch.StartNew(); var job = Find(owner, id); var view = Get(owner, id);
+        if(view.SqliteResultsVersion>0&&view.State!="Running")
+        {
+            var sqlTotal=category=="all"?view.RowsCommitted:view.Counts.GetValueOrDefault(category);var sqlSkip=checked((page-1)*size);
+            var sqlRows=sqlSkip>=sqlTotal?[]:SqliteResultStore.Read(job.Folder,category,sqlSkip,(int)Math.Min(size,sqlTotal-sqlSkip));
+            var sqlProxy=history.ProxyAddresses(owner,id,sqlRows.Select(row=>row.ProxyCatalogId).ToArray());
+            var sqlDevices=history.DeviceDetails(owner,id,sqlRows.Select(row=>row.DeviceCatalogId).ToArray());
+            for(var i=0;i<sqlRows.Count;i++)
+            {
+                var row=sqlRows[i];sqlRows[i]=row with{ProxyAddress=sqlProxy.GetValueOrDefault(row.ProxyCatalogId,"")};
+                if(sqlDevices.TryGetValue(row.DeviceCatalogId,out var device))sqlRows[i]=sqlRows[i] with{DeviceId=device.Id,DeviceModel=device.Model,DeviceOsVersion=device.OsVersion};
+            }
+            return new(){Total=sqlTotal,Page=page,PageSize=size,Rows=sqlRows,QueryMs=clock.Elapsed.TotalMilliseconds};
+        }
+        VerifySource(job);
         if(view.State=="Running")return LivePage(owner,id,job,view,category,page,size,clock);
         var total = category == "all" ? view.RowsCommitted : view.Counts.GetValueOrDefault(category); var skip = checked((page - 1) * size); var result = new List<DataFileRow>();
         if (skip >= total) return new() { Total = total, Page = page, PageSize = size, QueryMs = clock.Elapsed.TotalMilliseconds };
@@ -305,8 +319,8 @@ public sealed partial class DataFileWorkspace : IDisposable
             source.Position=item.Offset;var take=(int)Math.Min(item.Length,preview.Length);if(take>0)source.ReadExactly(preview.AsSpan(0,take));
             var bomSkip=item.Row==1&&take>=3&&preview[0]==239&&preview[1]==187&&preview[2]==191?3:0;var account="";var password="";
             if(AccountPasswordFormat.TrySplit(preview.AsSpan(bomSkip,take-bomSkip),out var separator,out var delimiter)){account=Encoding.UTF8.GetString(preview,bomSkip,separator);password=Encoding.UTF8.GetString(preview,bomSkip+separator+delimiter,take-bomSkip-separator-delimiter);}else account=Encoding.UTF8.GetString(preview,bomSkip,take-bomSkip);
-            var evidence=item.Evidence;var reason=evidence?.Reason??MockDetail(item.Reason);var timeout=evidence?.TimeoutDetail??(item.Status==10?MockDetail(item.Reason):"");
-            rows.Add(new(){Account=account,Password=password,HttpStatus=evidence?.HttpStatus,HttpIsSimulated=evidence?.IsSimulated??false,BusinessCode=evidence?.BusinessCode??"",WebReview=evidence?.WebReview??"未执行",Reason=reason,TimeoutDetail=timeout,VerificationElapsedMs=(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),SrpComputeMicroseconds=item.SrpComputeMicroseconds,TimeoutCount=item.TimeoutCount,DeviceUsed=item.DeviceUsed,DeviceMaxUses=item.DeviceLimit,LineNumber=item.Row,Status=Categories[item.Status],ByteOffset=item.Offset,ByteLength=item.Length,Detail=reason,Preview=Encoding.UTF8.GetString(preview,0,take).TrimStart('\uFEFF'),Truncated=item.Length>take});
+            var evidence=item.Evidence is null?null:SoftwareDiagnostics.Sanitize(item.Evidence,account,password);if(evidence?.SoftwareError is not null)evidence=evidence with{Reason="软件错误，脱敏详情见 errors.txt",SoftwareError=null};var reason=evidence?.Reason??MockDetail(item.Reason);var timeout=evidence?.TimeoutDetail??(item.Status==10?MockDetail(item.Reason):"");
+            rows.Add(new(){Stage=evidence?.Stage,Ec=evidence?.Ec,Hsc=evidence?.Hsc,Au=evidence?.Au,SoftwareError=evidence?.SoftwareError,Account=account,Password=password,HttpStatus=evidence?.HttpStatus,HttpIsSimulated=evidence?.IsSimulated??false,BusinessCode=evidence?.BusinessCode??"",WebReview=evidence?.WebReview??"未执行",Reason=reason,TimeoutDetail=timeout,VerificationElapsedMs=(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),SrpComputeMicroseconds=item.SrpComputeMicroseconds,TimeoutCount=item.TimeoutCount,DeviceUsed=item.DeviceUsed,DeviceMaxUses=item.DeviceLimit,LineNumber=item.Row,Status=Categories[item.Status],ByteOffset=item.Offset,ByteLength=item.Length,Detail=reason,Preview=Encoding.UTF8.GetString(preview,0,take).TrimStart('\uFEFF'),Truncated=item.Length>take});
             proxyIds.Add(item.ProxyIndex);deviceIds.Add(item.DeviceIndex);
         }
         var addresses=history.ProxyAddresses(owner,id,proxyIds);var devices=history.DeviceDetails(owner,id,deviceIds);

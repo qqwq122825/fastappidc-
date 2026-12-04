@@ -87,7 +87,7 @@ internal static class TimeoutRecoveryTests
         public Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
         {
             Proxies.Enqueue(request.ProxyAddress);Devices.Enqueue(request.Device?.Id??"");
-            if(Interlocked.Increment(ref calls)==1||alwaysTimeout)return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,false,new(null,replaceDevice?"NET_SERVER":"NET_TIMEOUT","未执行","fixture timeout"),Retryable:true,Recovery:replaceDevice?RecoveryAction.ReplaceIpAndDevice:RecoveryAction.ReplaceIp));
+            if(Interlocked.Increment(ref calls)==1||alwaysTimeout)return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,false,new(null,replaceDevice?"NET_SERVER":"NET_TIMEOUT","未执行","fixture timeout"){IsTimeout=true},Retryable:true,Recovery:replaceDevice?RecoveryAction.ReplaceIpAndDevice:RecoveryAction.ReplaceIp));
             return Task.FromResult(new AccountVerificationResult(AccountOutcome.PasswordCorrect,false,new(200,"OK","未执行","fixture success")));
         }
     }

@@ -27,7 +27,7 @@ public sealed class RequestStageRunner(TimeSpan timeout)
     private ValueTask Observe(string stage,string outcome,string detail,double duration)
     {
         if(Observer is null)return ValueTask.CompletedTask;var current=context.Value;
-        return Observer(new(current?.Line??0,current?.Attempt??1,current?.Proxy??"",stage,outcome,detail,duration,Timeout.TotalSeconds));
+        return Observer(new(current?.Line??0,current?.Attempt??1,SoftwareDiagnostics.Redact(current?.Proxy,256),stage,outcome,SoftwareDiagnostics.Redact(detail,512),duration,Timeout.TotalSeconds));
     }
     public ValueTask TraceAsync(string stage,string detail)=>Observe(stage,"Info",detail,0);
     public static string SafeReason(Exception error)=>error switch

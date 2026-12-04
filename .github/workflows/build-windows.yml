@@ -82,5 +82,7 @@ jobs:
           path: |
             artifacts/win-x64/NodeController.exe
             artifacts/win-x64/SHA256SUMS.txt
+            artifacts/win-x64/README.txt
+            artifacts/NodeController-server-win-x64.zip
           if-no-files-found: error
           retention-days: 14

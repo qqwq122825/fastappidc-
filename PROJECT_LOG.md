@@ -354,3 +354,14 @@ eal，simulate 回退 Mock。
 复核自查（同一轮）：SRP 乘数 k 修正为 k=H(N_min||G_padded)（原实现误写成 H(N_min)||H(G_padded) 再取哈希，双端自测因共用同一常量而未暴露，已加独立断言 SRP k multiplier is H(N||G)）。修正后 114/114 仍通过，并按此重新打包；上方 EXE/ZIP SHA256 已是修正后的成品。
 补充修正（同轮自查）：GSA complete 的挑战字段 c 改为原样回传（Apple 可能返回字符串或 data，原实现强制按字符串处理会丢类型），GSA init 的 s/B/i/sp 仍按 data/int/string 解析。改后 114/114 通过并重新打包，EXE 722c91e8…、ZIP bbb7fc34…（上方成品哈希已同步为本次结果）。
 
+
+
+## 2026-12-04：SQLite业务记录、常开软件错误TXT、移除Web复核
+
+- 新任务以 results.sqlite 保存账号/密码/结果、物理行号、0=init/1=complete、HTTP/EC/HSC/AU、耗时和整数超时次数；任务/设备/代理目录仍由 history.sqlite 管理。保留旧二进制索引供原格式导出与兼容。
+- 普通模式也写 errors.txt（仅软件错误、脱敏原文最多2048字符、异常链/系统错误码），不把调试开关当错误记录开关；纯超时只计数。调试增加请求、设备、代理、安全SPD轨迹。
+- 新SQL任务在原TXT移除后仍能预览与导出账号密码和业务详情TXT；旧历史只读，不自动迁移、不伪造阶段。
+- Web/IDMSA实现、开关与调用链删除。旧历史字段仅保留数据兼容。
+- 本地 Release 核心测试142/142通过；存储与导出专项通过；Windows x64自包含单文件交叉发布通过。Windows隔离启动验收由本次提交的Actions完成后记录，不将Mac交叉发布视为Windows运行通过。
+- 原项目 fastappidc- 未修改；修订在 fastappidc-fixed。验收和回滚材料延续上级 export-fix-verification 四个角色，增补 software-errors-20261204 记录。
+- results.sqlite、源TXT和业务详情导出包含明文凭据，禁止把它们当日志上传排障；只分享已检查的 errors.txt 和现有run.txt/任务报告。

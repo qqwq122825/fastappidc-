@@ -24,8 +24,6 @@ public sealed class AppleVerificationSettings
     public int HeaderReuse { get; init; } = 1;
     public Uri GsaEndpoint { get; init; } = new("https://gsa.apple.com/grandslam/GsService2");
     public Uri GsaLookup { get; init; } = new("https://gsa.apple.com/grandslam/GsService2/lookup");
-    public Uri IdmsaInit { get; init; } = new("https://idmsa.apple.com/appleauth/auth/signin/init");
-    public Uri IdmsaComplete { get; init; } = new("https://idmsa.apple.com/appleauth/auth/signin/complete?isRememberMeEnabled=true");
     /// <summary>Optional extra PEM root; the host trust store stays authoritative.</summary>
     public string? ExtraCaPem { get; init; }
     public TimeSpan HeaderLifetime { get; init; } = TimeSpan.FromSeconds(240);
