@@ -122,11 +122,12 @@ public static class Backend
                 var pool=OwnPool(context);var owner=(string)context.Items["owner"]!;var firstClock=System.Diagnostics.Stopwatch.StartNew();
                 async Task<IReadOnlyList<ProxyPoolNode>> FetchBatch(CancellationToken token)
                 {
-                    // A single bounded batch of1000; preserve all credential/query
+                    const int requestedPoolSize=200;
+                    // A single bounded batch of200; preserve all credential/query
                     // parameters except num. The saved URL itself is unchanged.
-                    var batchUrl=new UriBuilder(settings.SourceUrl);var query=batchUrl.Query.TrimStart('?').Split('&',StringSplitOptions.RemoveEmptyEntries).Where(part=>!Uri.UnescapeDataString(part.Split('=')[0]).Equals("num",StringComparison.OrdinalIgnoreCase));batchUrl.Query=string.Join('&',query.Append("num=1000"));
+                    var batchUrl=new UriBuilder(settings.SourceUrl);var query=batchUrl.Query.TrimStart('?').Split('&',StringSplitOptions.RemoveEmptyEntries).Where(part=>!Uri.UnescapeDataString(part.Split('=')[0]).Equals("num",StringComparison.OrdinalIgnoreCase));batchUrl.Query=string.Join('&',query.Append($"num={requestedPoolSize}"));
                     token.ThrowIfCancellationRequested();var batch=await pool.ImportAsync(new ProxyPoolImportRequest{SourceUrl=batchUrl.Uri.AbsoluteUri,ProxyKind=ProxyKind.Socks5,ReplaceExisting=true,WorkConcurrency=request.Concurrency},token);token.ThrowIfCancellationRequested();
-                    if(batch.Outcome!="Imported"||batch.LatestNodes.Count==0)throw new InvalidOperationException(batch.Message+(batch.RequiredIp.Length>0?" 白名单IP："+batch.RequiredIp:""));return batch.LatestNodes.Take(1000).ToArray();
+                    if(batch.Outcome!="Imported"||batch.LatestNodes.Count==0)throw new InvalidOperationException(batch.Message+(batch.RequiredIp.Length>0?" 白名单IP："+batch.RequiredIp:""));return batch.LatestNodes.Take(requestedPoolSize).ToArray();
                 }
                 var first=await FetchBatch(app.Lifetime.ApplicationStopping);
                 lock(networkSync)return fileWorkspace.StartSimulation(owner,fileId,request with{ProxyTimeoutSeconds=settings.TimeoutSeconds,ProxyRetryCount=settings.RetryCount,InitialProxyAgeMs=firstClock.ElapsedMilliseconds},first,FetchBatch);

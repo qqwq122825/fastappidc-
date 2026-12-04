@@ -25,14 +25,14 @@ internal sealed partial class LauncherForm
     {
         dataResultsView=true; if(currentDataFile is not null)ApplyFileSummary(currentDataFile);
     }
-    private static string FilePhaseText(DataFileView view) => view.Paused?"已暂停（在途连接可结束，不再派发；可继续或终止）":!view.ValidationStarted
+    private static string FilePhaseText(DataFileView view) => view.Stopping?"停止中（不再领取新账号，等待在途账号完成）":view.Paused?"已暂停（在途连接可结束，不再派发；可继续或终止）":!view.ValidationStarted
         ? view.State switch { "Ready"=>"快速可读性检查通过（账号----密码），点击开始验证", "Running"=>"扫描中，尚未开始验证", "Completed"=>"文件已就绪，点击开始验证", "Cancelled"=>"扫描已停止，可直接流式验证", _=>"文件未就绪："+DisplayText(view.Error) }
         : view.State switch { "Running"=>"验证中", "Completed"=>"验证完成，可分类导出", "Cancelled" or "Interrupted"=>$"已完成 {view.RowsCommitted:N0} 行；历史只读，重新选择TXT时建议从第 {Math.Max(1,view.StartRow)+view.RowsCommitted:N0} 行开始", _=>"验证未完成："+DisplayText(view.Error) };
     private void ApplyFileSummary(DataFileView view)
     {
         if(!dataResultsView)return;tableTitle.Text=viewingHistory?"历史结果 · "+view.Name:"当前任务结果";
         var prepared=view.Mode=="PreflightOnly_NoBusinessValidation";
-        proxyPoolInfo.Text=view.ProxyFlow?$"IP池：{view.ProxyPoolAvailable:N0}/{view.ProxyPoolTarget:N0}入口 · {view.Concurrency:N0}并发\nTTL {view.ProxyTtlSeconds}s · 每秒检查缺口，单次补充最多1000 · 过期{view.ProxyPoolExpired}/失败剔除{view.ProxyPoolEvicted}\n{view.ProxyPoolState} {view.ProxyPoolError}":"IP池：首批即用，共享并发；默认TTL60秒，每秒检查缺口，单次最多1000，失败入口剔除。";
+        proxyPoolInfo.Text=view.ProxyFlow?$"IP池：{view.ProxyPoolAvailable:N0}/{view.ProxyPoolTarget:N0}入口 · {view.Concurrency:N0}并发（入口共享）\nTTL {view.ProxyTtlSeconds}s · 质量冷却{view.ProxyPoolCooling}/过期{view.ProxyPoolExpired} · 永久剔除{view.ProxyPoolEvicted}\n{view.ProxyPoolState} {view.ProxyPoolError}":"IP池：首批实际入口共享全部并发；质量失败只临时冷却并切换其他入口。";
         var keys=new[]{"PasswordCorrect","PasswordIncorrect","NotActivated","Locked","TwoFactor","NotExists","Timeout","Other"};
         var partialTotal=view.TotalRows==0&&view.RowsRead.GetValueOrDefault()>0;
         var titles=new[]{"总数","完成","剩余","速度","密码正确","密码错误","未激活","锁定","双重验证","不存在","超时","其他"};

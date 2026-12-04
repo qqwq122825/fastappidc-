@@ -163,7 +163,25 @@ public sealed partial class DataFileWorkspace : IDisposable
     {
         var p = Path.Combine(OwnerRoot(owner), "current.json"); return File.Exists(p) ? Get(owner, Load<string>(p)) : null;
     }
-    public DataFileView Cancel(string owner, string id) { var job = Find(owner, id); job.Cancellation?.Cancel(); return Get(owner, id); }
+    public DataFileView Cancel(string owner, string id)
+    {
+        var job=Find(owner,id);CancellationTokenSource? stop=null;Task? runner=null;CancellationTokenSource? hard=null;var grace=0;
+        lock(sync)
+        {
+            if(job.View.State!="Running"||job.StopRequested is null||job.StopRequested.IsCancellationRequested)return job.View with{Counts=new(job.View.Counts)};
+            var signal=job.PauseSignal;job.PauseSignal=null;signal?.TrySetResult();
+            stop=job.StopRequested;runner=job.Runner;hard=job.Cancellation;grace=Math.Max(1,job.View.StopGraceSeconds);
+            job.View=job.View with{Paused=false,Stopping=true,CurrentRowsPerSecond=0,Error=$"停止中：不再领取新账号，等待已领取账号完成（最长约 {grace} 秒）。"};
+            Save(job);
+        }
+        stop.Cancel();
+        job.StopEscalation=Task.Run(async()=>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(grace));
+            if(runner is not null&&!runner.IsCompleted)hard?.Cancel();
+        });
+        return Get(owner,id);
+    }
     public DataFileView Pause(string owner,string id,bool paused)
     {
         var job=Find(owner,id);lock(sync)
@@ -425,11 +443,11 @@ public sealed partial class DataFileWorkspace : IDisposable
     }
     private sealed class Job
     {
-        public FileSimulationRequest? RunOptions;public Task? Runner;
+        public FileSimulationRequest? RunOptions;public Task? Runner;public Task? StopEscalation;
         public string Owner = "", Folder = "", SourcePath = ""; public long ModifiedTicks;public TaskCompletionSource? PauseSignal;
         public DevicePool? Devices;public DevicePoolSnapshot? DeviceBaseline;public long DeviceUses;
         public ExpiringProxyPool? LivePool;public Func<CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? Refill;
-        public Job? PreflightSource;public List<ProxyPoolNode> ProxyNodes = [];public Queue<MockLine> LiveResults=[];public Dictionary<int,Queue<MockLine>> LiveByCategory=[]; public DataFileView View = new(); public CancellationTokenSource? Cancellation;
+        public Job? PreflightSource;public List<ProxyPoolNode> ProxyNodes = [];public Queue<MockLine> LiveResults=[];public Dictionary<int,Queue<MockLine>> LiveByCategory=[]; public DataFileView View = new(); public CancellationTokenSource? Cancellation;public CancellationTokenSource? StopRequested;
     }
     private sealed record Persisted { public FileSimulationRequest? Options{get;init;} public string Owner{get;init;}="";public List<ProxyPoolNode> ProxyNodes { get; init; } = []; public DataFileView View { get; init; } = new(); public string SourcePath { get; init; } = ""; public long ModifiedTicks { get; init; } }
 }

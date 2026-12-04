@@ -12,6 +12,7 @@ internal static class OrderedCommitTests
     {
         yield return ("A row that never returns cannot block the ordered commit prefix",NeverReturns);
         yield return ("Stop keeps results that already returned without a contiguous prefix",StopBackfill);
+        yield return ("Stop closes account admission and drains only rows already claimed",StopClosesAdmission);
         yield return ("Unrecognized business code keeps its code and server text, not a generic error",BusinessText);
         yield return ("Placeholder recovery resolves the right source row after a start row offset",StartRowRecovery);
     }
@@ -49,15 +50,30 @@ internal static class OrderedCommitTests
         var started=lab.StartSimulation("self",ready.Id,new(){Concurrency=6,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=3600});
         await Until(()=>lab.Get("self",started.Id).RowsFinished>=5,TimeSpan.FromSeconds(9));
         Check(lab.Get("self",started.Id).RowsCommitted==0,"fixture must still wait for physical row one");
-        lab.Cancel("self",started.Id);
+        var stopping=lab.Cancel("self",started.Id);
+        Check(stopping.State=="Running"&&stopping.Stopping,"stop first closes admission and enters a draining state");
+        gate.TrySetResult();
         var ended=await Terminal(lab,started.Id);
         Check(ended.State=="Cancelled","stop is terminal");
-        Check(ended.RowsCommitted==6,"returned rows two to six are persisted, row one is an explicit placeholder: "+ended.RowsCommitted);
-        Check(ended.RowsRecovered==1&&ended.Counts["Other"]==1&&ended.Counts["PasswordCorrect"]==5,"exactly one placeholder");
+        Check(ended.RowsCommitted==6,"all rows claimed before stop are persisted: "+ended.RowsCommitted);
+        Check(ended.RowsRecovered==0&&ended.Counts["Other"]==0&&ended.Counts["PasswordCorrect"]==6,"graceful stop must not invent placeholders");
         var rows=lab.Page("self",ended.Id,"all",1,100).Rows;
         Check(rows.Count==6&&rows.Select(x=>x.LineNumber).OrderBy(x=>x).SequenceEqual(new long[]{1,2,3,4,5,6}),"all six rows are readable");
-        Check(rows.Single(x=>x.LineNumber==1).Reason.Contains("未返回结果"),"placeholder reason explains the missing result");
-        Check(ended.Error.Contains("1行未回传"),"terminal message states the placeholder count: "+ended.Error);
+        Check(rows.Single(x=>x.LineNumber==1).Status=="PasswordCorrect","the in-flight first row finished normally");
+        Check(ended.Error.Contains("已领取的账号均已完成"),"terminal message explains the drain: "+ended.Error);
+    }
+
+    private static async Task StopClosesAdmission()
+    {
+        var root=NewRoot();var source=BuildSource(root,20);var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var verifier=new GatedAllVerifier(gate);
+        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new NoDeviceRegistrar(),verifier);var ready=lab.StartLocal("self",source,true);
+        var started=lab.StartSimulation("self",ready.Id,new(){Concurrency=2,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=30});
+        Check(await Until(()=>Volatile.Read(ref verifier.Started)==2,TimeSpan.FromSeconds(5)),"two workers did not claim their initial rows");
+        var stopping=lab.Cancel("self",started.Id);Check(stopping.Stopping&&stopping.State=="Running","stop did not enter the cooperative drain state");
+        await Task.Delay(150);Check(Volatile.Read(ref verifier.Started)==2,"a worker claimed another account after stop");
+        gate.TrySetResult();var ended=await Terminal(lab,started.Id);
+        Check(ended.State=="Cancelled"&&ended.RowsCommitted==2&&ended.RowsRecovered==0,"only the two claimed rows should finish");
+        Check(ended.Counts["PasswordCorrect"]==2&&ended.Counts["Other"]==0,"drain must not manufacture Other rows");
     }
 
     private static async Task BusinessText()
@@ -150,6 +166,16 @@ internal static class OrderedCommitTests
                 var result=new AccountVerificationResult(AccountOutcome.Other,Evidence:evidence);
                 return result with{Evidence=SoftwareDiagnostics.Final(result)};
             }
+            return new(AccountOutcome.PasswordCorrect,false,new VerificationEvidence(200,"TEST_OK"));
+        }
+    }
+
+    private sealed class GatedAllVerifier(TaskCompletionSource gate):IAccountVerifier
+    {
+        public int Started;
+        public async Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
+        {
+            Interlocked.Increment(ref Started);await gate.Task.WaitAsync(token);
             return new(AccountOutcome.PasswordCorrect,false,new VerificationEvidence(200,"TEST_OK"));
         }
     }

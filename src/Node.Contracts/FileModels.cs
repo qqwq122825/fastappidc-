@@ -60,6 +60,10 @@ public sealed record DataFileView
     public string Source { get; init; } = "";
     public string State { get; init; } = "Preparing";
     public bool Paused { get; init; }
+    // A cooperative stop has closed admission, but rows already claimed by workers
+    // are still allowed to finish and be persisted.
+    public bool Stopping { get; init; }
+    public int StopGraceSeconds { get; init; }
     public string Error { get; init; } = "";
     public string Mode { get; init; } = "ParseOnly_NoBusinessValidation";
     public string CreatedUtc { get; init; } = "";
@@ -125,6 +129,7 @@ public sealed record DataFileView
     public int ProxyPoolAvailable { get; init; }
     public int ProxyPoolExpired { get; init; }
     public int ProxyPoolEvicted { get; init; }
+    public int ProxyPoolCooling { get; init; }
     public int ProxyPoolRefills { get; init; }
     public string ProxyPoolState { get; init; } = "";
     public string ProxyPoolError { get; init; } = "";

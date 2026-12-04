@@ -9,8 +9,8 @@ internal static class TimeoutRecoveryTests
 {
     public static IEnumerable<(string Name,Func<Task> Run)> Cases()
     {
-        yield return ("Ordinary timeout evicts IP, gets a new route and rebinds public headers",()=>Run(false));
-        yield return ("Device timeout evicts IP, deletes the old device and registers a replacement",()=>Run(true));
+        yield return ("Ordinary timeout cools IP, gets another route and rebinds public headers",()=>Run(false));
+        yield return ("Device timeout cools IP, deletes the old device and registers a replacement",()=>Run(true));
         yield return ("Final timeout in debug mode never reads a disposed proxy lease",FinalTimeout);
     }
 
