@@ -260,6 +260,16 @@ public sealed partial class DataFileWorkspace : IDisposable
         finally { records?.Dispose(); foreach (var stream in categories) stream.Dispose(); hash.Dispose(); if (!gateReleased) scanGate.Release(); }
     }
     private static string Category(string category) => category == "all" || Categories.Contains(category) ? category : throw new ArgumentException("Unknown category.");
+    // A business code and its server text ("em") are operator-facing facts, not secrets: they are
+    // the only way to tell a rate limit from a device/IP rejection. Only credential material is
+    // redacted here; the untouched raw response stays in errors.txt.
+    internal static string DisplayReason(VerificationEvidence? evidence,byte fallbackReason,string sourceHint="")
+    {
+        var reason=SoftwareDiagnostics.Redact(evidence?.Reason??"",256).Trim();
+        if(reason.Length==0)reason=MockDetail(fallbackReason);
+        if(evidence?.SoftwareError is null||sourceHint.Length==0)return reason;
+        return reason.Length==0?sourceHint:reason+"；"+sourceHint;
+    }
     public DataFilePage Preview(string owner,string id,string category,string query="")
     {
         Category(category);query=(query??"").Trim();
@@ -354,7 +364,7 @@ public sealed partial class DataFileWorkspace : IDisposable
             if(AccountPasswordFormat.TrySplit(preview.AsSpan(bomSkip,take-bomSkip),out var separator,out var delimiter)){account=Encoding.UTF8.GetString(preview,bomSkip,separator);password=Encoding.UTF8.GetString(preview,bomSkip+separator+delimiter,take-bomSkip-separator-delimiter);}else account=Encoding.UTF8.GetString(preview,bomSkip,take-bomSkip);
             if(query.Length>0&&!string.Equals(account,query,StringComparison.Ordinal))continue;
             if(rows.Count>=Math.Min(size,LiveResultCapacity)){more=true;break;}
-            var evidence=item.Evidence is null?null:SoftwareDiagnostics.Sanitize(item.Evidence,account,password);if(evidence?.SoftwareError is not null)evidence=evidence with{Reason="软件错误，脱敏详情见 errors.txt",SoftwareError=null};var reason=evidence?.Reason??MockDetail(item.Reason);var timeout=evidence?.TimeoutDetail??(item.Status==10?MockDetail(item.Reason):"");
+            var evidence=item.Evidence is null?null:SoftwareDiagnostics.Sanitize(item.Evidence,account,password);var reason=DisplayReason(evidence,item.Reason,evidence?.SoftwareError is null?"":"原始响应见 errors.txt");var timeout=evidence?.TimeoutDetail??(item.Status==10?MockDetail(item.Reason):"");
             rows.Add(new(){ProxyCatalogId=item.ProxyIndex,DeviceCatalogId=item.DeviceIndex,Stage=evidence?.Stage,Ec=evidence?.Ec,Hsc=evidence?.Hsc,Au=evidence?.Au,SoftwareError=evidence?.SoftwareError,Account=account,Password=password,HttpStatus=evidence?.HttpStatus,HttpIsSimulated=evidence?.IsSimulated??false,BusinessCode=evidence?.BusinessCode??"",WebReview=evidence?.WebReview??"未执行",Reason=reason,TimeoutDetail=timeout,VerificationElapsedMs=(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),SrpComputeMicroseconds=item.SrpComputeMicroseconds,TimeoutCount=item.TimeoutCount,DeviceUsed=item.DeviceUsed,DeviceMaxUses=item.DeviceLimit,LineNumber=item.Row,Status=Categories[item.Status],ByteOffset=item.Offset,ByteLength=item.Length,Detail=reason,Preview=Encoding.UTF8.GetString(preview,0,take).TrimStart('\uFEFF'),Truncated=item.Length>take});
             proxyIds.Add(item.ProxyIndex);deviceIds.Add(item.DeviceIndex);
         }

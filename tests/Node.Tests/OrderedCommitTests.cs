@@ -1,0 +1,156 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Node.Contracts;
+using Node.Engine;
+using Node.Engine.Verification;
+
+/// <summary>Ordered-commit regressions: one row that never returns must not stop every later row
+/// from being persisted, and an unrecognized business response must keep its code and server text.</summary>
+internal static class OrderedCommitTests
+{
+    public static IEnumerable<(string Name,Func<Task> Run)> Cases()
+    {
+        yield return ("A row that never returns cannot block the ordered commit prefix",NeverReturns);
+        yield return ("Stop keeps results that already returned without a contiguous prefix",StopBackfill);
+        yield return ("Unrecognized business code keeps its code and server text, not a generic error",BusinessText);
+        yield return ("Placeholder recovery resolves the right source row after a start row offset",StartRowRecovery);
+    }
+
+    private static async Task NeverReturns()
+    {
+        var root=NewRoot();var source=BuildSource(root,8);
+        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new NoDeviceRegistrar(),new HungRowVerifier(3));
+        var ready=lab.StartLocal("self",source,true);
+        var started=lab.StartSimulation("self",ready.Id,new(){Concurrency=8,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=2});
+        var released=await Until(()=>lab.Get("self",started.Id).RowsCommitted>=8,TimeSpan.FromSeconds(9));
+        var view=lab.Get("self",started.Id);
+        Console.WriteLine($"  NEVER_RETURNS state={view.State} committed={view.RowsCommitted} finished={view.RowsFinished} recovered={view.RowsRecovered} issue={view.LatestIssue} error={view.Error}");
+        Check(view.State=="Running"&&released,"row three must not hold back rows four to eight");
+        Check(view.RowsRecovered==1,"exactly one row is a placeholder: "+view.RowsRecovered);
+        Check(view.Counts["PasswordCorrect"]==7&&view.Counts["Other"]==1,"seven real outcomes plus one placeholder");
+        var row=lab.Page("self",started.Id,"all",1,100).Rows.Single(x=>x.LineNumber==3);
+        Check(row.Account=="account3"&&row.Password=="MockOnly3","placeholder still carries the original account/password bytes");
+        Check(row.Status=="Other"&&row.Reason.Contains("超过")&&row.Reason.Contains("未获得业务结论"),"placeholder reason: "+row.Reason);
+        Check(row.HttpStatus is null&&row.BusinessCode=="ROW_NOT_RETURNED","placeholder is never a password verdict");
+        lab.Cancel("self",started.Id);
+        var ended=await Terminal(lab,started.Id);
+        Check(ended.State=="Cancelled"&&ended.RowsCommitted==8&&ended.RowsRecovered==1,"terminal state keeps the full prefix");
+        var diagnostics=JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(Path.Combine(root,"data"),ended.ResultDirectory,"task-diagnostics.json"))).RootElement;
+        Check(diagnostics.GetProperty("rowsRecovered").GetInt64()==1,"diagnostics expose recovered rows");
+        Check(diagnostics.GetProperty("rowCommitHead").GetInt64()==9&&diagnostics.GetProperty("rowsReturnedUncommitted").GetInt64()==0,"diagnostics expose the ordered commit head");
+    }
+
+    private static async Task StopBackfill()
+    {
+        var root=NewRoot();var source=BuildSource(root,6);
+        var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new NoDeviceRegistrar(),new GatedFirstRowVerifier(gate));
+        var ready=lab.StartLocal("self",source,true);
+        var started=lab.StartSimulation("self",ready.Id,new(){Concurrency=6,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=3600});
+        await Until(()=>lab.Get("self",started.Id).RowsFinished>=5,TimeSpan.FromSeconds(9));
+        Check(lab.Get("self",started.Id).RowsCommitted==0,"fixture must still wait for physical row one");
+        lab.Cancel("self",started.Id);
+        var ended=await Terminal(lab,started.Id);
+        Check(ended.State=="Cancelled","stop is terminal");
+        Check(ended.RowsCommitted==6,"returned rows two to six are persisted, row one is an explicit placeholder: "+ended.RowsCommitted);
+        Check(ended.RowsRecovered==1&&ended.Counts["Other"]==1&&ended.Counts["PasswordCorrect"]==5,"exactly one placeholder");
+        var rows=lab.Page("self",ended.Id,"all",1,100).Rows;
+        Check(rows.Count==6&&rows.Select(x=>x.LineNumber).OrderBy(x=>x).SequenceEqual(new long[]{1,2,3,4,5,6}),"all six rows are readable");
+        Check(rows.Single(x=>x.LineNumber==1).Reason.Contains("未返回结果"),"placeholder reason explains the missing result");
+        Check(ended.Error.Contains("1行未回传"),"terminal message states the placeholder count: "+ended.Error);
+    }
+
+    private static async Task BusinessText()
+    {
+        var root=NewRoot();var source=BuildSource(root,4);
+        var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new NoDeviceRegistrar(),new GatedFirstRowVerifier(gate,other:true));
+        var ready=lab.StartLocal("self",source,true);
+        var started=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false});
+        await Until(()=>lab.Get("self",started.Id).RowsFinished>=3,TimeSpan.FromSeconds(9));
+        var live=lab.Page("self",started.Id,"all",1,100);
+        Check(live.LiveCache,"live rows are the ones an operator sees while a task runs");
+        var row=live.Rows.Single(x=>x.LineNumber==2);
+        Check(row.BusinessCode=="EC:-23778","business code is preserved: "+row.BusinessCode);
+        Check(row.Ec==-23778,"structured EC is preserved");
+        Check(row.Stage==0,"stage init is preserved");
+        Check(row.Reason.Contains("-23778")&&row.Reason.Contains("Try again"),"server text stays visible: "+row.Reason);
+        Check(!row.Reason.Contains("软件错误"),"no generic replacement text: "+row.Reason);
+        Check(row.Reason.Contains("errors.txt"),"raw response pointer is appended");
+        gate.TrySetResult();
+        var done=await Terminal(lab,started.Id);
+        Check(done.State=="Completed"&&done.RowsCommitted==4,"task completes");
+        var durable=lab.Page("self",done.Id,"all",1,100).Rows.Single(x=>x.LineNumber==2);
+        Check(durable.Reason.Contains("-23778")&&durable.BusinessCode=="EC:-23778","durable row keeps code and text too");
+        var errors=Path.Combine(Path.Combine(root,"data"),done.ResultDirectory,"errors.txt");
+        Check(File.Exists(errors)&&(await File.ReadAllTextAsync(errors)).Contains("-23778"),"unrecognized code is still recorded in errors.txt");
+    }
+
+    private static async Task StartRowRecovery()
+    {
+        var root=NewRoot();var source=BuildSource(root,12);
+        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new NoDeviceRegistrar(),new HungRowVerifier(6));
+        var ready=lab.StartLocal("self",source,true);
+        var started=lab.StartSimulation("self",ready.Id,new(){StartRow=5,Concurrency=8,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=2});
+        var released=await Until(()=>lab.Get("self",started.Id).RowsCommitted>=8,TimeSpan.FromSeconds(9));
+        Check(released,"selected rows five to twelve commit past the hung sixth row");
+        var view=lab.Get("self",started.Id);
+        Check(view.RowsRecovered==1&&view.Counts["PasswordCorrect"]==7,"one placeholder among eight selected rows");
+        var rows=lab.Page("self",started.Id,"all",1,100).Rows;
+        var placeholder=rows.Single(x=>x.Status=="Other");
+        Check(placeholder.LineNumber==6,"placeholder is the physical sixth line: "+placeholder.LineNumber);
+        Check(placeholder.Account=="account6"&&placeholder.Password=="MockOnly6","start-row prelude is not misread: "+placeholder.Account+"/"+placeholder.Password);
+        Check(rows.Select(x=>x.LineNumber).OrderBy(x=>x).SequenceEqual(new long[]{5,6,7,8,9,10,11,12}),"only the selected range is indexed");
+        lab.Cancel("self",started.Id);
+        var ended=await Terminal(lab,started.Id);
+        Check(ended.State=="Cancelled"&&ended.RowsCommitted==8,"terminal prefix kept");
+    }
+
+    private static string NewRoot(){var dir=Path.Combine(Path.GetTempPath(),"ordered-commit-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);return dir;}
+    private static string BuildSource(string root,int rows){var path=Path.Combine(root,"fixture.txt");File.WriteAllLines(path,Enumerable.Range(1,rows).Select(i=>$"account{i}----MockOnly{i}"));return path;}
+    private static void Check(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
+    private static async Task<bool> Until(Func<bool> condition,TimeSpan budget)
+    {
+        var clock=Stopwatch.StartNew();
+        while(clock.Elapsed<budget){if(condition())return true;await Task.Delay(20);}
+        return condition();
+    }
+    private static async Task<DataFileView> Terminal(DataFileWorkspace lab,string id)
+    {
+        var clock=Stopwatch.StartNew();
+        while(clock.Elapsed<TimeSpan.FromSeconds(9)){var view=lab.Get("self",id);if(view.State!="Running")return view;await Task.Delay(20);}
+        throw new InvalidOperationException("task did not reach a terminal state");
+    }
+
+    private sealed class NoDeviceRegistrar:IDeviceRegistrar
+    {
+        public Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request,CancellationToken token)=>Task.FromResult(new RegisteredDevice("baseid-"+request.WorkerSlot,DateTimeOffset.UtcNow,null,"fixture","fixture"));
+        public Task RetireAsync(RegisteredDevice device,CancellationToken token)=>Task.CompletedTask;
+    }
+
+    /// <summary>One physical row never returns until the task is stopped: the ordered prefix must move on.</summary>
+    private sealed class HungRowVerifier(long hung):IAccountVerifier
+    {
+        public async Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
+        {
+            if(request.Record.LineNumber==hung)await Task.Delay(Timeout.Infinite,token);
+            return new(AccountOutcome.PasswordCorrect,false,new VerificationEvidence(200,"TEST_OK"));
+        }
+    }
+
+    /// <summary>Row one holds the commit prefix; row two can answer with an unknown Apple business code.</summary>
+    private sealed class GatedFirstRowVerifier(TaskCompletionSource gate,bool other=false):IAccountVerifier
+    {
+        public async Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
+        {
+            if(request.Record.LineNumber==1)await gate.Task.WaitAsync(token);
+            if(other&&request.Record.LineNumber==2)
+            {
+                var evidence=new VerificationEvidence(200,"EC:-23778","未执行","ec=-23778 This action could not be completed. Try again."){Stage=0,Ec=-23778};
+                var result=new AccountVerificationResult(AccountOutcome.Other,Evidence:evidence);
+                return result with{Evidence=SoftwareDiagnostics.Final(result)};
+            }
+            return new(AccountOutcome.PasswordCorrect,false,new VerificationEvidence(200,"TEST_OK"));
+        }
+    }
+}

@@ -44,7 +44,7 @@ internal sealed partial class LauncherForm
         if(fileExporting)return;
         var percent=view.ValidationStarted&&total>0?complete*100d/total:view.TotalBytes>0?view.BytesRead*100d/view.TotalBytes:view.State=="Completed"?100:0;
         runProgress.Value=(int)Math.Clamp(percent*10,0,1000);progressCaption.Text=view.ValidationStarted?$"{view.Name} · {FilePhaseText(view)} · {percent:N1}% · 已返回 {complete:N0} 行":$"{view.Name} · {FilePhaseText(view)} · 尚未读取账号行";
-        var liveCommit=view.State=="Running"?$" · 已入表{view.RowsCommitted:N0}/等待前序{view.ResultsAwaitingCommit:N0}":"";
+        var liveCommit=view.State=="Running"?$" · 已入表{view.RowsCommitted:N0}/等待前序{view.ResultsAwaitingCommit:N0}"+(view.RowsRecovered>0?$"/占位{view.RowsRecovered:N0}":""):view.RowsRecovered>0?$" · 其中{view.RowsRecovered:N0}行未回传结果（占位，可重跑）":"";
         var latest=view.LatestIssue.Length>0?(view.LatestIssueRow>0?$" · 最新异常第{view.LatestIssueRow:N0}行：{DisplayText(view.LatestIssue)}":$" · 最新异常：{DisplayText(view.LatestIssue)}"):"";
         var active=view.ActiveStages.Count==0?"":$" · 当前阶段 {string.Join(" / ",view.ActiveStages.Take(5).Select(item=>$"{DisplayText(item.Key)}:{item.Value}"))}";
         stageCaption.Text=view.ValidationStarted?$"累计平均速度（返回数÷验证耗时） · SRP {DisplayText(view.SrpBackend)} · 并发 {view.InFlight}/{view.Concurrency} · 设备准备{view.DeviceRegistering}/使用{view.DeviceLeased}/空闲{view.DeviceIdle}{active}{liveCommit} · 已跳过 {view.Counts.GetValueOrDefault("Skipped")} · 峰值 {view.PeakInFlight} · CPU {view.CpuAveragePercent:N2}% · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · 累计平均 {view.RowsPerSecond:N1}条/s{latest} · {DisplayText(view.Error)}":prepared?$"文件已登记；未预载账号。点击开始验证后由当前进程按 10 万行有界分片读取。":$"尚未开始验证 · 内存 {view.WorkingSetBytes/1048576d:N1}MiB · {DisplayText(view.Error)}";

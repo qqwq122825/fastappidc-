@@ -73,6 +73,9 @@ public sealed record DataFileView
     // Returned attempts can lead the durable source-ordered prefix while a task runs.
     public long RowsFinished { get; init; }
     public long ResultsAwaitingCommit { get; init; }
+    // Rows committed with an explicit "no business conclusion" placeholder because the row never
+    // returned a result (worker gone or past its per-row deadline). Never a password verdict.
+    public long RowsRecovered { get; init; }
     public long LatestIssueRow { get; init; }
     public string LatestIssue { get; init; } = "";
     // Complete lines admitted to the bounded task window, not header samples or results.
@@ -223,6 +226,9 @@ public sealed record FileSimulationRequest
     public bool UseProxyFlow { get; init; }
     // Legacy field name: each TCP/handshake/request gets a fresh budget, never the whole task.
     public int ProxyTimeoutSeconds { get; init; } = 15;
+    // 0 derives the per-row budget from the stage timeout, retries and device cooldown.
+    // A positive value is clamped to 1..3600s; finite offline fixtures use small values.
+    public int RowDeadlineSeconds { get; init; }
     public int ProxyRetryCount { get; init; }
     public int Concurrency { get; init; } = 2000;
     // Positive DelayMs is a fixed-delay compatibility option for finite offline fixtures.

@@ -72,7 +72,7 @@ public sealed partial class DataFileWorkspace
     }
     internal static string MockDetail(int code) => code switch
     {
-        1 => "代理连接/协商失败（历史记录归超时）", 2 => "代理连接超时", 3 => "空行（归其他）", 4 => "UTF-8错误（归其他）", 5 => "行过长（归其他）", 6 => "格式错误（归其他）", 7 => "随机模拟超时（历史记录）", 8 => "随机模拟其他", 9 => "代理池无可用入口（非超时）", 10 => "SOCKS5协商拒绝（非超时）", 11 => "代理连接失败（非超时）", 12 => "代理读写失败（非超时）", 14=>"代理连接超时（TCP连接）",15=>"代理连接超时（SOCKS5协商）",16=>"验证阶段超时", _ => ""
+        1 => "代理连接/协商失败（历史记录归超时）", 2 => "代理连接超时", 3 => "空行（归其他）", 4 => "UTF-8错误（归其他）", 5 => "行过长（归其他）", 6 => "格式错误（归其他）", 7 => "随机模拟超时（历史记录）", 8 => "随机模拟其他", 9 => "代理池无可用入口（非超时）", 10 => "SOCKS5协商拒绝（非超时）", 11 => "代理连接失败（非超时）", 12 => "代理读写失败（非超时）", 14=>"代理连接超时（TCP连接）",15=>"代理连接超时（SOCKS5协商）",16=>"验证阶段超时",17=>"结果未回传（工作线程已退出，未获得业务结论，可重跑该行）",18=>"超过单行时限未返回结果（未获得业务结论，可重跑该行）", _ => ""
     };
     private static string SafeTerminalMessage(Exception error)
     {
@@ -224,6 +224,12 @@ public sealed partial class DataFileWorkspace
             lock(sync)if(job.View.State=="Running")job.View=job.View with{ActiveStages=ActiveStageSnapshot()};
         };
         var counts = Categories.Select(_=>0L).ToArray();var liveCounts=Categories.Select(_=>0L).ToArray(); long handshakeAttempts = 0, handshakes = 0, devicePreparationFailures=0; long waitTicks = 0, waits = 0; var scheduledMin = int.MaxValue; var scheduledMax = 0; var inFlight = 0; var peak = 0; var reorderPeak = 0; var sha = "";
+        // Ordered commit accounting. Every claimed row must return exactly one result: otherwise the
+        // ordered prefix stops at that physical row and every later finished row stays unwritten.
+        var pendingRows=new System.Collections.Concurrent.ConcurrentDictionary<long,long>();long dequeuedRows=0,recoveredRows=0,commitHead=firstRow;
+        // A claimed row may legitimately spend a full retry budget plus a device cooldown.
+        var rowDeadlineSeconds=options.RowDeadlineSeconds>0?Math.Clamp(options.RowDeadlineSeconds,1,3600):Math.Clamp(options.ProxyTimeoutSeconds*(options.ProxyRetryCount+2)*2+options.DeviceCooldownSeconds+60,120,3600);
+        var rowDeadlineTicks=(long)(rowDeadlineSeconds*(double)Stopwatch.Frequency);
         var heapPeak = GC.GetTotalMemory(false); long wsPeak = 0; double cpuPeak = 0, lastCpu = initialCpu; long lastSample = 0;
         FileStream? records = null;FileStream? deviceIndex=null;FileStream? durationIndex=null;FileStream? srpComputeIndex=null;VerificationEvidenceStore? evidenceStore=null;SqliteResultStore? sqlResults=null; var categoryStreams = new List<FileStream>(); var lastCommit = 0L; var gateReleased = false;
         var rate=new CompletionRateWindow();using var rateStop=CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -279,7 +285,13 @@ public sealed partial class DataFileWorkspace
                     elapsedMs = baseElapsed + (long)clock.Elapsed.TotalMilliseconds,
                     rowsRead = Interlocked.Read(ref producedRows),
                     rowsFinished = Interlocked.Read(ref finishedRows),
+                    rowsDequeued = Interlocked.Read(ref dequeuedRows),
                     rowsCommitted = rows,
+                    rowsReturnedUncommitted = Math.Max(0, Interlocked.Read(ref finishedRows) - rows),
+                    rowsRecovered = Interlocked.Read(ref recoveredRows),
+                    rowCommitHead = Interlocked.Read(ref commitHead),
+                    resultPendingRows = pendingRows.Count,
+                    rowDeadlineSeconds,
                     inFlight = Volatile.Read(ref inFlight),
                     peakInFlight = Volatile.Read(ref peak),
                     proxyHandshakeAttempts = Interlocked.Read(ref handshakeAttempts),
@@ -310,7 +322,7 @@ public sealed partial class DataFileWorkspace
             lock (sync)
             {
                 var returned=state=="Running"?Math.Max(rows,Interlocked.Read(ref finishedRows)):rows;
-                job.View = job.View with { State = state,Paused=state=="Running"&&job.PauseSignal is not null, Error = error, BytesRead = committed, RowsCommitted = rows,RowsFinished=returned,ResultsAwaitingCommit=Math.Max(0,returned-rows), AccountSuccessRebuildFromRow=accountSuccess?.RebuildFromRow(rows)??rows+1, RowsRead=Math.Max(rows,Interlocked.Read(ref producedRows)), TotalRows = state == "Completed" ? rows : job.View.TotalRows,
+                job.View = job.View with { State = state,Paused=state=="Running"&&job.PauseSignal is not null, Error = error, BytesRead = committed, RowsCommitted = rows,RowsFinished=returned,ResultsAwaitingCommit=Math.Max(0,returned-rows),RowsRecovered=Interlocked.Read(ref recoveredRows), AccountSuccessRebuildFromRow=accountSuccess?.RebuildFromRow(rows)??rows+1, RowsRead=Math.Max(rows,Interlocked.Read(ref producedRows)), TotalRows = state == "Completed" ? rows : job.View.TotalRows,
                     Counts = Categories.Select((c, i) => (c, i)).ToDictionary(p => p.c, p => state=="Running"?Volatile.Read(ref liveCounts[p.i]):counts[p.i]), Sha256 = state == "Completed" ? sha : "",
                     ElapsedMs = (long)elapsed,ChecksumScope="FullSource", ReadMs = Interlocked.Read(ref readTicks) * 1000d / Stopwatch.Frequency,
                     ScanMs = Interlocked.Read(ref scanTicks) * 1000d / Stopwatch.Frequency, CommitMs = commitTicks * 1000d / Stopwatch.Frequency,
@@ -528,6 +540,7 @@ public sealed partial class DataFileWorkspace
                 if(previous is not null){job.LivePool!.Evict(previous);previous.Dispose();}
                 if(deleteDevice)held?.Delete();
             }
+            MockLine? claimed=null;
             try
             {
                 if(held is not null)
@@ -579,11 +592,14 @@ public sealed partial class DataFileWorkspace
                     await WaitForResumeAsync(job,token);
                     if(!input.Reader.TryRead(out var received))continue;
                     var item=received with{DeviceIndex=deviceCatalogId,DeviceUsed=held?.Used??0,DeviceLimit=held is null?0:options.DeviceMaxUses};var result=item.Status==0?item:item with{Status=11,Reason=(byte)(item.Status==6?6:item.Status+2)};var usedWorkerProxy=false;
+                    // Claim before publishing the dequeue watermark so the writer can always tell
+                    // "still being worked on" from "returned nothing and never will".
+                    claimed=item;pendingRows[item.Row]=Stopwatch.GetTimestamp();Interlocked.Increment(ref dequeuedRows);
                     if(item.Status==0)
                     {
-                        if(accountSuccess is not null&&item.AccountKey is { } key&&accountSuccess.FindSuccess(key) is var known&&known>0){await output.Writer.WriteAsync(Skip(item),token);continue;}
+                        if(accountSuccess is not null&&item.AccountKey is { } key&&accountSuccess.FindSuccess(key) is var known&&known>0){await output.Writer.WriteAsync(Skip(item),token);claimed=null;continue;}
                         await WaitForResumeAsync(job,token);
-                        if(accountSuccess is not null&&item.AccountKey is { } readyKey&&accountSuccess.FindSuccess(readyKey) is var readyLine&&readyLine>0){await output.Writer.WriteAsync(Skip(item),token);continue;}
+                        if(accountSuccess is not null&&item.AccountKey is { } readyKey&&accountSuccess.FindSuccess(readyKey) is var readyLine&&readyLine>0){await output.Writer.WriteAsync(Skip(item),token);claimed=null;continue;}
                         item=item with{DeviceIndex=deviceCatalogId,DeviceUsed=held?.Used??0,DeviceLimit=held is null?0:options.DeviceMaxUses};
                         var active=Interlocked.Increment(ref inFlight);int old;do{old=Volatile.Read(ref peak);if(old>=active)break;}while(Interlocked.CompareExchange(ref peak,active,old)!=old);
                         try
@@ -674,9 +690,19 @@ public sealed partial class DataFileWorkspace
                         }
                         finally{Interlocked.Decrement(ref inFlight);}
                     }
-                    await output.Writer.WriteAsync(result,token);
+                    await output.Writer.WriteAsync(result,token);claimed=null;
                     if(usedWorkerProxy&&workerProxy is not null&&++workerProxyUses>=options.ProxyMaxUses)rotateWorkerProxy=true;
                 }
+            }
+            catch(Exception error)when(claimed is { } lost&&!token.IsCancellationRequested)
+            {
+                if(error is RequestStageTimeoutException stageTimeout)Interlocked.CompareExchange(ref registrationTimeout,stageTimeout,null);
+                // A claimed row must always return exactly one result. Publish an explicit
+                // "no business conclusion" row before the supervisor restarts this slot; a silently
+                // dropped row would block the ordered commit prefix for every later row.
+                var fallback=lost with{Status=11,Reason=17,Evidence=new VerificationEvidence(null,"ROW_NOT_RETURNED","未执行","第"+lost.Row+"行处理中断（"+RequestStageRunner.SafeReason(error)+"），未获得业务结论；可重跑该行。"){SoftwareError=new(){Category="Internal",ErrorType="ROW_NOT_RETURNED",Reason="第"+lost.Row+"行处理中断（"+RequestStageRunner.SafeReason(error)+"），未获得业务结论。"}}};
+                try{await output.Writer.WriteAsync(fallback,CancellationToken.None);}catch{}
+                throw;
             }
             catch(RequestStageTimeoutException timeout)when(!token.IsCancellationRequested)
             {
@@ -732,64 +758,186 @@ public sealed partial class DataFileWorkspace
         }
         async Task WriteResults()
         {
-            try
-            {
             using var resultSource=new FileStream(job.SourcePath,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.SequentialScan);
             var credentialBytes=new byte[MaximumLineBytes];var credentialUtf8=new UTF8Encoding(false,true);
             var waiting = new Dictionary<long, MockLine>(); var record = new byte[32]; var index = new byte[8];var deviceBytes=new byte[12];var nextPhysicalRow=firstRow;
-                await foreach (var result in output.Reader.ReadAllAsync())
+            long lastOffset=0,lastSpan=0;var previouslyPaused=false;
+            // One committed row: ordered binary index plus the optional SQLite/evidence sidecars.
+            void WriteRow(MockLine item)
+            {
+                BinaryPrimitives.WriteInt64LittleEndian(record, item.Offset); BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(8), item.Length); BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(16), item.Span); record[24] = (byte)item.Status; record[25] = item.Reason;
+                if(sqlResults is not null)
                 {
-                    var returned=Interlocked.Increment(ref finishedRows);
-                    Interlocked.Increment(ref liveCounts[result.Status]);
-                    var issue=result.Status is 10 or 11
-                        ?Categories[result.Status]+"："+(result.Evidence?.SoftwareError is not null?"软件错误，脱敏详情见 errors.txt":SoftwareDiagnostics.Redact(result.Evidence?.Reason??MockDetail(result.Reason),256))
-                        :"";
-                    lock(sync)if(job.View.State=="Running")
+                    AccountCredentials? credentials=null;
+                    try
                     {
-                        job.LiveResults.Enqueue(result);while(job.LiveResults.Count>LiveResultCapacity)job.LiveResults.Dequeue();
-                        if(!job.LiveByCategory.TryGetValue(result.Status,out var categoryCache))job.LiveByCategory[result.Status]=categoryCache=new();
-                        categoryCache.Enqueue(result);while(categoryCache.Count>LiveResultCapacity)categoryCache.Dequeue();
-                        job.View=job.View with
-                        {
-                            RowsFinished=returned,
-                            ResultsAwaitingCommit=Math.Max(0,returned-rows),
-                            Counts=Categories.Select((c,i)=>(c,i)).ToDictionary(p=>p.c,p=>Volatile.Read(ref liveCounts[p.i])),
-                            LatestIssueRow=issue.Length==0?job.View.LatestIssueRow:result.Row,
-                            LatestIssue=issue.Length==0?job.View.LatestIssue:issue
-                        };
+                        if(item.Length is <=0 or >MaximumLineBytes)throw new FormatException("Account line size invalid.");
+                        resultSource.Position=item.Offset;var length=(int)item.Length;resultSource.ReadExactly(credentialBytes.AsSpan(0,length));
+                        var bom=item.Row==1&&credentialBytes.AsSpan(0,length).StartsWith(new byte[]{239,187,191})?3:0;
+                        if(!AccountPasswordFormat.TrySplit(credentialBytes.AsSpan(bom,length-bom),out var separator,out var delimiter))throw new FormatException("Account delimiter invalid.");
+                        credentials=new(credentialUtf8.GetString(credentialBytes,bom,separator),credentialUtf8.GetString(credentialBytes,bom+separator+delimiter,length-bom-separator-delimiter));
                     }
-                    await WaitForResumeAsync(job,token);
-                    waiting.Add(result.Row, result); reorderPeak = Math.Max(reorderPeak, waiting.Count);
-                    while (waiting.Remove(nextPhysicalRow, out var item))
+                    catch(Exception e)when(e is FormatException or System.Text.DecoderFallbackException){ }
+                    sqlResults.Append(item.Row,credentials,Categories[item.Status],item.Offset,item.Length,item.Evidence,item.TimeoutCount,(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),item.SrpComputeMicroseconds,item.DeviceUsed,item.DeviceLimit,item.Reason,item.ProxyIndex,item.DeviceIndex);
+                }
+                evidenceStore?.Append(item.Evidence);
+                if(durationIndex is not null){BinaryPrimitives.WriteInt32LittleEndian(index,(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue));durationIndex.Write(index.AsSpan(0,4));}
+                if(srpComputeIndex is not null){BinaryPrimitives.WriteInt32LittleEndian(index,item.SrpComputeMicroseconds);srpComputeIndex.Write(index.AsSpan(0,4));}
+                record[26]=options.UseProxyFlow?(byte)2:(byte)0;record[27]=(byte)Math.Clamp(item.TimeoutCount,0,byte.MaxValue);BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(28),item.ProxyIndex);
+                if(deviceIndex is not null){BinaryPrimitives.WriteInt32LittleEndian(deviceBytes,item.DeviceIndex);BinaryPrimitives.WriteInt32LittleEndian(deviceBytes.AsSpan(4),item.DeviceUsed);BinaryPrimitives.WriteInt32LittleEndian(deviceBytes.AsSpan(8),item.DeviceLimit);deviceIndex.Write(deviceBytes);}
+                records!.Write(record); BinaryPrimitives.WriteInt64LittleEndian(index, rows); categoryStreams[item.Status].Write(index);
+                rows++;nextPhysicalRow++;counts[item.Status]++; committed = item.Offset + item.Span; window.Release();
+                lastOffset=item.Offset;lastSpan=item.Span;pendingRows.TryRemove(item.Row,out _);Interlocked.Exchange(ref commitHead,nextPhysicalRow);
+            }
+            void Drain(){while(waiting.Remove(nextPhysicalRow,out var item))WriteRow(item);}
+            // Exact byte range of one source row, resolved on demand instead of keeping per-row
+            // offsets in memory. Only used for rows that never returned their own result.
+            bool TryLocate(long row,out long offset,out long length,out long span)
+            {
+                offset=0;length=0;span=0;if(row<firstRow)return false;
+                // lastOffset+lastSpan is the first byte of nextPhysicalRow, so the scan starts there and
+                // counts physical rows from it. Before the first commit the scan starts at the file head.
+                long current=1,start=0;
+                if(nextPhysicalRow>firstRow)
+                {
+                    current=nextPhysicalRow;start=lastOffset+lastSpan;
+                    if(row<current)return false;
+                }
+                try
+                {
+                    using var scan=new FileStream(job.SourcePath,FileMode.Open,FileAccess.Read,FileShare.Read,32768,FileOptions.SequentialScan);
+                    scan.Position=start;var buffer=new byte[32768];var at=0;var count=0;var position=start;
+                    int NextByte(){if(at==count){count=scan.Read(buffer,0,buffer.Length);at=0;if(count<=0)return -1;}return buffer[at++];}
+                    var target=current==row?start:-1L;
+                    while(true)
                     {
-                        BinaryPrimitives.WriteInt64LittleEndian(record, item.Offset); BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(8), item.Length); BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(16), item.Span); record[24] = (byte)item.Status; record[25] = item.Reason;
-                        if(sqlResults is not null)
+                        var value=NextByte();
+                        if(value<0)
                         {
-                            AccountCredentials? credentials=null;
-                            try
-                            {
-                                if(item.Length is <=0 or >MaximumLineBytes)throw new FormatException("Account line size invalid.");
-                                resultSource.Position=item.Offset;var length=(int)item.Length;resultSource.ReadExactly(credentialBytes.AsSpan(0,length));
-                                var bom=item.Row==1&&credentialBytes.AsSpan(0,length).StartsWith(new byte[]{239,187,191})?3:0;
-                                if(!AccountPasswordFormat.TrySplit(credentialBytes.AsSpan(bom,length-bom),out var separator,out var delimiter))throw new FormatException("Account delimiter invalid.");
-                                credentials=new(credentialUtf8.GetString(credentialBytes,bom,separator),credentialUtf8.GetString(credentialBytes,bom+separator+delimiter,length-bom-separator-delimiter));
-                            }
-                            catch(Exception e)when(e is FormatException or System.Text.DecoderFallbackException){ }
-                            sqlResults.Append(item.Row,credentials,Categories[item.Status],item.Offset,item.Length,item.Evidence,item.TimeoutCount,(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),item.SrpComputeMicroseconds,item.DeviceUsed,item.DeviceLimit,item.Reason,item.ProxyIndex,item.DeviceIndex);
+                            if(target<0)return false;
+                            offset=target;length=position-target;span=length;return true;
                         }
-                        evidenceStore?.Append(item.Evidence);
-                        if(durationIndex is not null){BinaryPrimitives.WriteInt32LittleEndian(index,(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue));durationIndex.Write(index.AsSpan(0,4));}
-                        if(srpComputeIndex is not null){BinaryPrimitives.WriteInt32LittleEndian(index,item.SrpComputeMicroseconds);srpComputeIndex.Write(index.AsSpan(0,4));}
-                        record[26]=options.UseProxyFlow?(byte)2:(byte)0;record[27]=(byte)Math.Clamp(item.TimeoutCount,0,byte.MaxValue);BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(28),item.ProxyIndex);
-                        if(deviceIndex is not null){BinaryPrimitives.WriteInt32LittleEndian(deviceBytes,item.DeviceIndex);BinaryPrimitives.WriteInt32LittleEndian(deviceBytes.AsSpan(4),item.DeviceUsed);BinaryPrimitives.WriteInt32LittleEndian(deviceBytes.AsSpan(8),item.DeviceLimit);deviceIndex.Write(deviceBytes);}
-                        records!.Write(record); BinaryPrimitives.WriteInt64LittleEndian(index, rows); categoryStreams[item.Status].Write(index);
-                        rows++;nextPhysicalRow++;counts[item.Status]++; committed = item.Offset + item.Span; window.Release();
+                        position++;
+                        if(value is not (13 or 10))continue;
+                        var delimiter=1;
+                        if(value==13){var peek=NextByte();if(peek==10){delimiter=2;position++;}else if(peek>=0)at--;}
+                        if(target>=0){offset=target;length=position-delimiter-target;span=position-target;return length>=0;}
+                        current++;target=current==row?position:-1;
                     }
-                    lock(sync)if(job.View.State=="Running")job.View=job.View with{ResultsAwaitingCommit=Math.Max(0,Interlocked.Read(ref finishedRows)-rows)};
-                    if (clock.ElapsedMilliseconds - lastCommit >= 500) Commit("Running");
+                }
+                catch(IOException){return false;}
+            }
+            // Publish one explicit "no business conclusion" row so the ordered prefix can advance.
+            bool PublishUnreturned(long row,byte reason,string detail)
+            {
+                if(!TryLocate(row,out var offset,out var length,out var span))return false;
+                var placeholder=new MockLine(row,offset,length,span,Array.IndexOf(Categories,"Other"),reason,Evidence:new VerificationEvidence(null,"ROW_NOT_RETURNED","未执行",detail){SoftwareError=new(){Category="Internal",ErrorType="ROW_NOT_RETURNED",Reason=detail}});
+                WriteRow(placeholder);
+                Interlocked.Increment(ref recoveredRows);
+                // The operator must see the placeholder move through the same counters as a real result.
+                PublishLive(placeholder);
+                return true;
+            }
+            bool RecoverHead(bool terminal)
+            {
+                var head=nextPhysicalRow;
+                if(head>=firstRow+Interlocked.Read(ref dequeuedRows))return false;   // not claimed yet: nothing to recover
+                if(waiting.ContainsKey(head))return false;                            // already returned, commits next
+                var claimed=pendingRows.TryGetValue(head,out var claimedAt);
+                if(!terminal&&claimed&&Stopwatch.GetTimestamp()-claimedAt<rowDeadlineTicks)return false;
+                var detail=claimed
+                    ?"第"+head+"行超过"+rowDeadlineSeconds+"秒仍未返回结果，未获得业务结论；已按占位提交，可重跑该行。"
+                    :"第"+head+"行结果未回传（处理该行的工作线程已退出），未获得业务结论；已按占位提交，可重跑该行。";
+                if(!PublishUnreturned(head,(byte)(claimed?18:17),detail))return false;
+                Drain();
+                lock(sync)if(job.View.State=="Running")job.View=job.View with{LatestIssueRow=head,LatestIssue="第"+head+"行结果未回传，已按“未获得业务结论”占位提交；后续结果继续入库，可重跑该行。"};
+                return true;
+            }
+            // Bounded live view for operators, in the same accounting the durable prefix uses.
+            void PublishLive(MockLine result)
+            {
+                var returned=Interlocked.Increment(ref finishedRows);
+                Interlocked.Increment(ref liveCounts[result.Status]);
+                var issue=result.Status is 10 or 11
+                    ?Categories[result.Status]+"："+DisplayReason(result.Evidence,result.Reason,result.Evidence?.SoftwareError is null?"":"原始响应见 errors.txt")
+                    :"";
+                lock(sync)if(job.View.State=="Running")
+                {
+                    job.LiveResults.Enqueue(result);while(job.LiveResults.Count>LiveResultCapacity)job.LiveResults.Dequeue();
+                    if(!job.LiveByCategory.TryGetValue(result.Status,out var categoryCache))job.LiveByCategory[result.Status]=categoryCache=new();
+                    categoryCache.Enqueue(result);while(categoryCache.Count>LiveResultCapacity)categoryCache.Dequeue();
+                    job.View=job.View with
+                    {
+                        RowsFinished=returned,
+                        ResultsAwaitingCommit=Math.Max(0,returned-rows),
+                        Counts=Categories.Select((c,i)=>(c,i)).ToDictionary(p=>p.c,p=>Volatile.Read(ref liveCounts[p.i])),
+                        LatestIssueRow=issue.Length==0?job.View.LatestIssueRow:result.Row,
+                        LatestIssue=issue.Length==0?job.View.LatestIssue:issue
+                    };
                 }
             }
-            catch { failure.Cancel(); throw; }
+            async Task ProcessAsync(MockLine result,bool terminal)
+            {
+                if(result.Row<nextPhysicalRow)return;                       // recovered row: its late result is redundant
+                if(!waiting.TryAdd(result.Row,result))return;                // exactly one result per physical row
+                reorderPeak=Math.Max(reorderPeak,waiting.Count);
+                PublishLive(result);
+                if(!terminal)await WaitForResumeAsync(job,token);
+                Drain();
+                lock(sync)if(job.View.State=="Running")job.View=job.View with{ResultsAwaitingCommit=Math.Max(0,Interlocked.Read(ref finishedRows)-rows)};
+            }
+            // Terminal backfill: everything already returned is persisted, and rows the task claimed
+            // but never answered get one explicit placeholder instead of blocking the whole tail.
+            void FlushWaiting()
+            {
+                if(waiting.Count==0)return;
+                var highest=waiting.Keys.Max();
+                while(nextPhysicalRow<=highest)
+                {
+                    if(waiting.Remove(nextPhysicalRow,out var given)){WriteRow(given);continue;}
+                    if(!PublishUnreturned(nextPhysicalRow,17,"第"+nextPhysicalRow+"行在任务结束前未返回结果，未获得业务结论；已按占位提交，可重跑该行。"))break;
+                }
+                Interlocked.Exchange(ref commitHead,nextPhysicalRow);
+            }
+            try
+            {
+                var nextWatchdogMs=1000L;
+                while(true)
+                {
+                    // Drain first: a flowing channel must never cost a timer allocation.
+                    var processed=false;
+                    while(output.Reader.TryRead(out var ready)){processed=true;await ProcessAsync(ready,false);}
+                    var dueMs=nextWatchdogMs-clock.ElapsedMilliseconds;
+                    if(dueMs<=0)
+                    {
+                        // Bounded watchdog. Results may keep arriving behind one stuck row, so the check
+                        // runs on the clock instead of waiting for a quiet gap that may never come.
+                        nextWatchdogMs=clock.ElapsedMilliseconds+1000;
+                        var paused=job.PauseSignal is not null;
+                        if(previouslyPaused&&!paused)foreach(var row in pendingRows.Keys)pendingRows[row]=Stopwatch.GetTimestamp();
+                        previouslyPaused=paused;
+                        if(!paused)
+                        {
+                            for(var i=0;i<256&&RecoverHead(false);i++){ }
+                            if(clock.ElapsedMilliseconds-lastCommit>=500)Commit("Running");
+                        }
+                        continue;
+                    }
+                    if(processed){if(clock.ElapsedMilliseconds-lastCommit>=500)Commit("Running");continue;}
+                    var reading=output.Reader.WaitToReadAsync(token).AsTask();
+                    if(await Task.WhenAny(reading,Task.Delay((int)Math.Min(dueMs,1000),token))!=reading)continue;
+                    if(!await reading)break;
+                }
+                FlushWaiting();
+            }
+            catch(OperationCanceledException)
+            {
+                // Stop is a terminal request, not a reason to drop results that already returned.
+                while(output.Reader.TryRead(out var result))await ProcessAsync(result,true);
+                FlushWaiting();
+                throw;
+            }
+            catch{failure.Cancel();throw;}
         }
         try
         {
@@ -831,7 +979,11 @@ public sealed partial class DataFileWorkspace
                 var cancelled=job.Cancellation.IsCancellationRequested;
                 var cause=(Exception?)registrationTimeout??proxyPreparationFailure??error;
                 if(!cancelled)sqlResults?.LogTaskFailure(cause);
-                Commit(cancelled?"Cancelled":"Failed",cancelled?"本地模拟已取消；仅连续已提交前缀可导出。":DescribeSimulationFailure(cause),cause);
+                var recovered=Interlocked.Read(ref recoveredRows);
+                var terminal=cancelled
+                    ?(recovered>0?"任务已按停止终止；已返回结果与占位行均已入库，其中"+recovered+"行未回传结果（未获得业务结论），可按行号重跑。":"任务已按停止终止；已返回结果均已入库。")
+                    :DescribeSimulationFailure(cause);
+                Commit(cancelled?"Cancelled":"Failed",terminal,cause);
             }
             catch { lock (sync) job.View = job.View with { State = "Failed", Error = "结果或检查点写入失败；请检查磁盘。" }; }
         }

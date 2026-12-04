@@ -513,6 +513,7 @@ tests.AddRange(TimeoutRecoveryTests.Cases());
 tests.AddRange(BugfixRegressionTests.Cases());
 tests.AddRange(DeviceInventoryTests.Cases());
 tests.AddRange(ProxyArchitectureTests.Cases());
+tests.AddRange(OrderedCommitTests.Cases());
 Console.WriteLine("Node offline tests; scheduler peaks below are fixture observations, NOT Google/network acceptance.");
 foreach (var (name, run) in tests)
 {
