@@ -250,7 +250,7 @@ var tests = new List<(string Name, Func<Task> Run)>
             var ready=lab.StartLocal("large",largePath,true);Equal(0L,ready.RowsRead??0,"large file is not preloaded");Equal(0L,ready.TotalRows,"large total remains unknown");await Task.Delay(100);Equal(0L,lab.Get("large",ready.Id).RowsRead??0,"large file has no background reader");
             var running=lab.StartSimulation("large",ready.Id,new(){Concurrency=2000,DelayMs=1,ValidateRowFormat=false});
             True(running.ValidationStarted,"validation owns the first read");Equal(100_000,running.QueueCapacity,"single process uses a bounded100k shard queue");
-            var completed=await WaitFile(lab,"large",running.Id);Equal("Completed",completed.State,"large validation completion");Equal((long)largeRows,completed.RowsCommitted,"validation continues beyond first100k shard");Equal((long)largeRows,completed.TotalRows,"validation publishes exact EOF total");
+            var sqlBulkClock=Stopwatch.StartNew();var completed=await WaitFile(lab,"large",running.Id,60);Console.WriteLine($"SQLITE_BULK rows={largeRows} elapsedMs={sqlBulkClock.ElapsedMilliseconds} budgetSeconds=60 sourceBytes={new FileInfo(largePath).Length}");Equal("Completed",completed.State,"large validation completion");Equal((long)largeRows,completed.RowsCommitted,"validation continues beyond first100k shard");Equal((long)largeRows,completed.TotalRows,"validation publishes exact EOF total");
             var tail=lab.Page("large",completed.Id,"all",(largeRows-1)/100+1,100).Rows;Equal(5,tail.Count,"rows beyond100k are indexed");Equal((long)largeRows,tail[^1].LineNumber,"last physical row retained");
         }
         True((await File.ReadAllBytesAsync(path)).SequenceEqual(bytes),"original never changed");
@@ -509,7 +509,10 @@ foreach (var (name, run) in tests)
     var clock = Stopwatch.StartNew();
     try
     {
-        await run().WaitAsync(TimeSpan.FromSeconds(15));
+        // The300k-row fixture now includes durable SQLite credentials/results, not only RAM/binary indexes.
+        // Keep all other fixture budgets unchanged; record the bulk duration rather than assuming SSD speed.
+        var budget=name=="File registration does not preload; validation starts the bounded100k reader"?90:15;
+        await run().WaitAsync(TimeSpan.FromSeconds(budget));
         Console.WriteLine($"PASS {name} ({clock.ElapsedMilliseconds}ms)");
     }
     catch (Exception error)
@@ -550,10 +553,10 @@ static async Task<RunSnapshot> WaitFor(RunCoordinator coordinator, Func<RunSnaps
     }
     throw new TimeoutException("Coordinator did not reach expected state: " + System.Text.Json.JsonSerializer.Serialize(coordinator.Snapshot()));
 }
-static async Task<DataFileView> WaitFile(DataFileWorkspace lab, string owner, string id)
+static async Task<DataFileView> WaitFile(DataFileWorkspace lab, string owner, string id,int timeoutSeconds=20)
 {
     var deadline = Stopwatch.StartNew();
-    while (deadline.Elapsed < TimeSpan.FromSeconds(20))
+    while (deadline.Elapsed < TimeSpan.FromSeconds(timeoutSeconds))
     {
         var view = lab.Get(owner, id);
         if (view.State != "Running") return view;
