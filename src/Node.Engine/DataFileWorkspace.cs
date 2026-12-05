@@ -304,7 +304,7 @@ public sealed partial class DataFileWorkspace : IDisposable
     internal static string AppleRawReason(VerificationEvidence? evidence,string status)
     {
         if(evidence?.SoftwareError is not {Category:"Protocol"} error||
-           status!="Other"&&error.ErrorType!=Node.Engine.Apple.AppleVerdict.TransientRetryCode)return "";
+           status!="Other"&&!Node.Engine.Apple.AppleVerdict.IsRetryCode(error.ErrorType))return "";
         var raw=error.RawError.Length>0?error.RawError:error.Reason;
         return SoftwareDiagnostics.Redact(raw,2048).Trim();
     }

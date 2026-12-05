@@ -15,6 +15,11 @@ public static class AppleVerdict
     public const string TryAgainReason = "This action could not be completed. Try again.";
     public const long TransientRetryEc = -332000;
     public const string TransientRetryCode = "EC:-332000";
+    public const long UnavailableRetryEc = -3000303;
+    public const string UnavailableRetryCode = "EC:-3000303";
+
+    public static bool IsRetryCode(string? code)
+        => code is TryAgainCode or TransientRetryCode or UnavailableRetryCode;
 
     public static (AccountOutcome Outcome, string Code, string Detail) Classify(long? ec, string? message)
     {
@@ -25,6 +30,8 @@ public static class AppleVerdict
         if (ec == 0) return (AccountOutcome.PasswordCorrect, "EC:0", "");
         if (ec == TransientRetryEc)
             return (AccountOutcome.Timeout, TransientRetryCode, "Apple 临时未完成请求（EC:-332000），按当前重试配置重新验证。");
+        if (ec == UnavailableRetryEc)
+            return (AccountOutcome.Timeout, UnavailableRetryCode, "Apple 临时未完成请求（EC:-3000303），按当前重试配置重新验证。");
         if (em.Contains("the account does not exist", StringComparison.Ordinal)) return (AccountOutcome.NotExists, Code(ec), Text(message));
         if (em.Contains("your account information was entered incorrectly", StringComparison.Ordinal)) return (AccountOutcome.NotExists, Code(ec), Text(message));
         if (em.Contains("password was entered incorrectly", StringComparison.Ordinal) ||

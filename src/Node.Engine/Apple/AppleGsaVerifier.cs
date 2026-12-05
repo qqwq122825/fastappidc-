@@ -317,7 +317,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
     {
         var reason = detail.Length > 0 ? detail : AppleVerdict.Text(appleMessage);
         var evidence=new VerificationEvidence(status,AppleVerdict.Text(code,200),Reason:AppleVerdict.Text(reason));
-        if(outcome==AccountOutcome.Other||code is AppleVerdict.TryAgainCode or AppleVerdict.TransientRetryCode)evidence=evidence with{SoftwareError=new(){Category="Protocol",ErrorType=code,Reason=reason,RawError=appleMessage??reason}};
-        return new AccountVerificationResult(outcome,Evidence:evidence,Retryable:code is AppleVerdict.TryAgainCode or AppleVerdict.TransientRetryCode);
+        if(outcome==AccountOutcome.Other||AppleVerdict.IsRetryCode(code))evidence=evidence with{SoftwareError=new(){Category="Protocol",ErrorType=code,Reason=reason,RawError=appleMessage??reason}};
+        return new AccountVerificationResult(outcome,Evidence:evidence,Retryable:AppleVerdict.IsRetryCode(code));
     }
 }

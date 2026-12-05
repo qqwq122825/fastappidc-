@@ -17,6 +17,7 @@ internal static class TimeoutRecoveryTests
         yield return ("Final timeout in debug mode never reads a disposed proxy lease",FinalTimeout);
         yield return ("Configured retry budget is really spent on an Apple business timeout and shown on the row",RetryBudgetSpent);
         yield return ("EC:-332000 spends the current retry budget and preserves Apple's raw reason",Ec332000RetryBudget);
+        yield return ("EC:-3000303 spends the current retry budget and preserves Apple's raw reason",Ec3000303RetryBudget);
     }
 
     private static async Task MultiIpModeKeepsBusinessRetry()
@@ -103,17 +104,23 @@ internal static class TimeoutRecoveryTests
     }
 
     private static async Task Ec332000RetryBudget()
+        =>await TransientEcRetryBudget(-332000,AppleVerdict.TransientRetryCode);
+
+    private static async Task Ec3000303RetryBudget()
+        =>await TransientEcRetryBudget(-3000303,AppleVerdict.UnavailableRetryCode);
+
+    private static async Task TransientEcRetryBudget(long ec,string expectedCode)
     {
-        var root=Path.Combine(Path.GetTempPath(),"ec332000-retry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        var root=Path.Combine(Path.GetTempPath(),"transient-ec-retry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         var source=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly");
-        var verifier=new Ec332000Verifier();using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new Registrar(),verifier);
+        var verifier=new TransientEcVerifier(ec);using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new Registrar(),verifier);
         var ready=lab.StartLocal("self",source,true);
         var running=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ProxyRetryCount=3,ValidateRowFormat=false});
         var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
-        Check(verifier.Calls==4,"EC:-332000 must spend first attempt plus three retries: "+verifier.Calls);
-        Check(row.Status=="Timeout"&&row.BusinessCode==AppleVerdict.TransientRetryCode,"final EC:-332000 remains an explicit timeout result");
-        Check(row.TimeoutCount==3&&done.BusinessTimeouts==4,"EC:-332000 retry counters are not lost");
-        Check(row.AppleRawReason=="Error Description not available","Apple's raw EC:-332000 reason must remain visible: "+row.AppleRawReason);
+        Check(verifier.Calls==4,$"EC:{ec} must spend first attempt plus three retries: "+verifier.Calls);
+        Check(row.Status=="Timeout"&&row.BusinessCode==expectedCode,$"final EC:{ec} remains an explicit timeout result");
+        Check(row.TimeoutCount==3&&done.BusinessTimeouts==4,$"EC:{ec} retry counters are not lost");
+        Check(row.AppleRawReason=="Error Description not available",$"Apple's raw EC:{ec} reason must remain visible: "+row.AppleRawReason);
     }
 
     private static async Task FinalTimeout()
@@ -173,14 +180,14 @@ internal static class TimeoutRecoveryTests
             return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,Evidence:evidence,Retryable:true));
         }
     }
-    private sealed class Ec332000Verifier:IAccountVerifier
+    private sealed class TransientEcVerifier(long ec):IAccountVerifier
     {
         public int Calls;
         public Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
         {
-            Interlocked.Increment(ref Calls);var verdict=AppleVerdict.Classify(-332000,"Error Description not available");
+            Interlocked.Increment(ref Calls);var verdict=AppleVerdict.Classify(ec,"Error Description not available");
             var evidence=new VerificationEvidence(200,verdict.Code,"未执行",verdict.Detail)
-            {Ec=-332000,Stage=0,SoftwareError=new(){Category="Protocol",ErrorType=verdict.Code,Reason=verdict.Detail,RawError="Error Description not available"}};
+            {Ec=ec,Stage=0,SoftwareError=new(){Category="Protocol",ErrorType=verdict.Code,Reason=verdict.Detail,RawError="Error Description not available"}};
             return Task.FromResult(new AccountVerificationResult(verdict.Outcome,Evidence:evidence,Retryable:true));
         }
     }

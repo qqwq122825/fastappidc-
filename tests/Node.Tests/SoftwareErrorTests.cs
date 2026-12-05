@@ -90,7 +90,7 @@ internal static class SoftwareErrorTests
             if(line==1)return Task.FromResult(new AccountVerificationResult(AccountOutcome.PasswordCorrect,Evidence:new(200,"EC:0"){Stage=1,Ec=0,Hsc="0",Au=""}));
             if(line==2)return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,Evidence:new(503,"NET_SERVER",Reason:"HTTP 503 synthetic software error"){Stage=0}));
             if(line==3){var error=new IOException("Synthetic-Pass-3 token=SecretToken cookie=SecretCookie "+string.Concat(Enumerable.Repeat(@"C:\fixture\reason\",400)),new Win32Exception(5,"access denied"));return Task.FromResult(new AccountVerificationResult(AccountOutcome.Other,Evidence:SoftwareDiagnostics.FromException(error,1)));}
-            if(line==5)return Task.FromResult(new AccountVerificationResult(AccountOutcome.Other,Evidence:new VerificationEvidence(200,"EC:-3000303",Reason:"归纳原因"){Stage=0,SoftwareError=new(){Category="Protocol",ErrorType="EC:-3000303",Reason="归纳原因",RawError="真实苹果原因 fixture5@example.test Synthetic-Pass-5"}}));
+            if(line==5)return Task.FromResult(new AccountVerificationResult(AccountOutcome.Other,Evidence:new VerificationEvidence(200,"EC:-22421",Reason:"归纳原因"){Stage=0,SoftwareError=new(){Category="Protocol",ErrorType="EC:-22421",Reason="归纳原因",RawError="真实苹果原因 fixture5@example.test Synthetic-Pass-5"}}));
             return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,Evidence:SoftwareDiagnostics.FromException(new TimeoutException(),0)));
         }
     }
