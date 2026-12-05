@@ -17,17 +17,18 @@ internal static class SoftwareErrorTests
             {
                 foreach(var debug in new[]{false,true})
                 {
-                    var source=Path.Combine(root,"fixture.txt");await File.WriteAllLinesAsync(source,Enumerable.Range(1,4).Select(i=>$"fixture{i}@example.test----Synthetic-Pass-{i}"));
+                    var source=Path.Combine(root,"fixture.txt");await File.WriteAllLinesAsync(source,Enumerable.Range(1,5).Select(i=>$"fixture{i}@example.test----Synthetic-Pass-{i}"));
                     var data=Path.Combine(root,debug?"debug":"normal");string id;string folder;
                     using(var lab=new DataFileWorkspace(data,accountVerifier:new FixtureVerifier()))
                     {
                         var ready=lab.StartLocal("self",source,true);var job=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=2,ValidateRowFormat=false,DebugMode=debug,ProxyRetryCount=0}).Id);id=job.Id;folder=Path.Combine(data,job.ResultDirectory);
-                        Check(job.State=="Completed"&&job.RowsCommitted==4&&job.SqliteResultsVersion==1,"SQL completed");
+                        Check(job.State=="Completed"&&job.RowsCommitted==5&&job.SqliteResultsVersion==1,"SQL completed");
                         var rows=lab.Page("self",id,"all",1,100).Rows;
                         Check(rows[0].Stage==1&&rows[0].Account=="fixture1@example.test"&&rows[0].Password=="Synthetic-Pass-1"&&rows[0].SoftwareError is null,"business stored, no software error");
                         Check(rows[1] is {Stage:0,HttpStatus:503,TimeoutCount:0,SoftwareError:null}&&rows[1].Reason.Contains("HTTP 503"),"normal 503 stays on the result and is not a fatal log");
                         Check(rows[2].SoftwareError is null&&rows[2].Reason.Length>0&&!rows[2].Reason.Contains("Synthetic-Pass-3"),"recoverable IO reason stays redacted on the result without a fatal log");
                         Check(rows[3].TimeoutCount==1&&rows[3].SoftwareError is null,"pure timeout count only");
+                        Check(rows[4].Status=="Other"&&rows[4].AppleRawReason.Contains("真实苹果原因")&&!rows[4].AppleRawReason.Contains("fixture5@example.test")&&!rows[4].AppleRawReason.Contains("Synthetic-Pass-5"),"normal mode keeps sanitized Apple raw reason");
                         Check(!File.Exists(Path.Combine(folder,"errors.txt")),"recoverable HTTP/network/timeout outcomes create no fatal log");
                         Check(File.Exists(Path.Combine(folder,"attempts.jsonl"))==debug,"debug is additive only");
                         using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite")+";Pooling=False");db.Open();using var command=db.CreateCommand();command.CommandText="SELECT password FROM results WHERE line=1";Check((string)command.ExecuteScalar()! =="Synthetic-Pass-1","password really in SQLite");
@@ -35,9 +36,9 @@ internal static class SoftwareErrorTests
                     File.Delete(source);
                     using(var reopened=new DataFileWorkspace(data))
                     {
-                        Check(reopened.Page("self",id,"all",1,100).Rows.Count==4,"read without original TXT");
+                        Check(reopened.Page("self",id,"all",1,100).Rows.Count==5,"read without original TXT");
                         var exported=await Export(reopened,id,"details");var detail=await File.ReadAllTextAsync(reopened.ExportDownloadPath("self",exported.Id));
-                        Check(detail.Contains("fixture2@example.test\tSynthetic-Pass-2")&&detail.Contains("\tinit\t503\t")&&detail.Contains("\tcomplete\t"),"details export queries original business fields/stage");
+                        Check(detail.Contains("fixture2@example.test\tSynthetic-Pass-2")&&detail.Contains("\tinit\t503\t")&&detail.Contains("\tcomplete\t")&&detail.Contains("苹果原始原因")&&detail.Contains("真实苹果原因"),"details export includes original business fields and Apple reason");
                         exported=await Export(reopened,id,"accountPassword");var text=await File.ReadAllTextAsync(reopened.ExportDownloadPath("self",exported.Id));Check(text.Contains("fixture1@example.test----Synthetic-Pass-1\r\n")&&!text.Contains("阶段"),"original account/password export shape");
                     }
                 }
@@ -89,6 +90,7 @@ internal static class SoftwareErrorTests
             if(line==1)return Task.FromResult(new AccountVerificationResult(AccountOutcome.PasswordCorrect,Evidence:new(200,"EC:0"){Stage=1,Ec=0,Hsc="0",Au=""}));
             if(line==2)return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,Evidence:new(503,"NET_SERVER",Reason:"HTTP 503 synthetic software error"){Stage=0}));
             if(line==3){var error=new IOException("Synthetic-Pass-3 token=SecretToken cookie=SecretCookie "+string.Concat(Enumerable.Repeat(@"C:\fixture\reason\",400)),new Win32Exception(5,"access denied"));return Task.FromResult(new AccountVerificationResult(AccountOutcome.Other,Evidence:SoftwareDiagnostics.FromException(error,1)));}
+            if(line==5)return Task.FromResult(new AccountVerificationResult(AccountOutcome.Other,Evidence:new VerificationEvidence(200,"EC:-3000303",Reason:"归纳原因"){Stage=0,SoftwareError=new(){Category="Protocol",ErrorType="EC:-3000303",Reason="归纳原因",RawError="真实苹果原因 fixture5@example.test Synthetic-Pass-5"}}));
             return Task.FromResult(new AccountVerificationResult(AccountOutcome.Timeout,Evidence:SoftwareDiagnostics.FromException(new TimeoutException(),0)));
         }
     }

@@ -101,6 +101,7 @@ Default Windows settings: C:\NodeController\settings (shared across EXE versions
 Local/remote use ONE port (default8776). External OFF binds127.0.0.1 only; ON binds all interfaces on the same port, retaining authentication and local-admin isolation. No firewall change.
 Both native and browser tables preview at most100 rows. Use the exact full-email query button for other records; preview is not all records in memory. Export remains complete.
 New task business records are stored in data/tasks/.../results.sqlite (including plaintext account/password, result, stage0=init/1=complete, HTTP/EC/HSC/AU and timing/counters).
+The launcher creates data/闪退恢复-选择任务导出全部分类.bat. After an unexpected exit, close every NodeController process, run that BAT, choose a task number, and retrieve the all-category ZIP from data/recovery-exports. It reads only committed SQLite rows and does not require the original TXT.
 Software failures are recorded in errors.txt even when Debug is OFF. Entries contain task/physical-line/stage, classification, exception chain/system codes and sanitized raw error (max2048 characters). Pure timeouts use counters; explicit business rejections are not software exceptions.
 Debug adds per-attempt device/proxy/timing traces and safe SPD classification facts, never session keys, decrypted SPD or authentication secrets.
 Web/IDMSA secondary review has been removed. Only GSA/SPD primary classification remains.
@@ -122,12 +123,17 @@ try {
         $output = $entry.Open(); $inputFile = [IO.File]::OpenRead($file)
         try { $inputFile.CopyTo($output) } finally { $inputFile.Dispose(); $output.Dispose() }
     }
+    $batch = Join-Path $root 'src\Node.Host\RecoveryExport.bat'
+    $entry = $create.CreateEntry('data/闪退恢复-选择任务导出全部分类.bat', [IO.Compression.CompressionLevel]::Optimal)
+    $output = $entry.Open(); $inputFile = [IO.File]::OpenRead($batch)
+    try { $inputFile.CopyTo($output) } finally { $inputFile.Dispose(); $output.Dispose() }
 } finally { $create.Dispose(); $zipStream.Dispose() }
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
 try {
-    if ($archive.Entries.Count -ne 3) { throw 'Unexpected ZIP members.' }
+    if ($archive.Entries.Count -ne 4) { throw 'Unexpected ZIP members.' }
     $entry = $archive.GetEntry('NodeController.exe')
     if (-not $entry) { throw 'EXE missing from ZIP.' }
+    if (-not $archive.GetEntry('data/闪退恢复-选择任务导出全部分类.bat')) { throw 'Recovery BAT missing from ZIP data directory.' }
     $stream = $entry.Open(); $sha = [Security.Cryptography.SHA256]::Create()
     try { $zipExeHash = ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant() }
     finally { $stream.Dispose(); $sha.Dispose() }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -43,6 +44,7 @@ public static class Backend
         var pools = new Dictionary<string, ProxyPoolService>(StringComparer.Ordinal);
         var fileDataRoot = Environment.GetEnvironmentVariable("NODE_DATA_DIR");
         var dataRoot = string.IsNullOrWhiteSpace(fileDataRoot) ? Path.Combine(AppContext.BaseDirectory, "data") : fileDataRoot;
+        RunLog.Initialize("backend",dataRoot);
         // NODE_APPLE_MODE=real (default) drives the live GSA protocol; simulate keeps the
         // seeded local lab. Real mode never fabricates an Apple verdict.
         var appleMode = (Environment.GetEnvironmentVariable("NODE_APPLE_MODE") ?? "real").Trim().ToLowerInvariant();
@@ -102,7 +104,10 @@ public static class Backend
                 context.Items["admin"] = false;
             }
             else { context.Response.StatusCode = 401; return; }
-            await next(context);
+            var method=context.Request.Method;var path=context.Request.Path.Value??"/";var record=method!="GET"||path.StartsWith("/file-download",StringComparison.Ordinal)||path.StartsWith("/file-export-download",StringComparison.Ordinal);var controlAction=path.EndsWith("/pause",StringComparison.Ordinal)||path.EndsWith("/resume",StringComparison.Ordinal)||path.EndsWith("/cancel",StringComparison.Ordinal);var started=Stopwatch.GetTimestamp();
+            try{await next(context);}
+            catch(Exception error){if(record)RunLog.Error("http",method+" "+path,error);throw;}
+            finally{if(record)RunLog.Info("http",method+" "+path,$"status={context.Response.StatusCode} elapsedMs={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}"+(controlAction?$" client={RequestClient(context)} remoteIp={context.Connection.RemoteIpAddress}":""));}
         });
 
         app.MapGet("/", () => Results.Content(html, "text/html; charset=utf-8"));
@@ -120,16 +125,16 @@ public static class Backend
                 // First batch starts immediately; runtime replenisher checks deficits each1s.
                 // Never block startup waiting for as many distinct IPs as worker slots.
                 var pool=OwnPool(context);var owner=(string)context.Items["owner"]!;var firstClock=System.Diagnostics.Stopwatch.StartNew();
-                async Task<IReadOnlyList<ProxyPoolNode>> FetchBatch(CancellationToken token)
+                async Task<IReadOnlyList<ProxyPoolNode>> FetchBatch(int requestedPoolSize,CancellationToken token)
                 {
-                    const int requestedPoolSize=200;
-                    // A single bounded batch of200; preserve all credential/query
+                    requestedPoolSize=Math.Clamp(requestedPoolSize,1,8192);
+                    // Preserve all credential/query
                     // parameters except num. The saved URL itself is unchanged.
                     var batchUrl=new UriBuilder(settings.SourceUrl);var query=batchUrl.Query.TrimStart('?').Split('&',StringSplitOptions.RemoveEmptyEntries).Where(part=>!Uri.UnescapeDataString(part.Split('=')[0]).Equals("num",StringComparison.OrdinalIgnoreCase));batchUrl.Query=string.Join('&',query.Append($"num={requestedPoolSize}"));
                     token.ThrowIfCancellationRequested();var batch=await pool.ImportAsync(new ProxyPoolImportRequest{SourceUrl=batchUrl.Uri.AbsoluteUri,ProxyKind=ProxyKind.Socks5,ReplaceExisting=true,WorkConcurrency=request.Concurrency},token);token.ThrowIfCancellationRequested();
                     if(batch.Outcome!="Imported"||batch.LatestNodes.Count==0)throw new InvalidOperationException(batch.Message+(batch.RequiredIp.Length>0?" 白名单IP："+batch.RequiredIp:""));return batch.LatestNodes.Take(requestedPoolSize).ToArray();
                 }
-                var first=await FetchBatch(app.Lifetime.ApplicationStopping);
+                var first=await FetchBatch(request.LowIpMode?200:request.Concurrency,app.Lifetime.ApplicationStopping);
                 lock(networkSync)return fileWorkspace.StartSimulation(owner,fileId,request with{ProxyTimeoutSeconds=settings.TimeoutSeconds,ProxyRetryCount=settings.RetryCount,InitialProxyAgeMs=firstClock.ElapsedMilliseconds},first,FetchBatch);
             }
             finally { lock (networkSync) { preparing = false; preparingClient = ""; } }

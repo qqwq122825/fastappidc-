@@ -153,10 +153,12 @@ public sealed record ProxyApiSettings
     public long StartRow {get;init;}
     public bool PublicHeadersThroughProxy {get;init;}=true;
     public int PublicHeaderReuse {get;init;}=15;
-    public int ProxyMaxUses {get;init;}=6;
+    // Hidden compatibility setting; the main UI always uses0 (TTL/quality rotation only).
+    public int ProxyMaxUses {get;init;}
     public int DeviceMaxUses {get;init;}=100;
     public int DeviceCooldownSeconds {get;init;}
     public bool SkipAfterAccountSuccess {get;init;}
+    public bool LowIpMode {get;init;}=true;
     public bool DebugMode {get;init;}
     public string SourceUrl { get; init; } = "";
     public ProxyKind ProxyKind { get; init; } = ProxyKind.Socks5;

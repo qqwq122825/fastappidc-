@@ -3,6 +3,18 @@ namespace Node.Contracts;
 public sealed record ClearDataRequest { public bool Confirm { get; init; } }
 
 public sealed record LocalDataFileRequest { public string Path { get; init; } = ""; public bool PrepareOnly { get; init; } }
+public sealed record LocalFileOpenView
+{
+    public string Ticket { get; init; } = "";
+    public string State { get; init; } = "Detecting";
+    public string Name { get; init; } = "";
+    public long BytesProcessed { get; init; }
+    public long TotalBytes { get; init; }
+    public string Encoding { get; init; } = "";
+    public bool Converting { get; init; }
+    public string Message { get; init; } = "";
+    public DataFileView? Result { get; init; }
+}
 public sealed record UploadFileRequest
 {
     public string Name { get; init; } = "";
@@ -18,6 +30,9 @@ public sealed record UploadFileView
     public int ChunkSize { get; init; } = 4 * 1024 * 1024;
     public string Fingerprint { get; init; } = "";
     public string State { get; init; } = "Uploading";
+    public string SourceEncoding { get; init; } = "";
+    public bool EncodingConverted { get; init; }
+    public long NormalizedSize { get; init; }
 }
 public sealed record DataFileView
 {
@@ -34,6 +49,9 @@ public sealed record DataFileView
     public string ChecksumScope { get; init; }="";
     public bool SkipAfterAccountSuccess { get; init; }
     public long AccountsSucceeded { get; init; }
+    // Only rows skipped because this exact account already produced PasswordCorrect.
+    // Empty/malformed rows are deliberately excluded from this operator metric.
+    public long AccountsSkipped { get; init; }
     public double AccountSuccessWriteMs { get; init; }
     public long AccountSuccessWritten { get; init; }
     public int AccountSuccessPendingPeak { get; init; }
@@ -69,7 +87,9 @@ public sealed record DataFileView
     public string CreatedUtc { get; init; } = "";
     // Relative to the data directory; result indexes/logs are grouped by UTC+8 time.
     public string ResultDirectory { get; init; } = "";
-    public bool ValidationStarted => Concurrency > 0 && Mode is "LocalMock_AccountPassword_NoNetwork" or "ProxyGreetingMock_NoConnectTarget_NoGoogle";
+    // Mode is the durable fact that validation was started. Effective concurrency can
+    // legitimately become zero when stop closes admission before the first row is claimed.
+    public bool ValidationStarted => Mode is "LocalMock_AccountPassword_NoNetwork" or "ProxyGreetingMock_NoConnectTarget_NoGoogle";
     public long TotalBytes { get; init; }
     public long BytesRead { get; init; }
     public long TotalRows { get; init; }
@@ -124,13 +144,19 @@ public sealed record DataFileView
     public int ProxyAssignmentVersion { get; init; }
     public bool DebugMode { get; init; }
     public int ProxyTtlSeconds { get; init; } = 60;
-    public int ProxyMaxUses { get; init; } = 6;
+    // 0 means low-IP mode: keep sharing the entry until TTL/quality replacement.
+    public int ProxyMaxUses { get; init; }
+    public bool LowIpMode { get; init; } = true;
     public int ProxyPoolTarget { get; init; }
+    public int ProxyPoolRefillFloor { get; init; }
     public int ProxyPoolAvailable { get; init; }
+    public int ProxyPoolUsable { get; init; }
     public int ProxyPoolExpired { get; init; }
     public int ProxyPoolEvicted { get; init; }
     public int ProxyPoolCooling { get; init; }
     public int ProxyPoolRefills { get; init; }
+    public long ProxyEntryFailures { get; init; }
+    public long BusinessTimeouts { get; init; }
     public string ProxyPoolState { get; init; } = "";
     public string ProxyPoolError { get; init; } = "";
     public long DebugAttemptsWritten { get; init; }
@@ -164,6 +190,9 @@ public sealed record DataFileRow
     public string BusinessCode { get; init; } = "";
     public string WebReview { get; init; } = "未执行";
     public string Reason { get; init; } = "";
+    // Sanitized Apple server text retained for Other outcomes even when debug mode is off.
+    // Authentication request bodies are never copied into this operator-facing field.
+    public string AppleRawReason { get; init; } = "";
     public string TimeoutDetail { get; init; } = "";
     // Primary account verification only; excludes proxy acquisition, device registration,
     // public-header refresh, cooldown and Web review.
@@ -223,8 +252,12 @@ public sealed record FileSimulationRequest
     public bool DebugMode { get; init; }
     // Main UI always60s; short values are available only for finite offline fixtures.
     public int ProxyTtlSeconds { get; init; } = 60;
-    // One worker keeps one SOCKS5 entry for this many completed account requests.
-    public int ProxyMaxUses { get; init; } = 6;
+    // Compatibility/testing override. 0 is the main low-IP mode and disables count rotation.
+    public int ProxyMaxUses { get; init; }
+    // true: 200 shared entries. false: target equals concurrency.
+    // In both modes business503 retains the entry; transport failures retire immediately,
+    // while device/header preparation uses the pool's shared failure score.
+    public bool LowIpMode { get; init; } = true;
     public long InitialProxyAgeMs { get; init; }
     // Legacy API/fixtures may opt into row format validation. The main UI uses false.
     public bool ValidateRowFormat { get; init; } = true;

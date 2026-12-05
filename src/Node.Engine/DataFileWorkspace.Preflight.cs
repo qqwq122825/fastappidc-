@@ -13,7 +13,7 @@ public sealed partial class DataFileWorkspace
     }
     // Register the immutable source and validate one bounded sample only. Row
     // reading/counting starts exclusively after StartSimulation is clicked.
-    private DataFileView Prepare(string owner,string id,string source,string name,string kind)
+    private DataFileView Prepare(string owner,string id,string source,string name,string kind,string? sourceEncoding=null)
     {
         if(!scanGate.Wait(0))throw new InvalidOperationException("A file task is running.");
         try
@@ -33,7 +33,7 @@ public sealed partial class DataFileWorkspace
                 else text=strict.GetString(buffer,0,end);
             }
             catch(DecoderFallbackException){throw new FormatException("文件格式检查未通过：请使用UTF-8编码TXT。");}
-            var headerEncoding=buffer.AsSpan().StartsWith(new byte[]{239,187,191})?"UTF-8 BOM":"UTF-8";
+            var headerEncoding=sourceEncoding??(buffer.AsSpan().StartsWith(new byte[]{239,187,191})?"UTF-8 BOM":"UTF-8");
             text=text.TrimStart('\uFEFF');var checkedRows=0;var lineNumber=0;var delimiterLength=0;
             using(var reader=new StringReader(text))
             {

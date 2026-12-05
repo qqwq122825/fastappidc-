@@ -103,15 +103,33 @@ public sealed partial class DataFileWorkspace : IDisposable
         if (view.Received != view.Size) throw new InvalidOperationException("Upload is incomplete.");
         if (File.Exists(Path.Combine(folder, "job.json"))) return Get(owner, id);
         var source = Path.Combine(folder, "source.txt");
-        if (!File.Exists(source)) File.Move(Path.Combine(folder, "source.part"), source);
-        var job = prepareOnly ? Prepare(owner, id, source, view.Name, "Upload") : Start(owner, id, source, view.Name, "Upload");
+        if (!File.Exists(source))
+        {
+            var normalized=UploadTextEncoding.NormalizeUpload(Path.Combine(folder,"source.part"),source,view.Size);
+            view=view with{SourceEncoding=normalized.Label,EncodingConverted=normalized.Converted,NormalizedSize=normalized.OutputBytes};
+            Store(Path.Combine(folder,"upload.json"),view);
+        }
+        var encoding=view.SourceEncoding.Length==0?"UTF-8":view.SourceEncoding;
+        if(view.EncodingConverted)encoding+=" → UTF-8";
+        var job = prepareOnly ? Prepare(owner, id, source, view.Name, "Upload",encoding) : Start(owner, id, source, view.Name, "Upload");
         Store(Path.Combine(folder, "upload.json"), view with { State = "Completed" }); return job;
     }
-    public DataFileView StartLocal(string owner, string path, bool prepareOnly = false)
+    public DataFileView StartLocal(string owner, string path, bool prepareOnly = false,Action<long,long,string,bool>? progress=null,CancellationToken cancellationToken=default)
     {
         path = Path.GetFullPath(path); var info = new FileInfo(path); SafeName(info.Name);
         if (!info.Exists || info.Length > MaximumFileBytes) throw new ArgumentException("File missing or exceeds 16 GiB.");
-        return prepareOnly ? Prepare(owner, Guid.NewGuid().ToString("N"), path, info.Name, "LocalOriginal") : Start(owner, Guid.NewGuid().ToString("N"), path, info.Name, "LocalOriginal");
+        var id=Guid.NewGuid().ToString("N");var folder=Folder(owner,id);var cached=Path.Combine(folder,"source.txt");UploadTextEncodingResult? normalized=null;
+        try
+        {
+            normalized=UploadTextEncoding.NormalizeLocalCopy(path,cached,info.Length,progress,cancellationToken);
+            var encoding=normalized.Label+(normalized.Converted?" → UTF-8":"");var kind=normalized.Converted?"LocalConverted":"LocalOriginal";
+            return prepareOnly?Prepare(owner,id,normalized.Path,info.Name,kind,encoding):Start(owner,id,normalized.Path,info.Name,kind);
+        }
+        catch
+        {
+            if(Directory.Exists(folder))Directory.Delete(folder,true);
+            throw;
+        }
     }
     public DataFileView PrepareAgain(string owner,string id)
     {
@@ -165,21 +183,16 @@ public sealed partial class DataFileWorkspace : IDisposable
     }
     public DataFileView Cancel(string owner, string id)
     {
-        var job=Find(owner,id);CancellationTokenSource? stop=null;Task? runner=null;CancellationTokenSource? hard=null;var grace=0;
+        var job=Find(owner,id);CancellationTokenSource? stop=null;
         lock(sync)
         {
             if(job.View.State!="Running"||job.StopRequested is null||job.StopRequested.IsCancellationRequested)return job.View with{Counts=new(job.View.Counts)};
             var signal=job.PauseSignal;job.PauseSignal=null;signal?.TrySetResult();
-            stop=job.StopRequested;runner=job.Runner;hard=job.Cancellation;grace=Math.Max(1,job.View.StopGraceSeconds);
-            job.View=job.View with{Paused=false,Stopping=true,CurrentRowsPerSecond=0,Error=$"停止中：不再领取新账号，等待已领取账号完成（最长约 {grace} 秒）。"};
+            stop=job.StopRequested;
+            job.View=job.View with{Paused=false,Stopping=true,CurrentRowsPerSecond=0,Error="停止中：不再领取新账号，等待已领取账号全部完成并入库。"};
             Save(job);
         }
         stop.Cancel();
-        job.StopEscalation=Task.Run(async()=>
-        {
-            await Task.Delay(TimeSpan.FromSeconds(grace));
-            if(runner is not null&&!runner.IsCompleted)hard?.Cancel();
-        });
         return Get(owner,id);
     }
     public DataFileView Pause(string owner,string id,bool paused)
@@ -189,7 +202,7 @@ public sealed partial class DataFileWorkspace : IDisposable
             if(!job.View.ValidationStarted||job.View.State!="Running"||job.Cancellation is null||job.Cancellation.IsCancellationRequested)throw new InvalidOperationException("只有本次运行的任务可以暂停/继续；历史任务不可恢复。");
             if(paused)job.PauseSignal??=new(TaskCreationOptions.RunContinuationsAsynchronously);
             else{var signal=job.PauseSignal;job.PauseSignal=null;signal?.TrySetResult();}
-            job.View=job.View with{Paused=paused,CurrentRowsPerSecond=paused?0:job.View.CurrentRowsPerSecond};Save(job);return job.View;
+            job.View=job.View with{Paused=paused,CurrentRowsPerSecond=paused?0:job.View.CurrentRowsPerSecond,Error=paused?"已暂停：不再领取新账号，已领取线程继续完成并入库。":""};Save(job);return job.View;
         }
     }
     private async Task WaitForResumeAsync(Job job,CancellationToken token)
@@ -288,6 +301,13 @@ public sealed partial class DataFileWorkspace : IDisposable
         if(evidence?.SoftwareError is null||sourceHint.Length==0)return reason;
         return reason.Length==0?sourceHint:reason+"；"+sourceHint;
     }
+    internal static string AppleRawReason(VerificationEvidence? evidence,string status)
+    {
+        if(evidence?.SoftwareError is not {Category:"Protocol"} error||
+           status!="Other"&&error.ErrorType!=Node.Engine.Apple.AppleVerdict.TransientRetryCode)return "";
+        var raw=error.RawError.Length>0?error.RawError:error.Reason;
+        return SoftwareDiagnostics.Redact(raw,2048).Trim();
+    }
     public DataFilePage Preview(string owner,string id,string category,string query="")
     {
         Category(category);query=(query??"").Trim();
@@ -383,7 +403,7 @@ public sealed partial class DataFileWorkspace : IDisposable
             if(query.Length>0&&!string.Equals(account,query,StringComparison.Ordinal))continue;
             if(rows.Count>=Math.Min(size,LiveResultCapacity)){more=true;break;}
             var evidence=item.Evidence is null?null:SoftwareDiagnostics.Sanitize(item.Evidence,account,password);var reason=DisplayReason(evidence,item.Reason,evidence?.SoftwareError?.Category=="Fatal"?"原始响应见 errors.txt":"");var timeout=evidence?.TimeoutDetail??(item.Status==10?MockDetail(item.Reason):"");
-            rows.Add(new(){ProxyCatalogId=item.ProxyIndex,DeviceCatalogId=item.DeviceIndex,Stage=evidence?.Stage,Ec=evidence?.Ec,Hsc=evidence?.Hsc,Au=evidence?.Au,SoftwareError=evidence?.SoftwareError,Account=account,Password=password,HttpStatus=evidence?.HttpStatus,HttpIsSimulated=evidence?.IsSimulated??false,BusinessCode=evidence?.BusinessCode??"",WebReview=evidence?.WebReview??"未执行",Reason=reason,TimeoutDetail=timeout,VerificationElapsedMs=(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),SrpComputeMicroseconds=item.SrpComputeMicroseconds,TimeoutCount=item.TimeoutCount,DeviceUsed=item.DeviceUsed,DeviceMaxUses=item.DeviceLimit,LineNumber=item.Row,Status=Categories[item.Status],ByteOffset=item.Offset,ByteLength=item.Length,Detail=reason,Preview=Encoding.UTF8.GetString(preview,0,take).TrimStart('\uFEFF'),Truncated=item.Length>take});
+            rows.Add(new(){ProxyCatalogId=item.ProxyIndex,DeviceCatalogId=item.DeviceIndex,Stage=evidence?.Stage,Ec=evidence?.Ec,Hsc=evidence?.Hsc,Au=evidence?.Au,SoftwareError=evidence?.SoftwareError,Account=account,Password=password,HttpStatus=evidence?.HttpStatus,HttpIsSimulated=evidence?.IsSimulated??false,BusinessCode=evidence?.BusinessCode??"",WebReview=evidence?.WebReview??"未执行",Reason=reason,AppleRawReason=AppleRawReason(evidence,Categories[item.Status]),TimeoutDetail=timeout,VerificationElapsedMs=(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),SrpComputeMicroseconds=item.SrpComputeMicroseconds,TimeoutCount=item.TimeoutCount,DeviceUsed=item.DeviceUsed,DeviceMaxUses=item.DeviceLimit,LineNumber=item.Row,Status=Categories[item.Status],ByteOffset=item.Offset,ByteLength=item.Length,Detail=reason,Preview=Encoding.UTF8.GetString(preview,0,take).TrimStart('\uFEFF'),Truncated=item.Length>take});
             proxyIds.Add(item.ProxyIndex);deviceIds.Add(item.DeviceIndex);
         }
         var addresses=history.ProxyAddresses(owner,id,proxyIds);var devices=history.DeviceDetails(owner,id,deviceIds);
@@ -443,10 +463,10 @@ public sealed partial class DataFileWorkspace : IDisposable
     }
     private sealed class Job
     {
-        public FileSimulationRequest? RunOptions;public Task? Runner;public Task? StopEscalation;
+        public FileSimulationRequest? RunOptions;public Task? Runner;
         public string Owner = "", Folder = "", SourcePath = ""; public long ModifiedTicks;public TaskCompletionSource? PauseSignal;
         public DevicePool? Devices;public DevicePoolSnapshot? DeviceBaseline;public long DeviceUses;
-        public ExpiringProxyPool? LivePool;public Func<CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? Refill;
+        public ExpiringProxyPool? LivePool;public Func<int,CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? Refill;
         public Job? PreflightSource;public List<ProxyPoolNode> ProxyNodes = [];public Queue<MockLine> LiveResults=[];public Dictionary<int,Queue<MockLine>> LiveByCategory=[]; public DataFileView View = new(); public CancellationTokenSource? Cancellation;public CancellationTokenSource? StopRequested;
     }
     private sealed record Persisted { public FileSimulationRequest? Options{get;init;} public string Owner{get;init;}="";public List<ProxyPoolNode> ProxyNodes { get; init; } = []; public DataFileView View { get; init; } = new(); public string SourcePath { get; init; } = ""; public long ModifiedTicks { get; init; } }

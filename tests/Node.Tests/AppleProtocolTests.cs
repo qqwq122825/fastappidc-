@@ -108,6 +108,8 @@ internal static class AppleProtocolTests
             Check(AppleVerdict.Classify(-1, "Account is disabled").Outcome == AccountOutcome.Locked, "locked");
             Check(AppleVerdict.Classify(-1, "This Apple Account is not active").Outcome == AccountOutcome.NotActivated, "not active");
             Check(AppleVerdict.Classify(-1, "The account does not exist").Outcome == AccountOutcome.NotExists, "not exists");
+            var transient=AppleVerdict.Classify(-332000,"Error Description not available");
+            Check(transient.Outcome==AccountOutcome.Timeout&&transient.Code=="EC:-332000","EC:-332000 uses the configured retry path");
             Check(AppleVerdict.Classify(-22421, "An unknown error occurred").Outcome == AccountOutcome.Other, "unknown stays other");
             Check(AppleVerdict.FromTransport(new HttpRequestException("x", null, HttpStatusCode.ServiceUnavailable)).Outcome == AccountOutcome.Timeout, "503 is not a password verdict");
             Check(AppleVerdict.FromTransport(new SocketException((int)SocketError.ConnectionRefused)).Outcome == AccountOutcome.Timeout, "proxy/network failures require IP replacement, never an account verdict");

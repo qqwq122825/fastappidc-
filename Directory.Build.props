@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <Deterministic>true</Deterministic>
-    <Version>2026.12.4.2</Version>
+    <Version>2026.12.5.6</Version>
     <BuildDateUtc8>$([System.DateTime]::UtcNow.AddHours(8).ToString('yyyy-MM-dd'))</BuildDateUtc8>
   </PropertyGroup>
   <ItemGroup>

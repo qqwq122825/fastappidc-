@@ -17,5 +17,6 @@
     <ProjectReference Include="../Node.Probes/Node.Probes.csproj" />
     <EmbeddedResource Include="wwwroot/index.html" LogicalName="Node.Host.index.html" />
     <EmbeddedResource Include="wwwroot/file-io.js" LogicalName="Node.Host.file-io.js" />
+    <EmbeddedResource Include="RecoveryExport.bat" LogicalName="Node.Host.RecoveryExport.bat" />
   </ItemGroup>
 </Project>

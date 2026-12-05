@@ -62,7 +62,7 @@ internal sealed partial class LauncherForm : Form
     private ProxyApiSettings CurrentSettings() => new()
     { SourceUrl = sourceUrl.Text.Trim(), ProxyKind = ProxyKind.Socks5, Concurrency = (int)mockConcurrency.Value,
         RetryCount = (int)retryCount.Value, TimeoutSeconds = (int)timeoutSeconds.Value,
-        ListenPort=externalPort,StartRow=(long)startRow.Value,PublicHeadersThroughProxy=publicHeadersThroughProxy.Checked,PublicHeaderReuse=(int)publicHeaderReuse.Value,ProxyMaxUses=(int)proxyMaxUses.Value,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,SkipAfterAccountSuccess=skipAfterAccountSuccess.Checked,DebugMode=debugMode.Checked };
+        ListenPort=externalPort,StartRow=(long)startRow.Value,PublicHeadersThroughProxy=publicHeadersThroughProxy.Checked,PublicHeaderReuse=(int)publicHeaderReuse.Value,ProxyMaxUses=0,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,SkipAfterAccountSuccess=skipAfterAccountSuccess.Checked,LowIpMode=lowIpMode.Checked,DebugMode=debugMode.Checked };
 
     private void UpdateButtons()
     {
@@ -81,7 +81,7 @@ internal sealed partial class LauncherForm : Form
         clearDataButton.Enabled=running&&!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&!busy&&currentDataFile?.State!="Running";
         if(clearingData)openDataFile.Enabled=false;else openDataFile.Enabled=running&&!registeringFile&&currentDataFile?.State!="Running";
         cancelBatch.Text=currentDataFile?.Stopping==true?"停止中":"终止任务";cancelBatch.Enabled = running && !busy && (dataResultsView ? activeExportId.Length > 0 || (!fileExporting && currentDataFile is {State:"Running",Stopping:false}) : !testPending && localNetworkBusy);
-        startRow.Enabled=publicHeadersThroughProxy.Enabled=publicHeaderReuse.Enabled=proxyMaxUses.Enabled=skipAfterAccountSuccess.Enabled=deviceCooldownSeconds.Enabled=deviceMaxUses.Enabled=!clearingData&&!fileStarting&&currentDataFile?.State!="Running";
+        startRow.Enabled=lowIpMode.Enabled=publicHeadersThroughProxy.Enabled=publicHeaderReuse.Enabled=skipAfterAccountSuccess.Enabled=deviceCooldownSeconds.Enabled=deviceMaxUses.Enabled=!clearingData&&!fileStarting&&currentDataFile?.State!="Running";
         refreshBatch.Enabled = running && !busy;
     }
 
@@ -98,7 +98,7 @@ internal sealed partial class LauncherForm : Form
         using var response = await http.SendAsync(request, token);
         if (!response.IsSuccessStatusCode)
         {
-            if(path=="/files/local"&&response.StatusCode==HttpStatusCode.BadRequest)
+            if((path=="/files/local"||path=="/local-file-open")&&response.StatusCode==HttpStatusCode.BadRequest)
             {
                 var error=await response.Content.ReadFromJsonAsync<JsonElement>(json,token);
                 if(error.TryGetProperty("error",out var message))throw new HttpRequestException(message.GetString());
@@ -116,7 +116,7 @@ internal sealed partial class LauncherForm : Form
         sourceUrl.Text = settings.SourceUrl; proxyProtocol = settings.ProxyKind;
         mockConcurrency.Value = Math.Clamp(settings.Concurrency, 1, 8192);
         retryCount.Value = Math.Clamp(settings.RetryCount, 0, 5); timeoutSeconds.Value = Math.Clamp(settings.TimeoutSeconds, 1, 60);
-        startRow.Value=settings.StartRow;publicHeadersThroughProxy.Checked=settings.PublicHeadersThroughProxy;publicHeaderReuse.Value=settings.PublicHeaderReuse;proxyMaxUses.Value=settings.ProxyMaxUses;deviceMaxUses.Value=settings.DeviceMaxUses;deviceCooldownSeconds.Value=settings.DeviceCooldownSeconds;skipAfterAccountSuccess.Checked=settings.SkipAfterAccountSuccess;debugMode.Checked=settings.DebugMode;
+        startRow.Value=settings.StartRow;publicHeadersThroughProxy.Checked=settings.PublicHeadersThroughProxy;publicHeaderReuse.Value=settings.PublicHeaderReuse;deviceMaxUses.Value=settings.DeviceMaxUses;deviceCooldownSeconds.Value=settings.DeviceCooldownSeconds;skipAfterAccountSuccess.Checked=settings.SkipAfterAccountSuccess;lowIpMode.Checked=settings.LowIpMode;debugMode.Checked=settings.DebugMode;
     }
 
     private async Task SaveSettingsAsync(bool showResult = true)
@@ -250,13 +250,11 @@ internal sealed partial class LauncherForm : Form
             Text = "设置", StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
             MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(470, 500), Font = Font, AutoScaleMode = AutoScaleMode.Dpi
         };
-        var content = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 10 };
+        var content = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 7 };
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125)); content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var enableHttp = new CheckBox { Text = "允许外部 HTTP 访问", Checked = externalEnabled, AutoSize = true };
         var port = new NumericUpDown { Minimum = 1024, Maximum = 65535, Value = externalPort, Width = 120 };
         var password = new TextBox { Text = accessPassword, UseSystemPasswordChar = true, Dock = DockStyle.Fill };
-        var protocol = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
-        protocol.Items.Add("SOCKS5"); protocol.SelectedIndex = 0;
         void Field(int row, string text, Control control)
         {
             content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -264,14 +262,13 @@ internal sealed partial class LauncherForm : Form
             control.Margin = new Padding(0, 8, 0, 0); content.Controls.Add(control, 1, row);
         }
         content.Controls.Add(enableHttp, 0, 0); content.SetColumnSpan(enableHttp, 2); content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        Field(1, "服务端口（内外共用）", port); Field(2, "访问密码", password); Field(3, "代理节点协议", protocol);
-        var retries=new NumericUpDown{Minimum=0,Maximum=5,Value=retryCount.Value};var timeout=new NumericUpDown{Minimum=1,Maximum=60,Value=timeoutSeconds.Value};var debug=new CheckBox{Text="记录连接/重试明细",AutoSize=true,Checked=debugMode.Checked};Field(4,"错误重试（额外次数）",retries);Field(5,"每阶段超时/秒",timeout);Field(6,"调试模式",debug);
+        Field(1, "服务端口（内外共用）", port); Field(2, "访问密码", password);
         var note = new Label
         {
             AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray, Margin = new Padding(0, 18, 0, 0),
             Text = "本地和外部共用上述端口；关闭外部仅监听127.0.0.1。外部 HTTP 不加密，仅适合可信网络；本程序不会开放防火墙。应用将显式重启服务，终止当前任务。"
         };
-        content.Controls.Add(note, 0, 7); content.SetColumnSpan(note, 2); content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        content.Controls.Add(note, 0, 3); content.SetColumnSpan(note, 2); content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var footer = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 20, 0, 0) };
         var apply = new Button { Text = "应用并重启服务", AutoSize = true };
         var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
@@ -283,7 +280,7 @@ internal sealed partial class LauncherForm : Form
             dialog.DialogResult = DialogResult.OK; dialog.Close();
         };
         footer.Controls.Add(apply); footer.Controls.Add(cancel); footer.Controls.Add(stop);
-        content.Controls.Add(footer, 0, 8); content.SetColumnSpan(footer, 2); dialog.Controls.Add(content); dialog.CancelButton = cancel;
+        content.Controls.Add(footer, 0, 4); content.SetColumnSpan(footer, 2); dialog.Controls.Add(content); dialog.CancelButton = cancel;
         enableHttp.CheckedChanged += (_, _) => { password.Enabled = enableHttp.Checked;port.Enabled=true; };
         password.Enabled = enableHttp.Checked;port.Enabled=true;
         var choice = dialog.ShowDialog(this);
@@ -294,7 +291,6 @@ internal sealed partial class LauncherForm : Form
         }
         if (choice != DialogResult.OK) return;
         if (child is { HasExited: false } && MessageBox.Show(this, "应用设置将停止并重启当前服务，正在执行的任务也会终止。确定继续？", "应用并重启", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-        retryCount.Value=retries.Value;timeoutSeconds.Value=timeout.Value;debugMode.Checked=debug.Checked;
         var pending = CurrentSettings() with { ProxyKind = ProxyKind.Socks5,ListenPort=(int)port.Value };
         externalEnabled = enableHttp.Checked; externalPort = (int)port.Value; accessPassword = password.Text;
         proxyProtocol = pending.ProxyKind;
@@ -315,6 +311,7 @@ internal sealed partial class LauncherForm : Form
     private async Task StartAsync(bool external)
     {
         if (busy) return;
+        RunLog.Info("service","start-request",external?"mode=external":"mode=local");
         busy = true; UpdateButtons();
         try
         {
@@ -346,12 +343,14 @@ internal sealed partial class LauncherForm : Form
                 if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var endpoint) || !IPAddress.TryParse(endpoint.Host, out var address) || !IPAddress.IsLoopback(address))
                     throw new InvalidOperationException("后端返回的控制地址不是本机回环地址。");
                 status.Text = $"服务运行中 · {HealthInfo.CurrentBuild} · {baseUrl} · PID {child.Id} · {(external ? $"外部 HTTP :{externalPort}" : "仅本机")}";
+                RunLog.Info("service","ready",$"pid={child.Id} port={endpoint.Port} mode={(external?"external":"local")}");
                 _ = child.StandardOutput.ReadToEndAsync(); break;
             }
             await LoadSettingsAsync(); await PollDevicePoolAsync(); operationResult.Text = "请选择TXT，点击开始验证。";
         }
         catch (Exception error)
         {
+            RunLog.Error("service","start-failed",error);
             await StopCoreAsync(); status.Text = "服务启动失败";
             MessageBox.Show(this, DisplayText(error.Message), "启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
@@ -387,6 +386,7 @@ internal sealed partial class LauncherForm : Form
         }
         finally
         {
+            RunLog.Info("service","stopped",$"pid={process.Id}");
             process.Dispose(); child = null; baseUrl = ""; adminKey = "";categoryPreviewCache.Clear();previewCacheTask="";
             nodeRows.Clear(); grid.Rows.Clear(); lastRunId = lastStatusStamp = "";
             localNetworkBusy = testPending = false; lastActivity = null;activityFailures=0;

@@ -23,14 +23,14 @@ internal sealed class SqliteResultStore : IDisposable
             CREATE TABLE results(line INTEGER PRIMARY KEY,account TEXT,password TEXT,result TEXT NOT NULL,
               stage INTEGER CHECK(stage IS NULL OR stage IN (0,1)),http INTEGER,ec INTEGER,hsc TEXT,au TEXT,code TEXT NOT NULL,
               simulated INTEGER NOT NULL,elapsed_ms INTEGER NOT NULL,srp_us INTEGER NOT NULL,timeout_count INTEGER NOT NULL,
-              source_offset INTEGER NOT NULL,source_length INTEGER NOT NULL,device_used INTEGER NOT NULL,device_limit INTEGER NOT NULL,error_offset INTEGER,reason_code INTEGER NOT NULL,proxy_id INTEGER NOT NULL,device_id INTEGER NOT NULL,debug_reason TEXT,debug_timeout TEXT);
+              source_offset INTEGER NOT NULL,source_length INTEGER NOT NULL,device_used INTEGER NOT NULL,device_limit INTEGER NOT NULL,error_offset INTEGER,reason_code INTEGER NOT NULL,proxy_id INTEGER NOT NULL,device_id INTEGER NOT NULL,debug_reason TEXT,debug_timeout TEXT,apple_raw_reason TEXT);
             CREATE INDEX results_by_status ON results(result,line);
             CREATE INDEX results_by_account ON results(account,line); PRAGMA user_version=1;
             """;cmd.ExecuteNonQuery();
         }
         transaction=db.BeginTransaction();insert=db.CreateCommand();insert.Transaction=transaction;
-        insert.CommandText="INSERT INTO results VALUES($line,$account,$password,$result,$stage,$http,$ec,$hsc,$au,$code,$simulated,$elapsed,$srp,$timeouts,$offset,$length,$used,$limit,$error,$reason,$proxy,$device,$debugReason,$debugTimeout)";
-        foreach(var name in new[]{"line","account","password","result","stage","http","ec","hsc","au","code","simulated","elapsed","srp","timeouts","offset","length","used","limit","error","reason","proxy","device","debugReason","debugTimeout"})insert.Parameters.AddWithValue("$"+name,DBNull.Value);
+        insert.CommandText="INSERT INTO results VALUES($line,$account,$password,$result,$stage,$http,$ec,$hsc,$au,$code,$simulated,$elapsed,$srp,$timeouts,$offset,$length,$used,$limit,$error,$reason,$proxy,$device,$debugReason,$debugTimeout,$appleRawReason)";
+        foreach(var name in new[]{"line","account","password","result","stage","http","ec","hsc","au","code","simulated","elapsed","srp","timeouts","offset","length","used","limit","error","reason","proxy","device","debugReason","debugTimeout","appleRawReason"})insert.Parameters.AddWithValue("$"+name,DBNull.Value);
         insert.Prepare();
     }
     private static SqliteConnection Open(string folder,bool readOnly)
@@ -49,7 +49,8 @@ internal sealed class SqliteResultStore : IDisposable
         var errorOffset=evidence.SoftwareError is {Category:"Fatal"} failure?Log(line,evidence,failure):null;
         if(debug&&evidence.SpdDiagnostic.Length>0)
         {diagnostics??=new(Path.Combine(folder,"diagnostics.txt"),FileMode.CreateNew,FileAccess.Write,FileShare.Read);Write(diagnostics,$"{task}\t{line}\t{Stage(evidence.Stage)}\t{evidence.SpdDiagnostic}\n");}
-        object?[] values=[line,credentials?.Account,credentials?.Password,result,evidence.Stage,evidence.HttpStatus,evidence.Ec,evidence.Hsc,evidence.Au,evidence.BusinessCode,evidence.IsSimulated?1:0,elapsed,srp,timeouts,offset,length,used,limit,errorOffset,reason,proxy,device,retainReason&&evidence.Reason.Length>0?evidence.Reason:null,debug?evidence.TimeoutDetail:null];
+        var appleRawReason=DataFileWorkspace.AppleRawReason(evidence,result);
+        object?[] values=[line,credentials?.Account,credentials?.Password,result,evidence.Stage,evidence.HttpStatus,evidence.Ec,evidence.Hsc,evidence.Au,evidence.BusinessCode,evidence.IsSimulated?1:0,elapsed,srp,timeouts,offset,length,used,limit,errorOffset,reason,proxy,device,retainReason&&evidence.Reason.Length>0?evidence.Reason:null,debug?evidence.TimeoutDetail:null,appleRawReason.Length>0?appleRawReason:null];
         for(var i=0;i<values.Length;i++)insert.Parameters[i].Value=values[i]??DBNull.Value;insert.ExecuteNonQuery();
     }
     private long? Log(long line,VerificationEvidence evidence,SoftwareError failure)
@@ -76,8 +77,8 @@ internal sealed class SqliteResultStore : IDisposable
         using var reader=cmd.ExecuteReader();var rows=new List<DataFileRow>();
         while(reader.Read())
         {
-            var status=reader.GetString(3);var basicReason=DataFileWorkspace.MockDetail(reader.GetInt32(19));var reason=reader.IsDBNull(22)?basicReason:reader.GetString(22);var timeout=reader.IsDBNull(23)?"":reader.GetString(23);var failure=reader.IsDBNull(18)?null:ReadError(folder,reader.GetInt64(18));
-            rows.Add(new(){LineNumber=reader.GetInt64(0),Account=reader.IsDBNull(1)?"":reader.GetString(1),Password=reader.IsDBNull(2)?"":reader.GetString(2),Status=status,Stage=reader.IsDBNull(4)?null:reader.GetInt32(4),HttpStatus=reader.IsDBNull(5)?null:reader.GetInt32(5),Ec=reader.IsDBNull(6)?null:reader.GetInt64(6),Hsc=reader.IsDBNull(7)?null:reader.GetString(7),Au=reader.IsDBNull(8)?null:reader.GetString(8),BusinessCode=reader.GetString(9),HttpIsSimulated=reader.GetInt32(10)!=0,VerificationElapsedMs=reader.GetInt32(11),SrpComputeMicroseconds=reader.GetInt32(12),TimeoutCount=reader.GetInt32(13),ByteOffset=reader.GetInt64(14),ByteLength=reader.GetInt64(15),DeviceUsed=reader.GetInt32(16),DeviceMaxUses=reader.GetInt32(17),ProxyCatalogId=reader.GetInt32(20),DeviceCatalogId=reader.GetInt32(21),TimeoutDetail=timeout,SoftwareError=failure,Reason=failure?.Reason??reason,Detail=failure?.Reason??reason});
+            var status=reader.GetString(3);var basicReason=DataFileWorkspace.MockDetail(reader.GetInt32(19));var reason=reader.IsDBNull(22)?basicReason:reader.GetString(22);var timeout=reader.IsDBNull(23)?"":reader.GetString(23);var appleRaw=reader.FieldCount>24&&!reader.IsDBNull(24)?reader.GetString(24):"";var failure=reader.IsDBNull(18)?null:ReadError(folder,reader.GetInt64(18));
+            rows.Add(new(){LineNumber=reader.GetInt64(0),Account=reader.IsDBNull(1)?"":reader.GetString(1),Password=reader.IsDBNull(2)?"":reader.GetString(2),Status=status,Stage=reader.IsDBNull(4)?null:reader.GetInt32(4),HttpStatus=reader.IsDBNull(5)?null:reader.GetInt32(5),Ec=reader.IsDBNull(6)?null:reader.GetInt64(6),Hsc=reader.IsDBNull(7)?null:reader.GetString(7),Au=reader.IsDBNull(8)?null:reader.GetString(8),BusinessCode=reader.GetString(9),HttpIsSimulated=reader.GetInt32(10)!=0,VerificationElapsedMs=reader.GetInt32(11),SrpComputeMicroseconds=reader.GetInt32(12),TimeoutCount=reader.GetInt32(13),ByteOffset=reader.GetInt64(14),ByteLength=reader.GetInt64(15),DeviceUsed=reader.GetInt32(16),DeviceMaxUses=reader.GetInt32(17),ProxyCatalogId=reader.GetInt32(20),DeviceCatalogId=reader.GetInt32(21),TimeoutDetail=timeout,AppleRawReason=appleRaw,SoftwareError=failure,Reason=failure?.Reason??reason,Detail=failure?.Reason??reason});
         }
         return rows;
     }
@@ -99,7 +100,7 @@ internal sealed class SqliteResultStore : IDisposable
     {
         long count=0,bytes=0;long offset=0;
         async Task WriteText(string text){var data=Encoding.UTF8.GetBytes(text);await output.WriteAsync(data,token);bytes+=data.Length;}
-        if(details)await WriteText("行号\t账号\t密码\t结果\t阶段\tHTTP\tEC\tHSC\tAU\t业务码\t验证毫秒\tSRP微秒\t超时次数\t软件错误原因\r\n");
+        if(details)await WriteText("行号\t账号\t密码\t结果\t阶段\tHTTP\tEC\tHSC\tAU\t业务码\t验证毫秒\tSRP微秒\t超时次数\t原因\t苹果原始原因\r\n");
         while(true)
         {
             token.ThrowIfCancellationRequested();var rows=Read(folder,category,0,500,offset-1,maximumLine);if(rows.Count==0)break;
@@ -107,7 +108,7 @@ internal sealed class SqliteResultStore : IDisposable
             {
                 token.ThrowIfCancellationRequested();
                 if(!details&&(row.Status is "Empty" or "InvalidUtf8" or "TooLong"||row.Account.Length==0||row.Password.Length==0))throw new FormatException($"第{row.LineNumber}行不是有效账号密码，未发布TXT。");
-                await WriteText(details?string.Join('\t',new object?[]{row.LineNumber,row.Account,row.Password,row.Status,Stage(row.Stage),row.HttpStatus,row.Ec,row.Hsc,row.Au,row.BusinessCode,row.VerificationElapsedMs,row.SrpComputeMicroseconds,row.TimeoutCount,row.SoftwareError?.Reason}.Select(x=>Cell(x?.ToString()??"")))+"\r\n":row.Account+"----"+row.Password+"\r\n");
+                await WriteText(details?string.Join('\t',new object?[]{row.LineNumber,row.Account,row.Password,row.Status,Stage(row.Stage),row.HttpStatus,row.Ec,row.Hsc,row.Au,row.BusinessCode,row.VerificationElapsedMs,row.SrpComputeMicroseconds,row.TimeoutCount,row.Reason,row.AppleRawReason}.Select(x=>Cell(x?.ToString()??"")))+"\r\n":row.Account+"----"+row.Password+"\r\n");
                 count++;progress?.Invoke(bytes,count);
             }
             offset=rows[^1].LineNumber+1;

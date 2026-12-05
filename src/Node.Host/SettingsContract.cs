@@ -12,7 +12,7 @@ internal static class SettingsContract
   try
   {
    var oldRoot=Path.Combine(root,"old-data");var global=Path.Combine(root,"global");Environment.SetEnvironmentVariable("NODE_DATA_DIR",oldRoot);Environment.SetEnvironmentVariable("NODE_SETTINGS_DIR",global);
-   var value=new ProxyApiSettings{ListenPort=8999,SourceUrl="https://provider.example.test/api",Concurrency=1234,RetryCount=3,TimeoutSeconds=17,StartRow=123,PublicHeadersThroughProxy=false,PublicHeaderReuse=11,ProxyMaxUses=9,DeviceMaxUses=77,DeviceCooldownSeconds=2,SkipAfterAccountSuccess=true,DebugMode=true};
+   var value=new ProxyApiSettings{ListenPort=8999,SourceUrl="https://provider.example.test/api",Concurrency=1234,RetryCount=3,TimeoutSeconds=17,StartRow=123,PublicHeadersThroughProxy=false,PublicHeaderReuse=11,ProxyMaxUses=9,DeviceMaxUses=77,DeviceCooldownSeconds=2,SkipAfterAccountSuccess=true,LowIpMode=false,DebugMode=true};
    var legacy=Path.Combine(oldRoot,"settings",Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("self")))+".json");Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);File.WriteAllBytes(legacy,JsonSerializer.SerializeToUtf8Bytes(value,new JsonSerializerOptions(JsonSerializerDefaults.Web)));var original=SHA256.HashData(File.ReadAllBytes(legacy));
    var store=new ProxyApiSettingsStore();var migrated=store.Load("self");var allFields=migrated==value&&new ProxyApiSettingsStore().Load("self")==value;
    Environment.SetEnvironmentVariable("NODE_DATA_DIR",Path.Combine(root,"another-version-data"));var acrossVersions=new ProxyApiSettingsStore().Load("self")==value;

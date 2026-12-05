@@ -20,6 +20,7 @@ internal static class ProxyArchitectureTests
   yield return ("Header reuse option change is honored even in direct-header mode",HeaderOptionChange);
   yield return ("A cached proxy-bound device can be reused on a new healthy SOCKS5 route",CrossRoutePoolReuse);
   yield return ("One worker rotates a healthy SOCKS5 entry after the configured account limit",HealthyEntryRotation);
+  yield return ("Default low-IP mode keeps sharing one healthy entry without count rotation",DefaultLowIpMode);
   yield return ("Per-stage timeout traces retain concurrent row and IP:port context without raw exception secrets",StageContexts);
   yield return ("Cached17 recover header preparation while3 missing devices cannot stop their work",Cached17);
   yield return ("Preparation timeout at accountRetry0 changes route and keeps preparing",PreparationRetry);
@@ -84,6 +85,11 @@ internal static class ProxyArchitectureTests
   await using var first=new Socks();await using var second=new Socks();await using var third=new Socks();var verifier=new RouteVerifier();var reg=new OptionRegistrar();var (lab,ready)=await Workspace(reg,verifier,5);
   using(lab){var options=Options(1) with{UseProxyFlow=true,PublicHeadersThroughProxy=true,ProxyMaxUses=2,DeviceMaxUses=100};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address},new(){Address=third.Address}]).Id);var routes=verifier.Routes.ToArray();Check(result.State=="Completed"&&routes.Length==5,"rotation fixture did not finish");Check(routes[0]==routes[1]&&routes[2]==routes[3]&&routes[0]!=routes[2]&&routes[2]!=routes[4],"expected groups 2,2,1 on three healthy entries: "+string.Join(',',routes));Check(result.ProxyPoolEvicted==0&&result.ProxyMaxUses==2,"healthy rotation must not quarantine entries");Check(result.ProxyPoolTarget==200&&result.ProxyNodeCount==3&&result.ProxyActiveNodeCount==1&&result.ProxySlotsPerNodeMin==1&&result.ProxySlotsPerNodeMax==1,"requested target must stay200 while actual first response remains immediately usable");Check(reg.MoveCalls==2&&reg.RebindCalls==0,$"healthy rotation refreshed headers: move={reg.MoveCalls} rebind={reg.RebindCalls}");}
  }
+ static async Task DefaultLowIpMode()
+ {
+  await using var first=new Socks();await using var second=new Socks();var verifier=new RouteVerifier();var reg=new OptionRegistrar();var (lab,ready)=await Workspace(reg,verifier,5);
+  using(lab){var options=Options(1) with{UseProxyFlow=true,PublicHeadersThroughProxy=true,DeviceMaxUses=100};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address}]).Id);var routes=verifier.Routes.ToArray();Check(result.State=="Completed"&&routes.Length==5,"low-IP fixture did not finish");Check(routes.Distinct().Count()==1,"default mode rotated a healthy IP by account count");Check(result.ProxyMaxUses==0&&reg.MoveCalls==0&&reg.RebindCalls==0,"default low-IP mode must rotate only for TTL/quality events");}
+ }
  static async Task StageContexts()
  {
   var records=new List<object>();var runner=new RequestStageRunner(TimeSpan.FromMilliseconds(40));Observe(runner,records);
@@ -122,15 +128,15 @@ internal static class ProxyArchitectureTests
  }
  static async Task PreparationRetry()
  {
-  await using var first=new Socks();await using var second=new Socks();var reg=new Registrar((r,n,t)=>n==1?Task.FromException(new RequestStageTimeoutException("设备注册/fixture",TimeSpan.FromSeconds(1),new OperationCanceledException())):Task.CompletedTask);var (lab,ready)=await Workspace(reg,new Verifier(),1);
-  using(lab){var options=Options(1) with{UseProxyFlow=true,DebugMode=true};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address}]).Id);Check(result.State=="Completed"&&result.RowsCommitted==1&&reg.Routes.Distinct().Count()==2,"preparation retry must switch entry at accountRetry0");}
+  await using var first=new Socks();await using var second=new Socks();var reg=new Registrar((r,n,t)=>n<=3?Task.FromException(new RequestStageTimeoutException("设备注册/fixture",TimeSpan.FromSeconds(1),new OperationCanceledException())):Task.CompletedTask);var (lab,ready)=await Workspace(reg,new Verifier(),1);
+  using(lab){var options=Options(1) with{UseProxyFlow=true,DebugMode=true,ProxyRetryCount=3};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address}]).Id);Check(result.State=="Completed"&&result.RowsCommitted==1&&reg.Routes.Distinct().Count()==2,"three consecutive preparation failures must switch entry at accountRetry0");Check(result.ProxyPoolEvicted==1&&result.ProxyEntryFailures>=1,"low-IP registration/header score threshold must retire the failed entry");}
  }
  static async Task ReplacementHeaderRetry()
  {
   await using var first=new Socks();await using var second=new Socks();await using var third=new Socks();await using var fourth=new Socks();await using var fifth=new Socks();
   var reg=new Registrar((r,n,t)=>n is >=2 and <=4?Task.FromException(new InvalidOperationException("Anisette 公共头获取失败（所有注入服务器均不可用）。",new HttpRequestException("fixture connection reset",new IOException("fixture transport")))):Task.CompletedTask);
   var verify=new RecoveringVerifier();var (lab,ready)=await Workspace(reg,verify,1);
-  using(lab){var options=Options(1) with{UseProxyFlow=true,ProxyRetryCount=1};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address},new(){Address=third.Address},new(){Address=fourth.Address},new(){Address=fifth.Address}]).Id,15);Check(result.State=="Completed"&&result.RowsCommitted==1&&result.Counts["PasswordCorrect"]==1&&result.Counts["Other"]==0,$"replacement failure became an account classification: state={result.State} error={result.Error}");Check(reg.Calls==5&&verify.Calls==2,$"preparation retries must not spend the account retry budget; registrations={reg.Calls} verifications={verify.Calls}");}
+  using(lab){var options=Options(1) with{UseProxyFlow=true,ProxyRetryCount=1};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address},new(){Address=third.Address},new(){Address=fourth.Address},new(){Address=fifth.Address}]).Id,15);Check(result.State=="Completed"&&result.RowsCommitted==1&&result.Counts["PasswordCorrect"]==1&&result.Counts["Other"]==0,$"replacement failure became an account classification: state={result.State} error={result.Error}");Check(reg.Calls==1&&verify.Calls==2,$"public-header recovery must keep the provisioned device and not spend the account retry budget; registrations={reg.Calls} verifications={verify.Calls}");}
  }
  static async Task ExhaustedDeviceRetry()
  {

@@ -58,7 +58,7 @@ internal static class BugfixRegressionTests
     {
         var root=Root();var input=Path.Combine(root,"input.txt");await File.WriteAllTextAsync(input,"first----Fixture\nsecond----Fixture\nthird----Fixture");await using var first=new Socks();await using var second=new Socks();
         var verifier=new TtlVerifier();using var lab=new DataFileWorkspace(Path.Combine(root,"data"),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);
-        Task<IReadOnlyList<ProxyPoolNode>> Refill(CancellationToken token)=>Task.FromResult<IReadOnlyList<ProxyPoolNode>>([new(){Address=second.Address}]);
+        Task<IReadOnlyList<ProxyPoolNode>> Refill(int _,CancellationToken token)=>Task.FromResult<IReadOnlyList<ProxyPoolNode>>([new(){Address=second.Address}]);
         var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=1,UseProxyFlow=true,DelayMs=1,ProxyTtlSeconds=1,ProxyTimeoutSeconds=2},[new(){Address=first.Address}],Refill).Id);
         Check(done.State=="Completed"&&done.RowsCommitted==3,"TTL task completes");var routes=verifier.Routes.ToArray();Check(routes.Length==3&&routes[0]==first.Address&&routes.Skip(1).All(x=>x==second.Address),"expired route reused for a new account");
     }

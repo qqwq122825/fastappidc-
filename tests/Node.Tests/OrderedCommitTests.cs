@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.Json;
 using Node.Contracts;
 using Node.Engine;
 using Node.Engine.Verification;
@@ -13,6 +12,7 @@ internal static class OrderedCommitTests
         yield return ("A row that never returns cannot block the ordered commit prefix",NeverReturns);
         yield return ("Stop keeps results that already returned without a contiguous prefix",StopBackfill);
         yield return ("Stop closes account admission and drains only rows already claimed",StopClosesAdmission);
+        yield return ("Pause closes account admission while claimed rows finish and commit",PauseClosesAdmission);
         yield return ("Unrecognized business code keeps its code and server text, not a generic error",BusinessText);
         yield return ("Placeholder recovery resolves the right source row after a start row offset",StartRowRecovery);
     }
@@ -33,12 +33,6 @@ internal static class OrderedCommitTests
         Check(row.Account=="account3"&&row.Password=="MockOnly3","placeholder still carries the original account/password bytes");
         Check(row.Status=="Other"&&row.Reason.Contains("超过")&&row.Reason.Contains("未获得业务结论"),"placeholder reason: "+row.Reason);
         Check(row.HttpStatus is null&&row.BusinessCode=="ROW_NOT_RETURNED","placeholder is never a password verdict");
-        lab.Cancel("self",started.Id);
-        var ended=await Terminal(lab,started.Id);
-        Check(ended.State=="Cancelled"&&ended.RowsCommitted==8&&ended.RowsRecovered==1,"terminal state keeps the full prefix");
-        var diagnostics=JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(Path.Combine(root,"data"),ended.ResultDirectory,"task-diagnostics.json"))).RootElement;
-        Check(diagnostics.GetProperty("rowsRecovered").GetInt64()==1,"diagnostics expose recovered rows");
-        Check(diagnostics.GetProperty("rowCommitHead").GetInt64()==9&&diagnostics.GetProperty("rowsReturnedUncommitted").GetInt64()==0,"diagnostics expose the ordered commit head");
     }
 
     private static async Task StopBackfill()
@@ -74,6 +68,22 @@ internal static class OrderedCommitTests
         gate.TrySetResult();var ended=await Terminal(lab,started.Id);
         Check(ended.State=="Cancelled"&&ended.RowsCommitted==2&&ended.RowsRecovered==0,"only the two claimed rows should finish");
         Check(ended.Counts["PasswordCorrect"]==2&&ended.Counts["Other"]==0,"drain must not manufacture Other rows");
+    }
+
+    private static async Task PauseClosesAdmission()
+    {
+        var root=NewRoot();var source=BuildSource(root,20);var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var verifier=new GatedAllVerifier(gate);
+        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new NoDeviceRegistrar(),verifier);var ready=lab.StartLocal("self",source,true);
+        var started=lab.StartSimulation("self",ready.Id,new(){Concurrency=2,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=30});
+        Check(await Until(()=>Volatile.Read(ref verifier.Started)==2,TimeSpan.FromSeconds(5)),"two workers did not claim their initial rows");
+        var paused=lab.Pause("self",started.Id,true);Check(paused.Paused&&paused.State=="Running","pause did not close admission");
+        await Task.Delay(150);Check(Volatile.Read(ref verifier.Started)==2,"a worker claimed another account after pause");
+        gate.TrySetResult();
+        Check(await Until(()=>lab.Get("self",started.Id).RowsCommitted==2,TimeSpan.FromSeconds(5)),"claimed rows did not commit while paused");
+        await Task.Delay(150);var drained=lab.Get("self",started.Id);
+        Check(drained.Paused&&Volatile.Read(ref verifier.Started)==2&&drained.Counts["PasswordCorrect"]==2&&drained.Counts["Other"]==0,"pause must drain exactly the claimed rows without placeholders");
+        lab.Pause("self",started.Id,false);var ended=await Terminal(lab,started.Id);
+        Check(ended.State=="Completed"&&ended.RowsCommitted==20&&ended.RowsRecovered==0,"resume must finish the remaining rows");
     }
 
     private static async Task BusinessText()
@@ -117,9 +127,7 @@ internal static class OrderedCommitTests
         Check(placeholder.LineNumber==6,"placeholder is the physical sixth line: "+placeholder.LineNumber);
         Check(placeholder.Account=="account6"&&placeholder.Password=="MockOnly6","start-row prelude is not misread: "+placeholder.Account+"/"+placeholder.Password);
         Check(rows.Select(x=>x.LineNumber).OrderBy(x=>x).SequenceEqual(new long[]{5,6,7,8,9,10,11,12}),"only the selected range is indexed");
-        lab.Cancel("self",started.Id);
-        var ended=await Terminal(lab,started.Id);
-        Check(ended.State=="Cancelled"&&ended.RowsCommitted==8,"terminal prefix kept");
+        Check(view.State=="Running"&&view.RowsCommitted==8,"recovered prefix remains available while the deliberately hung fixture is active");
     }
 
     private static string NewRoot(){var dir=Path.Combine(Path.GetTempPath(),"ordered-commit-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);return dir;}

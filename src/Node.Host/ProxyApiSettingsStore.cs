@@ -33,7 +33,7 @@ public sealed class ProxyApiSettingsStore
         ArgumentNullException.ThrowIfNull(settings);
         if(settings.ListenPort is <1024 or >65535)throw new ArgumentException("服务端口必须为1024..65535；本地和外部共用该端口。");
         if(settings.StartRow is <0 or >int.MaxValue)throw new ArgumentException("开始行号必须为0..2147483647。");
-        if(settings.PublicHeaderReuse is <1 or >1000000||settings.ProxyMaxUses is <1 or >1000000||settings.DeviceMaxUses<1||settings.DeviceCooldownSeconds is <0 or >3600)throw new ArgumentException("公共头/入口/设备次数或冷却参数超出范围。");
+        if(settings.PublicHeaderReuse is <1 or >1000000||settings.ProxyMaxUses is <0 or >1000000||settings.DeviceMaxUses<1||settings.DeviceCooldownSeconds is <0 or >3600)throw new ArgumentException("公共头/入口/设备次数或冷却参数超出范围。");
         if (settings.ProxyKind != ProxyKind.Socks5) throw new ArgumentException("当前节点协议固定为 SOCKS5。");
         if (settings.Concurrency is <1 or >8192) throw new ArgumentException("并发必须为1..8192。");
         if (settings.RetryCount is < 0 or > 5) throw new ArgumentException("重试次数必须为 0..5（额外尝试次数）。");

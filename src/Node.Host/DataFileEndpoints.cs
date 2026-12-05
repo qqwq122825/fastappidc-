@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Http.Features;
 using Node.Contracts;
@@ -7,11 +8,22 @@ namespace Node.Host;
 
 internal static class DataFileEndpoints
 {
+    private sealed class LocalOpenJob(string owner,LocalFileOpenView view)
+    {
+        private readonly object sync=new();
+        internal string Owner { get; }=owner;
+        internal DateTime CreatedUtc { get; }=DateTime.UtcNow;
+        internal CancellationTokenSource Cancellation { get; }=new();
+        private LocalFileOpenView view=view;
+        internal LocalFileOpenView Snapshot(){lock(sync)return view;}
+        internal void Update(Func<LocalFileOpenView,LocalFileOpenView> change){lock(sync)view=change(view);}
+    }
     public static void Map(WebApplication app, DataFileWorkspace lab, Func<HttpContext, string, FileSimulationRequest, Task<DataFileView>> startProxyFlow)
     {
         var tickets = new Dictionary<string, (string Owner, string Id, string Category, DateTime Expires)>();
         var ticketSync = new object();
         var exportTickets = new Dictionary<string, (string Owner, string Id, string FileId, DateTime Expires)>();
+        var localOpens=new ConcurrentDictionary<string,LocalOpenJob>();var localOpenGate=new SemaphoreSlim(1,1);
         // Keep preparation/upload mutations serialized, but never hold the control
         // gate while streaming. Cleanup fails fast while a download owns its files.
         var fileRequestGate=new SemaphoreSlim(1,1);var activeDownloads=0;
@@ -51,6 +63,40 @@ internal static class DataFileEndpoints
         }
         app.MapPost("/files/local", (LocalDataFileRequest request, HttpContext c) =>
             (bool)c.Items["admin"]! ? Safe(() => Results.Json(lab.StartLocal(Owner(c), request.Path, request.PrepareOnly))) : Results.StatusCode(403));
+        IResult BeginLocalOpen(LocalDataFileRequest request,HttpContext c)
+        {
+            if(!(bool)c.Items["admin"]!)return Results.StatusCode(403);
+            try
+            {
+                var path=Path.GetFullPath(request.Path);var info=new FileInfo(path);
+                if(!info.Exists||!path.EndsWith(".txt",StringComparison.OrdinalIgnoreCase)||info.Length<=0||info.Length>DataFileWorkspace.MaximumFileBytes)return Results.BadRequest(new{error="请选择1个可读且不超过16GiB的TXT文件。"});
+                foreach(var old in localOpens.Where(item=>item.Value.CreatedUtc<DateTime.UtcNow.AddHours(-1)).Select(item=>item.Key).ToArray())localOpens.TryRemove(old,out _);
+                if(!localOpenGate.Wait(0))return Results.Conflict(new{error="已有文件正在识别或转码，请等待完成。"});
+                var ticket=Guid.NewGuid().ToString("N");var job=new LocalOpenJob(Owner(c),new(){Ticket=ticket,State="Detecting",Name=info.Name,TotalBytes=info.Length,Message="正在识别前1MiB编码…"});localOpens[ticket]=job;
+                _=Task.Run(()=>
+                {
+                    try
+                    {
+                        var result=lab.StartLocal(job.Owner,path,request.PrepareOnly,(processed,total,encoding,converting)=>job.Update(view=>view with{State=converting?"Converting":"Detecting",BytesProcessed=processed,TotalBytes=total,Encoding=encoding,Converting=converting,Message=converting?$"检测到{encoding}，正在转为UTF-8…":$"已识别{encoding}，无需转码。"}),job.Cancellation.Token);
+                        job.Update(view=>view with{State="Completed",BytesProcessed=view.TotalBytes,Encoding=result.HeaderEncoding,Converting=result.Source=="LocalConverted",Message=result.Source=="LocalConverted"?"转码完成，UTF-8文件已就绪。":"标准UTF-8文件已就绪。",Result=result});
+                    }
+                    catch(OperationCanceledException){job.Update(view=>view with{State="Cancelled",Message="文件打开已取消。"});}
+                    catch(FormatException error){job.Update(view=>view with{State="Failed",Message=error.Message});}
+                    catch(Exception error)when(error is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException){job.Update(view=>view with{State="Failed",Message="文件处理失败："+error.Message});}
+                    catch(Exception error){RunLog.Error("file","background-open-failed",error);job.Update(view=>view with{State="Failed",Message="文件处理发生内部错误，请查看 data\\run.log。"});}
+                    finally{localOpenGate.Release();}
+                });
+                return Results.Json(job.Snapshot(),statusCode:202);
+            }
+            catch(Exception error)when(error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException){return Results.BadRequest(new{error="无法打开TXT："+error.Message});}
+        }
+        app.MapPost("/local-file-open",BeginLocalOpen);
+        app.MapGet("/local-file-open/{ticket}",(string ticket,HttpContext c)=>localOpens.TryGetValue(ticket,out var job)&&job.Owner==Owner(c)?Results.Json(job.Snapshot()):Results.NotFound());
+        app.MapDelete("/local-file-open/{ticket}",(string ticket,HttpContext c)=>
+        {
+            if(!localOpens.TryGetValue(ticket,out var job)||job.Owner!=Owner(c))return Results.NotFound();
+            job.Cancellation.Cancel();return Results.Json(job.Snapshot());
+        });
         app.MapPost("/files/uploads", (UploadFileRequest request, HttpContext c) => Safe(() => Results.Json(lab.CreateUpload(Owner(c), request))));
         app.MapGet("/files/uploads/{id}", (string id, HttpContext c) => Safe(() => Results.Json(lab.Upload(Owner(c), id))));
         app.MapPut("/files/uploads/{id}", async (string id, HttpContext c) =>

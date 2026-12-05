@@ -1,24 +1,26 @@
 namespace Node.Engine;
 
 public sealed record LiveProxyEntry(string Address,int CatalogId);
-public sealed record LiveProxyPoolView(int Target,int Available,int Cooling,int Expired,int Evicted,int Refills,string State,string Error);
+public sealed record LiveProxyPoolView(int Target,int RefillFloor,int Available,int Usable,int Cooling,int Expired,int Evicted,int Refills,string State,string Error);
 
 /// <summary>Bounded least-used shared leases. No exclusive-IP cap on async concurrency.</summary>
 public sealed class ExpiringProxyPool
 {
+    public const int PreparationFailureThreshold=3;
     internal sealed class Entry
     {
-        public required LiveProxyEntry Value;public long Expires,Order,RetryAfter;public int InUse;public bool Failed;
+        public required LiveProxyEntry Value;public long Expires,Order,RetryAfter;public int InUse,PreparationFailures;public bool Retiring;
     }
-    private readonly object sync=new();private readonly TimeProvider clock;private readonly long ttl,lead,retryDelay;
+    private readonly object sync=new();private readonly TimeProvider clock;private readonly long ttl,lead,retryDelay;private readonly int refillFloor;
     private readonly Dictionary<string,Entry> entries=new(StringComparer.Ordinal);
     private readonly Dictionary<string,long> quarantine=new(StringComparer.Ordinal);
     private readonly SortedSet<Entry> ready=new(Comparer<Entry>.Create((a,b)=>{var compare=a.InUse.CompareTo(b.InUse);if(compare!=0)return compare;compare=a.Order.CompareTo(b.Order);return compare!=0?compare:StringComparer.Ordinal.Compare(a.Value.Address,b.Value.Address);}));
-    private TaskCompletionSource changed=Signal();private long sequence;private int expired,evicted,refills;private string state="Ready",error="";
+    private TaskCompletionSource changed=Signal();private long sequence;private int expired,evicted,refills;private bool filledTarget;private string state="Ready",error="";
     public int Target { get; }
-    public ExpiringProxyPool(int target,int ttlSeconds,TimeProvider? timeProvider=null)
+    public ExpiringProxyPool(int target,int ttlSeconds,TimeProvider? timeProvider=null,int? refillFloor=null)
     {
         if(target is <1 or >8192||ttlSeconds is <1 or >3600)throw new ArgumentOutOfRangeException();Target=target;clock=timeProvider??TimeProvider.System;
+        this.refillFloor=Math.Clamp(refillFloor??Math.Min(100,Math.Max(1,(target+1)/2)),1,target);
         ttl=checked((long)(ttlSeconds*(double)clock.TimestampFrequency));lead=checked((long)(Math.Min(10,ttlSeconds/6d)*clock.TimestampFrequency));retryDelay=checked((long)(Math.Min(3,Math.Max(1,ttlSeconds/10d))*clock.TimestampFrequency));
     }
     private static TaskCompletionSource Signal()=>new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -31,7 +33,10 @@ public sealed class ExpiringProxyPool
         foreach(var key in quarantine.Where(p=>p.Value<=now).Select(p=>p.Key).ToArray())quarantine.Remove(key);
     }
     public long Timestamp=>clock.GetTimestamp();
-    public bool NeedsRefill { get {lock(sync){var now=Timestamp;Trim(now);return entries.Values.Count(e=>e.Expires>now+lead)<Target;}} }
+    public int RefillFloor=>refillFloor;
+    private int UsableCount(long now)=>entries.Values.Count(e=>!e.Retiring&&e.RetryAfter<=now&&e.Expires>now+lead);
+    public int RefillDemand { get {lock(sync){var now=Timestamp;Trim(now);var fresh=entries.Values.Count(e=>!e.Retiring&&e.Expires>now+lead);var usable=UsableCount(now);return filledTarget?(usable<RefillFloor?Target-usable:0):Math.Max(0,Target-fresh);}} }
+    public bool NeedsRefill=>RefillDemand>0;
     public void BeginRefill(){lock(sync){state="Extracting";error="";}}
     public void RefillFailed(string message){lock(sync){state="WaitingRefill";error=message;Pulse();}}
     public void Merge(IReadOnlyList<LiveProxyEntry> batch,long requestedAt)
@@ -43,24 +48,24 @@ public sealed class ExpiringProxyPool
             foreach(var item in batch.DistinctBy(e=>e.Address))
             {
                 if(quarantine.ContainsKey(item.Address))continue;
-                if(entries.TryGetValue(item.Address,out var existing)){existing.Expires=expires;continue;}
-                if(entries.Count>=Target)
+                if(entries.TryGetValue(item.Address,out var existing)){if(!existing.Retiring)existing.Expires=expires;continue;}
+                if(entries.Values.Count(e=>!e.Retiring)>=Target)
                 {
-                    var retiring=entries.Values.Where(e=>e.Expires<=now+lead).MinBy(e=>e.Expires);
+                    var retiring=entries.Values.Where(e=>e.RetryAfter>now||e.Expires<=now+lead).OrderByDescending(e=>e.RetryAfter>now).ThenBy(e=>e.Expires).FirstOrDefault();
                     if(retiring is null)continue;ready.Remove(retiring);entries.Remove(retiring.Value.Address);
                 }
                 var node=new Entry{Value=item,Expires=expires,Order=++sequence};entries.Add(item.Address,node);ready.Add(node);
             }
-            refills++;state=entries.Count>0?"Ready":"WaitingRefill";error=entries.Count>0?"":"新批次没有可用入口（重复、隔离或已过期）。";Pulse();
+            filledTarget|=entries.Values.Count(e=>!e.Retiring)>=Target;refills++;state=ready.Count>0?"Ready":"WaitingRefill";error=ready.Count>0?"":"新批次没有可用入口（重复、隔离或已过期）。";Pulse();
         }
     }
-    public async ValueTask<Lease> AcquireAsync(CancellationToken token=default,bool waitForRefill=true)
+    public async ValueTask<Lease> AcquireAsync(CancellationToken token=default,bool waitForRefill=true,string? excludeAddress=null)
     {
         while(true)
         {
             Task wait;var retryMilliseconds=0;lock(sync)
             {
-                var now=Timestamp;Trim(now);if(ready.Min is { } node){ready.Remove(node);node.InUse++;node.Order=++sequence;ready.Add(node);return new Lease(this,node);}
+                var now=Timestamp;Trim(now);var node=string.IsNullOrEmpty(excludeAddress)?ready.Min:ready.FirstOrDefault(e=>!StringComparer.OrdinalIgnoreCase.Equals(e.Value.Address,excludeAddress));if(node is not null){ready.Remove(node);node.InUse++;node.Order=++sequence;ready.Add(node);return new Lease(this,node);}
                 var next=entries.Values.Where(e=>e.RetryAfter>now).MinBy(e=>e.RetryAfter);
                 if(next is not null){state="Cooling";error="入口质量重试冷却中；保留IP，稍后重新使用。";retryMilliseconds=(int)Math.Clamp((next.RetryAfter-now)*1000d/clock.TimestampFrequency,1,250);}
                 else{state="WaitingRefill";if(!waitForRefill)throw new IOException("没有有效入口，且未配置补池器。");}
@@ -78,26 +83,61 @@ public sealed class ExpiringProxyPool
     {
         lock(sync)
         {
-            var now=Timestamp;if(!entries.TryGetValue(lease.Value.Address,out var node)||!ReferenceEquals(node,lease.Node)||node.Expires<=now)return;
+            var now=Timestamp;if(!entries.TryGetValue(lease.Value.Address,out var node)||!ReferenceEquals(node,lease.Node)||node.Expires<=now||node.Retiring)return;
             ready.Remove(node);node.RetryAfter=Math.Min(node.Expires,Math.Max(node.RetryAfter,now+retryDelay));state=ready.Count>0?"Ready":"Cooling";error=ready.Count>0?"":"入口质量重试冷却中；保留IP，稍后重新使用。";Pulse();
         }
+    }
+    /// <summary>Preparation health callback. Success from any worker clears the shared
+    /// consecutive-failure score, so one unlucky worker cannot delete an IP that other
+    /// workers are using successfully.</summary>
+    public void ReportPreparationSuccess(Lease lease)
+    {
+        lock(sync)
+        {
+            if(entries.TryGetValue(lease.Value.Address,out var node)&&ReferenceEquals(node,lease.Node)&&!node.Retiring)
+            {
+                node.PreparationFailures=0;
+                if(node.RetryAfter>0){ready.Remove(node);node.RetryAfter=0;ready.Add(node);Pulse();}
+            }
+        }
+    }
+    /// <summary>Records one failed device-registration/public-header attempt. At three
+    /// consecutive failures the entry stops accepting new leases. Existing leases stay
+    /// valid and the entry is removed only after their final Dispose.</summary>
+    public bool ReportPreparationFailure(Lease lease)
+    {
+        lock(sync)
+        {
+            var now=Timestamp;
+            if(!entries.TryGetValue(lease.Value.Address,out var node)||!ReferenceEquals(node,lease.Node)||node.Expires<=now)return true;
+            if(node.Retiring)return true;
+            if(++node.PreparationFailures<PreparationFailureThreshold)return false;
+            BeginRetire(node,now,"设备注册/公共头连续失败，入口停止分配；现有线程完成后删除。");return true;
+        }
+    }
+    private void BeginRetire(Entry node,long now,string message)
+    {
+        if(node.Retiring)return;
+        node.Retiring=true;ready.Remove(node);quarantine[node.Value.Address]=now+ttl;evicted++;
+        if(node.InUse==0)entries.Remove(node.Value.Address);
+        state=ready.Count>0?"Ready":"WaitingRefill";error=ready.Count>0?"":message;Pulse();
     }
     public void Evict(Lease lease)
     {
         lock(sync)
         {
-            var address=lease.Value.Address;quarantine[address]=Timestamp+ttl;
-            lease.Node.Failed=true;if(entries.Remove(address,out var node)){node.Failed=true;ready.Remove(node);evicted++;}Pulse();
+            if(entries.TryGetValue(lease.Value.Address,out var node)&&ReferenceEquals(node,lease.Node))
+                BeginRetire(node,Timestamp,"坏入口已停止分配；现有线程完成后删除并补池。");
         }
     }
-    public LiveProxyPoolView Snapshot(){lock(sync){var now=Timestamp;Trim(now);return new(Target,entries.Count,entries.Values.Count(e=>e.RetryAfter>now),expired,evicted,refills,state,error);}}
+    public LiveProxyPoolView Snapshot(){lock(sync){var now=Timestamp;Trim(now);return new(Target,RefillFloor,entries.Values.Count(e=>!e.Retiring),UsableCount(now),entries.Values.Count(e=>!e.Retiring&&e.RetryAfter>now),expired,evicted,refills,state,error);}}
     public sealed class Lease:IDisposable
     {
         private ExpiringProxyPool? owner;private readonly Entry node;
         internal Entry Node=>node;
         internal Lease(ExpiringProxyPool owner,Entry node){this.owner=owner;this.node=node;}
         public LiveProxyEntry Value=>node.Value;
-        public bool Valid { get {var pool=owner;if(pool is null)return false;lock(pool.sync)return node.Expires>pool.Timestamp&&!node.Failed;} }
-        public void Dispose(){var pool=Interlocked.Exchange(ref owner,null);if(pool is null)return;lock(pool.sync){var active=pool.entries.TryGetValue(Value.Address,out var current)&&ReferenceEquals(node,current);if(active)pool.ready.Remove(node);node.InUse--;if(active&&node.RetryAfter<=pool.Timestamp)pool.ready.Add(node);pool.Pulse();}}
+        public bool Valid { get {var pool=owner;if(pool is null)return false;lock(pool.sync)return node.Expires>pool.Timestamp;} }
+        public void Dispose(){var pool=Interlocked.Exchange(ref owner,null);if(pool is null)return;lock(pool.sync){var active=pool.entries.TryGetValue(Value.Address,out var current)&&ReferenceEquals(node,current);if(active)pool.ready.Remove(node);node.InUse--;if(active&&node.Retiring&&node.InUse==0)pool.entries.Remove(Value.Address);else if(active&&!node.Retiring&&node.RetryAfter<=pool.Timestamp)pool.ready.Add(node);pool.Pulse();}}
     }
 }
