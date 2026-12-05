@@ -50,7 +50,7 @@ internal static class BugfixRegressionTests
     {
         var root=Root();var input=Path.Combine(root,"input.txt");await File.WriteAllTextAsync(input,"fixture----OnlySynthetic");await using var socks=new Socks();
         var verifier=new FixtureVerifier(thrown);using var lab=new DataFileWorkspace(Path.Combine(root,"data"),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);
-        var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=1,UseProxyFlow=true,DelayMs=1,ProxyRetryCount=0,ProxyTimeoutSeconds=1,DebugMode=true},[new(){Address=socks.Address}]).Id);
+        var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=1,UseProxyFlow=true,DelayMs=1,ProxyRetryCount=0,ProxyTimeoutSeconds=1,DebugMode=true,DeferredTimeoutLimit=0},[new(){Address=socks.Address}]).Id);
         Check(done.State=="Completed"&&done.RowsCommitted==1&&done.Counts["Timeout"]==1,$"state={done.State} rows={done.RowsCommitted} timeout={done.Counts["Timeout"]}");
         Check(verifier.Calls==1&&socks.Greetings==1,"no replacement attempt after exhausted budget");
     }

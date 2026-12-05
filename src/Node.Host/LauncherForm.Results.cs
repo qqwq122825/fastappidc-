@@ -33,7 +33,7 @@ internal sealed partial class LauncherForm
         if(!dataResultsView)return;tableTitle.Text=viewingHistory?"历史结果 · "+view.Name:"当前任务结果";
         var prepared=view.Mode=="PreflightOnly_NoBusinessValidation";
         var poolWait=view.ProxyFlow&&view.State=="Running"&&view.ProxyPoolUsable==0?" · 全部线程等待补池":"";
-        proxyPoolInfo.Text=view.ProxyFlow?$"{(view.LowIpMode?"低IP模式":"多IP模式")} · IP池状态：可用 {view.ProxyPoolUsable:N0}/{view.ProxyPoolTarget:N0} · 补池线 {view.ProxyPoolUsable:N0}/{view.ProxyPoolRefillFloor:N0} · 总入口 {view.ProxyPoolAvailable:N0} · 冷却 {view.ProxyPoolCooling:N0}\n入口故障 {view.ProxyEntryFailures:N0} · 已删除 {view.ProxyPoolEvicted:N0} · 业务超时 {view.BusinessTimeouts:N0} · {view.ProxyPoolState}{poolWait} {view.ProxyPoolError}":"IP池状态：未启用代理。";
+        proxyPoolInfo.Text=view.ProxyFlow?$"{(view.LowIpMode?"低IP模式":"多IP模式")} · IP池状态：可用 {view.ProxyPoolUsable:N0}/{view.ProxyPoolTarget:N0} · 补池线 {view.ProxyPoolUsable:N0}/{view.ProxyPoolRefillFloor:N0} · 总入口 {view.ProxyPoolAvailable:N0} · 冷却 {view.ProxyPoolCooling:N0}\n入口故障 {view.ProxyEntryFailures:N0} · 已删除 {view.ProxyPoolEvicted:N0} · 业务超时 {view.BusinessTimeouts:N0} · 末尾队列 {view.DeferredRetriesCompleted:N0}/{view.DeferredTimeoutsQueued:N0} · 已解决 {view.DeferredRetriesResolved:N0} · {view.DeferredRetryPhase}{view.ProxyPoolState}{poolWait} {view.ProxyPoolError}":"IP池状态：未启用代理。";
         var keys=new[]{"PasswordCorrect","PasswordIncorrect","NotActivated","Locked","TwoFactor","NotExists","Timeout","Other"};
         var partialTotal=view.TotalRows==0&&view.RowsRead.GetValueOrDefault()>0;
         var titles=new[]{"总数","完成","剩余","速度","密码正确","密码错误","未激活","锁定","双重验证","不存在","超时","其他"};

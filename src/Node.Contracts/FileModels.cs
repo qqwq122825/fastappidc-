@@ -157,6 +157,10 @@ public sealed record DataFileView
     public int ProxyPoolRefills { get; init; }
     public long ProxyEntryFailures { get; init; }
     public long BusinessTimeouts { get; init; }
+    public long DeferredTimeoutsQueued { get; init; }
+    public long DeferredRetriesCompleted { get; init; }
+    public long DeferredRetriesResolved { get; init; }
+    public string DeferredRetryPhase { get; init; } = "";
     public string ProxyPoolState { get; init; } = "";
     public string ProxyPoolError { get; init; } = "";
     public long DebugAttemptsWritten { get; init; }
@@ -268,6 +272,9 @@ public sealed record FileSimulationRequest
     // A positive value is clamped to 1..3600s; finite offline fixtures use small values.
     public int RowDeadlineSeconds { get; init; }
     public int ProxyRetryCount { get; init; }
+    // Main UI default: exhausted first-stage timeouts are replayed at the end with
+    // fresh IP/device/header data until this per-row timeout counter is reached.
+    public int DeferredTimeoutLimit { get; init; } = 20;
     public int Concurrency { get; init; } = 2000;
     // Positive DelayMs is a fixed-delay compatibility option for finite offline fixtures.
     public int DelayMs { get; init; }

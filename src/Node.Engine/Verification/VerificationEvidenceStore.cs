@@ -32,29 +32,29 @@ internal sealed class VerificationEvidenceStore : IDisposable
     }
     public void Append(VerificationEvidence? evidence)
     {
-        long offset=-1;
-        if(evidence is not null)
-        {
-            evidence=evidence with{SoftwareError=null}; // Software failures live only in errors.txt.
-            // Normal mode stores outcomes, not per-request diagnostic prose.
-            if(!detailed)evidence=evidence with{BusinessCode=Compact(evidence.BusinessCode,96),WebReview=Compact(evidence.WebReview,64),Reason="",TimeoutDetail="",SoftwareError=null,SpdDiagnostic=""};
-            if(evidence.HttpStatus is <100 or >599||evidence.BusinessCode.Length>256||evidence.WebReview.Length>256||evidence.Reason.Length>1024||evidence.TimeoutDetail.Length>1024)throw new InvalidDataException("Verifier evidence exceeds bounded result contract.");
-            if(!templates.TryGetValue(evidence,out offset))
-            {
-                var bytes=JsonSerializer.SerializeToUtf8Bytes(evidence);if(bytes.Length>16384)throw new InvalidDataException("Verifier evidence too large.");
-                if(!detailed&&(normalLimitOffset>=0||data.Length+bytes.Length+1+NormalLimitRecord.Length+1>NormalEvidenceLimitBytes))
-                    offset=NormalLimit();
-                else
-                {
-                    offset=data.Position;data.Write(bytes);data.WriteByte(10);
-                    // Keep common normal-mode templates rather than flushing all
-                    // 256 entries whenever one uncommon response appears.
-                    if(detailed&&templates.Count>=256)templates.Clear();
-                    if(templates.Count<256)templates[evidence]=offset;
-                }
-            }
-        }
+        var offset=Store(evidence);
         BinaryPrimitives.WriteInt64LittleEndian(position,offset);index.Write(position);
+    }
+    public void Replace(long zeroBasedRow,VerificationEvidence? evidence)
+    {
+        if(zeroBasedRow<0||zeroBasedRow>=index.Length/8)throw new ArgumentOutOfRangeException(nameof(zeroBasedRow));
+        var offset=Store(evidence);BinaryPrimitives.WriteInt64LittleEndian(position,offset);
+        index.Position=checked(zeroBasedRow*8);index.Write(position);index.Position=index.Length;
+    }
+    private long Store(VerificationEvidence? evidence)
+    {
+        long offset=-1;if(evidence is null)return offset;
+        evidence=evidence with{SoftwareError=null}; // Software failures live only in errors.txt.
+        // Normal mode stores outcomes, not per-request diagnostic prose.
+        if(!detailed)evidence=evidence with{BusinessCode=Compact(evidence.BusinessCode,96),WebReview=Compact(evidence.WebReview,64),Reason="",TimeoutDetail="",SoftwareError=null,SpdDiagnostic=""};
+        if(evidence.HttpStatus is <100 or >599||evidence.BusinessCode.Length>256||evidence.WebReview.Length>256||evidence.Reason.Length>1024||evidence.TimeoutDetail.Length>1024)throw new InvalidDataException("Verifier evidence exceeds bounded result contract.");
+        if(templates.TryGetValue(evidence,out offset))return offset;
+        data.Position=data.Length;var bytes=JsonSerializer.SerializeToUtf8Bytes(evidence);if(bytes.Length>16384)throw new InvalidDataException("Verifier evidence too large.");
+        if(!detailed&&(normalLimitOffset>=0||data.Length+bytes.Length+1+NormalLimitRecord.Length+1>NormalEvidenceLimitBytes))return NormalLimit();
+        offset=data.Position;data.Write(bytes);data.WriteByte(10);
+        if(detailed&&templates.Count>=256)templates.Clear();
+        if(templates.Count<256)templates[evidence]=offset;
+        return offset;
     }
     private long NormalLimit()
     {

@@ -88,6 +88,11 @@ public sealed class DevicePool
         List<RegisteredDevice> removed=[];lock(sync){if(leased!=0||registering!=0)throw new InvalidOperationException("Devices busy.");while(idle.TryDequeue(out var node)){ids.Remove(node.Device.Id);retired++;removed.Add(node.Device);}}
         foreach(var device in removed)await RetireQuietlyAsync(device);
     }
+    public async Task DeleteIdleAsync()
+    {
+        List<RegisteredDevice> removed=[];lock(sync){if(leased!=0||registering!=0)throw new InvalidOperationException("Devices busy.");while(idle.TryDequeue(out var node)){ids.Remove(node.Device.Id);retired++;removed.Add(node.Device);}}
+        foreach(var device in removed)await DeleteQuietlyAsync(device);
+    }
     public sealed class Lease : IAsyncDisposable
     {
         private DevicePool? pool;private readonly Entry node;

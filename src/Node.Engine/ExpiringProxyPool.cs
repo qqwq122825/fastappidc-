@@ -59,13 +59,13 @@ public sealed class ExpiringProxyPool
             filledTarget|=entries.Values.Count(e=>!e.Retiring)>=Target;refills++;state=ready.Count>0?"Ready":"WaitingRefill";error=ready.Count>0?"":"新批次没有可用入口（重复、隔离或已过期）。";Pulse();
         }
     }
-    public async ValueTask<Lease> AcquireAsync(CancellationToken token=default,bool waitForRefill=true,string? excludeAddress=null)
+    public async ValueTask<Lease> AcquireAsync(CancellationToken token=default,bool waitForRefill=true,string? excludeAddress=null,IReadOnlySet<string>? excludeAddresses=null)
     {
         while(true)
         {
             Task wait;var retryMilliseconds=0;lock(sync)
             {
-                var now=Timestamp;Trim(now);var node=string.IsNullOrEmpty(excludeAddress)?ready.Min:ready.FirstOrDefault(e=>!StringComparer.OrdinalIgnoreCase.Equals(e.Value.Address,excludeAddress));if(node is not null){ready.Remove(node);node.InUse++;node.Order=++sequence;ready.Add(node);return new Lease(this,node);}
+                var now=Timestamp;Trim(now);var node=ready.FirstOrDefault(e=>(string.IsNullOrEmpty(excludeAddress)||!StringComparer.OrdinalIgnoreCase.Equals(e.Value.Address,excludeAddress))&&(excludeAddresses is null||!excludeAddresses.Contains(e.Value.Address)));if(node is not null){ready.Remove(node);node.InUse++;node.Order=++sequence;ready.Add(node);return new Lease(this,node);}
                 var next=entries.Values.Where(e=>e.RetryAfter>now).MinBy(e=>e.RetryAfter);
                 if(next is not null){state="Cooling";error="入口质量重试冷却中；保留IP，稍后重新使用。";retryMilliseconds=(int)Math.Clamp((next.RetryAfter-now)*1000d/clock.TimestampFrequency,1,250);}
                 else{state="WaitingRefill";if(!waitForRefill)throw new IOException("没有有效入口，且未配置补池器。");}
@@ -128,6 +128,18 @@ public sealed class ExpiringProxyPool
         {
             if(entries.TryGetValue(lease.Value.Address,out var node)&&ReferenceEquals(node,lease.Node))
                 BeginRetire(node,Timestamp,"坏入口已停止分配；现有线程完成后删除并补池。");
+        }
+    }
+    /// <summary>Starts a clean final-retry generation without counting the intentional
+    /// rotation as a quality eviction. Call only after ordinary workers released leases.</summary>
+    public int ResetForFreshBatch()
+    {
+        lock(sync)
+        {
+            var now=Timestamp;Trim(now);var removed=entries.Count;
+            foreach(var node in entries.Values)quarantine[node.Value.Address]=now+ttl;
+            entries.Clear();ready.Clear();filledTarget=false;state="WaitingRefill";
+            error="普通队列完成，正在提取末尾重试专用的新入口。";Pulse();return removed;
         }
     }
     public LiveProxyPoolView Snapshot(){lock(sync){var now=Timestamp;Trim(now);return new(Target,RefillFloor,entries.Values.Count(e=>!e.Retiring),UsableCount(now),entries.Values.Count(e=>!e.Retiring&&e.RetryAfter>now),expired,evicted,refills,state,error);}}

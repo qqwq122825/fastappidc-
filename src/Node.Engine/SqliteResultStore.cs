@@ -25,7 +25,9 @@ internal sealed class SqliteResultStore : IDisposable
               simulated INTEGER NOT NULL,elapsed_ms INTEGER NOT NULL,srp_us INTEGER NOT NULL,timeout_count INTEGER NOT NULL,
               source_offset INTEGER NOT NULL,source_length INTEGER NOT NULL,device_used INTEGER NOT NULL,device_limit INTEGER NOT NULL,error_offset INTEGER,reason_code INTEGER NOT NULL,proxy_id INTEGER NOT NULL,device_id INTEGER NOT NULL,debug_reason TEXT,debug_timeout TEXT,apple_raw_reason TEXT);
             CREATE INDEX results_by_status ON results(result,line);
-            CREATE INDEX results_by_account ON results(account,line); PRAGMA user_version=1;
+            CREATE INDEX results_by_account ON results(account,line);
+            CREATE TABLE deferred_retries(line INTEGER PRIMARY KEY,queued_utc TEXT NOT NULL,state TEXT NOT NULL,initial_code TEXT NOT NULL,completed_utc TEXT,final_result TEXT);
+            CREATE INDEX deferred_retries_by_state ON deferred_retries(state,line); PRAGMA user_version=1;
             """;cmd.ExecuteNonQuery();
         }
         transaction=db.BeginTransaction();insert=db.CreateCommand();insert.Transaction=transaction;
@@ -52,6 +54,38 @@ internal sealed class SqliteResultStore : IDisposable
         var appleRawReason=DataFileWorkspace.AppleRawReason(evidence,result);
         object?[] values=[line,credentials?.Account,credentials?.Password,result,evidence.Stage,evidence.HttpStatus,evidence.Ec,evidence.Hsc,evidence.Au,evidence.BusinessCode,evidence.IsSimulated?1:0,elapsed,srp,timeouts,offset,length,used,limit,errorOffset,reason,proxy,device,retainReason&&evidence.Reason.Length>0?evidence.Reason:null,debug?evidence.TimeoutDetail:null,appleRawReason.Length>0?appleRawReason:null];
         for(var i=0;i<values.Length;i++)insert.Parameters[i].Value=values[i]??DBNull.Value;insert.ExecuteNonQuery();
+    }
+    public void EnqueueDeferred(long line,string code)
+    {
+        using var command=db.CreateCommand();command.Transaction=transaction;
+        command.CommandText="INSERT OR REPLACE INTO deferred_retries(line,queued_utc,state,initial_code,completed_utc,final_result) VALUES($line,$queued,'Pending',$code,NULL,NULL)";
+        command.Parameters.AddWithValue("$line",line);command.Parameters.AddWithValue("$queued",DateTimeOffset.UtcNow.ToString("O"));command.Parameters.AddWithValue("$code",code);command.ExecuteNonQuery();
+    }
+    public void UpdateDeferred(long line,AccountCredentials? credentials,string result,VerificationEvidence? evidence,int timeouts,int elapsed,int srp,int used,int limit,int reason,int proxy,int device)
+    {
+        evidence??=new();var retainReason=debug||result is "Other" or "Timeout"||evidence.SoftwareError is not null;
+        evidence=SoftwareDiagnostics.Sanitize(evidence,credentials?.Account??"",credentials?.Password??"");
+        var errorOffset=evidence.SoftwareError is {Category:"Fatal"} failure?Log(line,evidence,failure):null;
+        var appleRawReason=DataFileWorkspace.AppleRawReason(evidence,result);
+        using(var command=db.CreateCommand())
+        {
+            command.Transaction=transaction;command.CommandText="""
+            UPDATE results SET result=$result,stage=$stage,http=$http,ec=$ec,hsc=$hsc,au=$au,code=$code,simulated=$simulated,
+              elapsed_ms=$elapsed,srp_us=$srp,timeout_count=$timeouts,device_used=$used,device_limit=$limit,error_offset=$error,
+              reason_code=$reason,proxy_id=$proxy,device_id=$device,debug_reason=$debugReason,debug_timeout=$debugTimeout,apple_raw_reason=$appleRawReason
+            WHERE line=$line
+            """;
+            object?[] values=[line,result,evidence.Stage,evidence.HttpStatus,evidence.Ec,evidence.Hsc,evidence.Au,evidence.BusinessCode,evidence.IsSimulated?1:0,elapsed,srp,timeouts,used,limit,errorOffset,reason,proxy,device,retainReason&&evidence.Reason.Length>0?evidence.Reason:null,debug?evidence.TimeoutDetail:null,appleRawReason.Length>0?appleRawReason:null];
+            var names=new[]{"line","result","stage","http","ec","hsc","au","code","simulated","elapsed","srp","timeouts","used","limit","error","reason","proxy","device","debugReason","debugTimeout","appleRawReason"};
+            for(var i=0;i<names.Length;i++)command.Parameters.AddWithValue("$"+names[i],values[i]??DBNull.Value);
+            if(command.ExecuteNonQuery()!=1)throw new InvalidDataException("Deferred result row missing.");
+        }
+        using(var complete=db.CreateCommand())
+        {
+            complete.Transaction=transaction;complete.CommandText="UPDATE deferred_retries SET state='Completed',completed_utc=$completed,final_result=$result WHERE line=$line";
+            complete.Parameters.AddWithValue("$completed",DateTimeOffset.UtcNow.ToString("O"));complete.Parameters.AddWithValue("$result",result);complete.Parameters.AddWithValue("$line",line);
+            if(complete.ExecuteNonQuery()!=1)throw new InvalidDataException("Deferred retry row missing.");
+        }
     }
     private long? Log(long line,VerificationEvidence evidence,SoftwareError failure)
     {

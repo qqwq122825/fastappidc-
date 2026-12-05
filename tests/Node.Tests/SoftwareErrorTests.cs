@@ -21,7 +21,7 @@ internal static class SoftwareErrorTests
                     var data=Path.Combine(root,debug?"debug":"normal");string id;string folder;
                     using(var lab=new DataFileWorkspace(data,accountVerifier:new FixtureVerifier()))
                     {
-                        var ready=lab.StartLocal("self",source,true);var job=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=2,ValidateRowFormat=false,DebugMode=debug,ProxyRetryCount=0}).Id);id=job.Id;folder=Path.Combine(data,job.ResultDirectory);
+                        var ready=lab.StartLocal("self",source,true);var job=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=2,ValidateRowFormat=false,DebugMode=debug,ProxyRetryCount=0,DeferredTimeoutLimit=0}).Id);id=job.Id;folder=Path.Combine(data,job.ResultDirectory);
                         Check(job.State=="Completed"&&job.RowsCommitted==5&&job.SqliteResultsVersion==1,"SQL completed");
                         var rows=lab.Page("self",id,"all",1,100).Rows;
                         Check(rows[0].Stage==1&&rows[0].Account=="fixture1@example.test"&&rows[0].Password=="Synthetic-Pass-1"&&rows[0].SoftwareError is null,"business stored, no software error");
