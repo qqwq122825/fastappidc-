@@ -18,7 +18,8 @@ internal static class TimeoutRecoveryTests
         yield return ("Final timeout in debug mode never reads a disposed proxy lease",FinalTimeout);
         yield return ("Configured retry budget is really spent on an Apple business timeout and shown on the row",RetryBudgetSpent);
         yield return ("EC:-332000 spends the current retry budget and preserves Apple's raw reason",Ec332000RetryBudget);
-        yield return ("EC:-3000303 spends the current retry budget and preserves Apple's raw reason",Ec3000303RetryBudget);
+        yield return ("EC:-22405 spends the current retry budget and preserves Apple's raw reason",Ec22405RetryBudget);
+        yield return ("EC:-3000303 stays Other and does not spend either retry queue",Ec3000303StaysOther);
         yield return ("Exhausted first-stage timeout is queued then resolved with a fresh one-use device and public header",DeferredTimeoutResolves);
     }
 
@@ -109,14 +110,14 @@ internal static class TimeoutRecoveryTests
     private static async Task Ec332000RetryBudget()
         =>await TransientEcRetryBudget(-332000,AppleVerdict.TransientRetryCode);
 
-    private static async Task Ec3000303RetryBudget()
-        =>await TransientEcRetryBudget(-3000303,AppleVerdict.UnavailableRetryCode);
+    private static async Task Ec22405RetryBudget()
+        =>await TransientEcRetryBudget(-22405,AppleVerdict.CannotCompleteRetryCode,"This Action Cannot Be Completed");
 
-    private static async Task TransientEcRetryBudget(long ec,string expectedCode)
+    private static async Task TransientEcRetryBudget(long ec,string expectedCode,string rawReason="Error Description not available")
     {
         var root=Path.Combine(Path.GetTempPath(),"transient-ec-retry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         var source=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly");
-        var verifier=new TransientEcVerifier(ec);using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new Registrar(),verifier);
+        var verifier=new TransientEcVerifier(ec,rawReason);using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new Registrar(),verifier);
         var ready=lab.StartLocal("self",source,true);
         var running=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ProxyRetryCount=3,ValidateRowFormat=false});
         var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
@@ -124,7 +125,22 @@ internal static class TimeoutRecoveryTests
         Check(row.Status=="Timeout"&&row.BusinessCode==expectedCode,$"final EC:{ec} remains an explicit timeout result");
         Check(row.TimeoutCount==20&&done.BusinessTimeouts==21,$"EC:{ec} end-queue retry counters are not lost");
         Check(done.DeferredTimeoutsQueued==1&&done.DeferredRetriesCompleted==1&&done.DeferredRetriesResolved==0,$"EC:{ec} end-queue state is visible");
-        Check(row.AppleRawReason=="Error Description not available",$"Apple's raw EC:{ec} reason must remain visible: "+row.AppleRawReason);
+        Check(row.AppleRawReason==rawReason,$"Apple's raw EC:{ec} reason must remain visible: "+row.AppleRawReason);
+    }
+
+    private static async Task Ec3000303StaysOther()
+    {
+        var root=Path.Combine(Path.GetTempPath(),"nonretry-ec-3000303-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        var source=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly");
+        var verifier=new TransientEcVerifier(-3000303,"Error Description not available");using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new Registrar(),verifier);
+        var ready=lab.StartLocal("self",source,true);
+        var running=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ProxyRetryCount=3,ValidateRowFormat=false});
+        var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
+        Check(verifier.Calls==1,"EC:-3000303 must not consume the ordinary or deferred retry budget: "+verifier.Calls);
+        Check(row.Status=="Other"&&row.BusinessCode=="EC:-3000303","EC:-3000303 must return to Other classification");
+        Check(row.TimeoutCount==0&&done.BusinessTimeouts==0,"EC:-3000303 must not increment timeout counters");
+        Check(done.DeferredTimeoutsQueued==0&&done.DeferredRetriesCompleted==0,"EC:-3000303 must not enter the end queue");
+        Check(row.AppleRawReason=="Error Description not available","EC:-3000303 must retain Apple's raw reason");
     }
 
     private static async Task FinalTimeout()
@@ -212,15 +228,15 @@ internal static class TimeoutRecoveryTests
                 :new AccountVerificationResult(AccountOutcome.PasswordCorrect,Evidence:new(200,"OK","未执行","fixture resolved")));
         }
     }
-    private sealed class TransientEcVerifier(long ec):IAccountVerifier
+    private sealed class TransientEcVerifier(long ec,string rawReason="Error Description not available"):IAccountVerifier
     {
         public int Calls;
         public Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
         {
-            Interlocked.Increment(ref Calls);var verdict=AppleVerdict.Classify(ec,"Error Description not available");
+            Interlocked.Increment(ref Calls);var verdict=AppleVerdict.Classify(ec,rawReason);
             var evidence=new VerificationEvidence(200,verdict.Code,"未执行",verdict.Detail)
-            {Ec=ec,Stage=0,SoftwareError=new(){Category="Protocol",ErrorType=verdict.Code,Reason=verdict.Detail,RawError="Error Description not available"}};
-            return Task.FromResult(new AccountVerificationResult(verdict.Outcome,Evidence:evidence,Retryable:true));
+            {Ec=ec,Stage=0,SoftwareError=new(){Category="Protocol",ErrorType=verdict.Code,Reason=verdict.Detail,RawError=rawReason}};
+            return Task.FromResult(new AccountVerificationResult(verdict.Outcome,Evidence:evidence,Retryable:AppleVerdict.IsRetryCode(verdict.Code)));
         }
     }
     private sealed class HeaderFailureVerifier:IAccountVerifier

@@ -110,8 +110,10 @@ internal static class AppleProtocolTests
             Check(AppleVerdict.Classify(-1, "The account does not exist").Outcome == AccountOutcome.NotExists, "not exists");
             var transient=AppleVerdict.Classify(-332000,"Error Description not available");
             Check(transient.Outcome==AccountOutcome.Timeout&&transient.Code=="EC:-332000","EC:-332000 uses the configured retry path");
+            var cannotComplete=AppleVerdict.Classify(-22405,"This Action Cannot Be Completed");
+            Check(cannotComplete.Outcome==AccountOutcome.Timeout&&cannotComplete.Code=="EC:-22405","EC:-22405 uses the configured retry path");
             var unavailable=AppleVerdict.Classify(-3000303,"Error Description not available");
-            Check(unavailable.Outcome==AccountOutcome.Timeout&&unavailable.Code=="EC:-3000303","EC:-3000303 uses the configured retry path");
+            Check(unavailable.Outcome==AccountOutcome.Other&&unavailable.Code=="EC:-3000303"&&!AppleVerdict.IsRetryCode(unavailable.Code),"EC:-3000303 stays Other and never enters automatic retry");
             Check(AppleVerdict.Classify(-22421, "An unknown error occurred").Outcome == AccountOutcome.Other, "unknown stays other");
             Check(AppleVerdict.FromTransport(new HttpRequestException("x", null, HttpStatusCode.ServiceUnavailable)).Outcome == AccountOutcome.Timeout, "503 is not a password verdict");
             Check(AppleVerdict.FromTransport(new SocketException((int)SocketError.ConnectionRefused)).Outcome == AccountOutcome.Timeout, "proxy/network failures require IP replacement, never an account verdict");
