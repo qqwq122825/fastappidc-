@@ -62,6 +62,7 @@ public static class Backend
         var cpuBusy = false;
         var cpuClient = "";
         var controlPort = 0;
+        var updateCommands = new UpdateCommandBroker();
         var html = LoadPage();
 
         app.Use(async (context, next) =>
@@ -160,6 +161,31 @@ public static class Backend
                 };
             }
         });
+        // The command contract is intentionally independent from the desktop UI. A future
+        // controller credential can be authorized here without changing update execution.
+        app.MapGet("/updates/status", (HttpContext context) =>
+            !(bool)context.Items["admin"]! ? Results.StatusCode(403) : Results.Json(updateCommands.Status(NodeUpdateBusy())));
+        app.MapPost("/updates/request", (UpdateCommandRequest request, HttpContext context) =>
+        {
+            if (!(bool)context.Items["admin"]!) return Results.StatusCode(403);
+            try { return Results.Json(updateCommands.Request(request, NodeUpdateBusy())); }
+            catch (ArgumentException error) { return Results.BadRequest(new { error = error.Message }); }
+        });
+        app.MapPost("/updates/claim", (HttpContext context) =>
+        {
+            if (!(bool)context.Items["admin"]! || RequestClient(context) != "Native") return Results.StatusCode(403);
+            var command = updateCommands.Claim(NodeUpdateBusy()); return command is null ? Results.NoContent() : Results.Json(command);
+        });
+        app.MapPost("/updates/retry", (HttpContext context) =>
+        {
+            if (!(bool)context.Items["admin"]! || RequestClient(context) != "Native") return Results.StatusCode(403);
+            return Results.Json(updateCommands.Retry(NodeUpdateBusy()));
+        });
+        app.MapPost("/updates/satisfied", (HttpContext context) =>
+        {
+            if (!(bool)context.Items["admin"]! || RequestClient(context) != "Native") return Results.StatusCode(403);
+            return Results.Json(updateCommands.Satisfy());
+        });
         ProxyPoolService OwnPool(HttpContext context)
         {
             lock (networkSync)
@@ -180,6 +206,10 @@ public static class Backend
             return own;
         }
         bool ActiveNetworkBusy() => activeNetwork?.Snapshot() is { State: "Running" or "CheckingExitIp" or "Cancelling" };
+        bool NodeUpdateBusy()
+        {
+            lock (networkSync) return preparing || ActiveNetworkBusy() || cpuBusy || fileWorkspace.IsBusy;
+        }
         bool CoolingDown()
         {
             var snapshot = activeNetwork?.Snapshot();

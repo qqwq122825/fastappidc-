@@ -97,6 +97,7 @@ $readme = @'
 NodeController / Windows x64 / .NET 10 self-contained EXE
 
 Close the old EXE before upgrade. Keep the existing data directory.
+The native top bar can check GitHub Releases and upgrade in place. It verifies SHA256SUMS.txt, waits until tasks are idle, replaces only NodeController.exe, preserves data/settings, then restarts. Controller-issued updates use the same wait-for-idle path and never force-stop a task.
 Default Windows settings: C:\NodeController\settings (shared across EXE versions/directories; save all task parameters; source start row is remembered). Database and task/error logs stay under this EXE directory/data.
 Local/remote use ONE port (default8776). External OFF binds127.0.0.1 only; ON binds all interfaces on the same port, retaining authentication and local-admin isolation. No firewall change.
 Both native and browser tables preview at most100 rows. Use the exact full-email query button for other records; preview is not all records in memory. Export remains complete.

@@ -50,11 +50,12 @@ internal sealed partial class LauncherForm : Form
         try{externalPort=new ProxyApiSettingsStore().Load("self").ListenPort;}catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or JsonException or ArgumentException){settingsResult.Text="无法读取全局配置，请检查 C:\\NodeController 权限或配置文件。";}
         mockConcurrency.ValueChanged+=(_,_)=>{if(lastDevicePool is not null)ShowDevicePool(lastDevicePool);};
         settingsButton.Click += async (_, _) => await ShowSettingsAsync();
+        updateButton.Click += async (_, _) => await CheckForUpdatesAsync(true);
         openConsole.Click += (_, _) => OpenConsole();
         saveButton.Click += async (_, _) => { try { await SaveSettingsAsync(); } catch { } };
         testButton.Click += async (_, _) => await StartDataSimulationAsync();
         activityTimer.Tick += async (_, _) => { await PollDevicePoolAsync(); await PollActivityAsync(); await PollDataFileAsync(); };
-        activityTimer.Start(); Shown += async (_, _) => { if(!contractPreview)await StartAsync(false); };
+        activityTimer.Start(); Shown += async (_, _) => { if(!contractPreview){await StartAsync(false);_ = CheckForUpdatesAsync(false);} };
         FormClosing += OnFormClosing; FormClosed += (_, _) => { activityTimer.Dispose(); http.Dispose(); };
         UpdateButtons();
     }
@@ -69,17 +70,18 @@ internal sealed partial class LauncherForm : Form
         if (IsDisposed || Disposing) return;
         var running = child is { HasExited: false };
         var networkBusy = testPending || localNetworkBusy || lastActivity?.NetworkBusy == true;
-        settingsButton.Enabled = !busy && !saving && !testPending;
+        settingsButton.Enabled = !busy && !saving && !testPending && !updateBusy;
+        updateButton.Enabled = !busy && !updateBusy;
         openConsole.Enabled = running && !busy;
-        saveButton.Enabled = running && !busy && !saving && !fileStarting && !connectivityBusy;saveTaskConfiguration.Enabled=saveButton.Enabled;
+        saveButton.Enabled = running && !busy && !saving && !fileStarting && !connectivityBusy && !updateBusy;saveTaskConfiguration.Enabled=saveButton.Enabled;
         proxyConnectivity.Enabled=running&&!busy&&!connectivityBusy&&!fileStarting&&currentDataFile?.State!="Running";
-        testButton.Enabled = running && !busy && !saving && !connectivityBusy && !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && currentDataFile is { State: not "Running" };
+        testButton.Enabled = running && !busy && !saving && !connectivityBusy && !updateBusy && !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && currentDataFile is { State: not "Running" };
         sourceUrl.Enabled = concurrency.Enabled = !busy && !saving && !networkBusy;
         retryCount.Enabled = timeoutSeconds.Enabled = !busy && !saving && !networkBusy;
         debugMode.Enabled=historyList.Enabled=!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&currentDataFile?.State!="Running";
         historyButton.Enabled=running&&!clearingData;pauseTask.Enabled=running&&!fileStarting&&!viewingHistory&&currentDataFile is {State:"Running",Stopping:false};pauseTask.Text=currentDataFile?.Paused==true?"继续":"暂停";
         clearDataButton.Enabled=running&&!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&!busy&&currentDataFile?.State!="Running";
-        if(clearingData)openDataFile.Enabled=false;else openDataFile.Enabled=running&&!registeringFile&&currentDataFile?.State!="Running";
+        if(clearingData)openDataFile.Enabled=false;else openDataFile.Enabled=running&&!updateBusy&&!registeringFile&&currentDataFile?.State!="Running";
         cancelBatch.Text=currentDataFile?.Stopping==true?"停止中":"终止任务";cancelBatch.Enabled = running && !busy && (dataResultsView ? activeExportId.Length > 0 || (!fileExporting && currentDataFile is {State:"Running",Stopping:false}) : !testPending && localNetworkBusy);
         startRow.Enabled=lowIpMode.Enabled=publicHeadersThroughProxy.Enabled=publicHeaderReuse.Enabled=skipAfterAccountSuccess.Enabled=deviceCooldownSeconds.Enabled=deviceMaxUses.Enabled=!clearingData&&!fileStarting&&currentDataFile?.State!="Running";
         refreshBatch.Enabled = running && !busy;
@@ -186,6 +188,7 @@ internal sealed partial class LauncherForm : Form
             if (baseUrl != expectedUrl || IsDisposed || Disposing) return;
 
             UpdateButtons();
+            await PollControllerUpdateAsync(snapshot);
         }
         catch { if (baseUrl == expectedUrl && !IsDisposed && !Disposing && ++activityFailures>=3) activity.Text = "连续3次无法刷新本机后端状态；扫描或任务会自动继续重试连接"; }
         finally { activityPolling = false; }
@@ -405,7 +408,7 @@ internal sealed partial class LauncherForm : Form
     private async void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
         if (allowClose) return;
-        if (busy || saving) { e.Cancel = true; return; }
+        if (busy || saving || updateBusy) { e.Cancel = true; return; }
         if (child is { HasExited: false })
         {
             e.Cancel = true;

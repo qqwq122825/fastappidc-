@@ -36,6 +36,8 @@ internal static class Program
         }
         if(args.Contains("--settings-contract",StringComparer.Ordinal))
         {Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(SettingsContract.Run()));return;}
+        if(args.Contains("--update-contract",StringComparer.Ordinal))
+        {Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(SoftwareUpdateContract.Run()));return;}
         if(args.Contains("--version",StringComparer.Ordinal))
         {Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new Node.Contracts.HealthInfo()));return;}
         if (args.Contains("--serve", StringComparer.Ordinal))
