@@ -158,7 +158,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         try
         {
             credentials = await stages.RunAsync("读取账号", ct => request.Record.ReadCredentialsAsync(ct).AsTask(), token).ConfigureAwait(false);
-            headers = await headersSource.GetAsync(request.Device,stages,token).ConfigureAwait(false);
+            headers = await session.HeadersAsync(request,stages,token).ConfigureAwait(false);
         }
         catch (RequestStageTimeoutException) { throw; }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
@@ -276,6 +276,46 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
     {
         private HttpClient? http;
         private string routeKey="";
+        private AccountRecord? headerRecord;
+        private RegisteredDevice? headerDevice;
+        private ApplePublicHeaders? accountHeaders;
+
+        // One logical account owns one header generation through all route-only retries.
+        // The next account still goes through normal TTL/quota admission and acquisition.
+        public async Task<ApplePublicHeaders> HeadersAsync(AccountVerificationRequest request,RequestStageRunner stages,CancellationToken token)
+        {
+            if(headerRecord!=request.Record||!ReferenceEquals(headerDevice,request.Device))
+            {
+                accountHeaders=null;headerRecord=request.Record;headerDevice=request.Device;
+            }
+            token.ThrowIfCancellationRequested();
+            if(accountHeaders is not null)
+            {
+                await stages.TraceAsync("公共头/当前账号复用","保留当前账号的公共头；不重复领取、不消耗使用次数");
+                return accountHeaders;
+            }
+            for(var failures=0;;failures=Math.Min(failures+1,9))
+            {
+                try
+                {
+                    return accountHeaders=await owner.headersSource.GetAsync(request.Device,stages,token).ConfigureAwait(false);
+                }
+                catch(Exception error)when(!token.IsCancellationRequested&&!SoftwareDiagnostics.IsUnrecoverable(error))
+                {
+                    // Header preparation is not an account request and cannot consume its
+                    // retry budget or manufacture an account Timeout. Preserve device/route.
+                    await stages.TraceAsync("公共头/已领号退避重试",RequestStageRunner.SafeReason(error));
+                    var remaining=Math.Min(5000,500*(failures+1))+Random.Shared.Next(100,501);
+                    while(remaining>0)
+                    {
+                        var slice=Math.Min(250,remaining);
+                        await Task.Delay(slice,token).ConfigureAwait(false);remaining-=slice;
+                        // This is intentional preparation wait, not a lost account worker.
+                        await stages.TraceAsync("公共头/已领号等待","退避等待中；当前账号尚未发起业务请求");
+                    }
+                }
+            }
+        }
 
         public HttpClient Client(AppleProxyRoute? route,string proxyAddress,string userAgent)
         {
@@ -291,7 +331,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
 
         public ValueTask DisposeAsync()
         {
-            http?.Dispose();http=null;routeKey="";
+            http?.Dispose();http=null;routeKey="";accountHeaders=null;headerDevice=null;headerRecord=null;
             return ValueTask.CompletedTask;
         }
     }

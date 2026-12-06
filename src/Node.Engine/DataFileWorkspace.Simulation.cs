@@ -628,7 +628,7 @@ public sealed partial class DataFileWorkspace
                 // Pause is an admission gate only. Once this worker has claimed an account,
                 // every preparation/retry stage must run to a durable result.
                 if(claimed is null)await WaitForResumeAsync(job,ct);
-                if(options.UseProxyFlow&&(workerProxy is null||!workerProxy.Valid))
+                if(options.UseProxyFlow&&(workerProxy is null||!workerProxy.CanStartAccount))
                 {
                     workerProxy?.Dispose();workerProxy=null;
                     workerProxy=await AcquireVerifiedProxyAsync(0,1,"PreparationReady",ct);
@@ -778,6 +778,7 @@ public sealed partial class DataFileWorkspace
                     var preparingToken=preparationStop.Token; // Stop/EOF cancels unclaimed preparation in both modes.
                     for(var prepareAttempt=0;;prepareAttempt++)
                     {
+                        var healthReported=false;
                         try
                         {
                             preparingToken.ThrowIfCancellationRequested();await WaitForResumeAsync(job,preparingToken);
@@ -788,7 +789,7 @@ public sealed partial class DataFileWorkspace
                                 if(held is null||!held.CanUse)
                                 {
                                     var registration=await EnsureDeviceForRow(0,pendingRegistrationTimeout,preparingToken);pendingRegistrationTimeout=null;
-                                    if(registration.Error is not null)throw registration.Error;
+                                    if(registration.Error is not null){healthReported=true;throw registration.Error;}
                                 }
                                 await held!.WaitUntilReadyAsync(preparingToken);
                             }
@@ -803,7 +804,13 @@ public sealed partial class DataFileWorkspace
                         catch(Exception error)when(options.KeepPreparingDevices&&!preparingToken.IsCancellationRequested&&PreparationCanRetry(error))
                         {
                             var address=workerProxy?.Value.Address??workerProxyAddress;
-                            if(workerProxy is not null)await RotatePreparationProxyAsync(0,prepareAttempt+1,"DevicePreparationRetry",preparingToken);
+                            if(workerProxy is not null)
+                            {
+                                // Header readiness can fail outside EnsureDeviceForRow.
+                                // Score it once in the shared pool before changing entry.
+                                var retireRoute=!healthReported&&job.LivePool!.ReportPreparationFailure(workerProxy);
+                                await RotatePreparationProxyAsync(0,prepareAttempt+1,"DevicePreparationRetry",preparingToken,removePrevious:retireRoute);
+                            }
                             lock(sync)job.View=job.View with{LatestIssue="设备/公共头准备重试中（当前 Worker 自动重试，任务继续）："+RequestStageRunner.SafeReason(error)};
                             if(trace is not null)await trace.Writer.WriteAsync(new(0,prepareAttempt+1,DateTimeOffset.UtcNow,"设备准备/退避重试",address,RequestStageRunner.SafeReason(error),true,0){FailureKind=error.GetType().Name,TimeoutSeconds=options.ProxyTimeoutSeconds});
                             // Workers remain fully independent and uncapped, but failed
@@ -825,6 +832,9 @@ public sealed partial class DataFileWorkspace
                         // Pause/resume may outlive header TTL. This query is RAM-only;
                         // a no-longer-ready worker goes back to preparation, not admission.
                         if(accountPreparation is not null&&!accountPreparation.IsReadyForAccount(held?.Device))continue;
+                        // Preparation/pause may cross the soft expiry boundary. Do not
+                        // admit another account on a stale, cooling or retiring entry.
+                        if(options.UseProxyFlow&&(workerProxy is null||!workerProxy.CanStartAccount))continue;
                         if(!input.Reader.TryRead(out received))continue;
                         claimed=received;var claimedAt=Stopwatch.GetTimestamp();pendingRows[received.Row]=(claimedAt,claimedAt);Interlocked.Increment(ref dequeuedRows);
                     }
@@ -890,6 +900,19 @@ public sealed partial class DataFileWorkspace
                                     var verificationStarted=Stopwatch.GetTimestamp();
                                     try{usedWorkerProxy=options.UseProxyFlow;verification=await (verifierSession?.VerifyAsync(request,token)??verifier.VerifyAsync(request,token));item=item with{SrpComputeMicroseconds=checked(item.SrpComputeMicroseconds+verification.SrpComputeMicroseconds)};}
                                     finally{var verificationMs=Stopwatch.GetElapsedTime(verificationStarted).TotalMilliseconds;RecordStage("PrimaryVerification",verificationStarted);item=item with{VerificationElapsedMs=item.VerificationElapsedMs+verificationMs};held?.CompleteUse();}
+                                    // A successful preparation/greeting is not proof that the later
+                                    // business CONNECT tunnel works. Feed tunnel failures back to the
+                                    // same shared entry score, even when account retries are disabled.
+                                    // A real HTTP response (including 503) proves tunnel connectivity;
+                                    // it must not be treated as evidence of a broken entry.
+                                    if(lease is not null)
+                                    {
+                                        if(verification.Evidence?.BusinessCode is "NET_PROXY" or "NET_PROXY_AUTH")
+                                        {
+                                            if(job.LivePool!.ReportPreparationFailure(lease))Interlocked.Increment(ref proxyEntryFailures);
+                                        }
+                                        else if(verification.Evidence?.HttpStatus is >=100)job.LivePool!.ReportPreparationSuccess(lease);
+                                    }
                                     var retryable=IsRetryableAccountResult(verification);
                                     if(retryable)
                                     {
