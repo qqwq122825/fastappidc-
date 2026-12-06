@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+    <Version>2026.12.6.20</Version>
+    <BuildDateUtc8>$([System.DateTime]::UtcNow.AddHours(8).ToString('yyyy-MM-dd'))</BuildDateUtc8>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="BuildDateUtc8" Value="$(BuildDateUtc8)" />
+  </ItemGroup>
+</Project>

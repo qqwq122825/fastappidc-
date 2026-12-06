@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Node.Contracts/Node.Contracts.csproj" />
+    <Project Path="src/Node.Engine/Node.Engine.csproj" />
+    <Project Path="src/Node.Probes/Node.Probes.csproj" />
+    <Project Path="src/Node.Host/Node.Host.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Node.Tests/Node.Tests.csproj" />
+  </Folder>
+  <Project Path="tests/Tools.Tests/Tools.Tests.csproj" />
+  <Project Path="tests/Diagnostics.Tests/Diagnostics.Tests.csproj" />
+  <Project Path="tests/LockFix.Tests/LockFix.Tests.csproj" />
+  <Project Path="tests/OrderedProgress.Tests/OrderedProgress.Tests.csproj" />
+  <Project Path="tests/HeaderRetry.Tests/HeaderRetry.Tests.csproj" />
+  <Project Path="tests/UnifiedRetry.Tests/UnifiedRetry.Tests.csproj" />
+</Solution>

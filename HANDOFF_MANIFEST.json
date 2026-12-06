@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-30 Asia/Shanghai",
+  "project": "/Users/xxx/Documents/并发c#",
+  "scope": "documentation handoff only",
+  "sha256": {
+    "AI_START_PROMPT.txt": "ab985ffc7bf6b0400d19c3f457d72ae412740d71a8f636b6e06cea2584b542a8",
+    "CSHARP_GUI_NODE_CONTROLLER_DEVELOPMENT_PLAN.md": "0cfe35420d1dbb47d77ff1440ce48b1f107942bfdf35a44fb7f00d1f3a2a874e",
+    "EVIDENCE_TEMPLATE.json": "4a571a3b35eb61151bb8f99ff23a30d8d89169caeed2dca6dfa55a12fdaa21d1",
+    "PHASE1_ARCHITECTURE_GOOGLE.md": "fe9b98d7049e09e4ae70619a3801717ac5b1262b746a0399b909a5b9b5fb132c",
+    "PHASE2_BUSINESS_CLUSTER.md": "1202cef2bccada19427a945b8d81a805b55588c689b539d611e46d5481192bb6",
+    "PROJECT_LOG.md": "e695a64636dd05dcfd3bd6ae1625b93ecf6134c47c801dddc1c816809ae4300f",
+    "README.md": "6e5d010449bdd6e02846ed5a9873dae5d57cccc367c1de180ec0040c84f5e845",
+    "REVIEWER_PROMPT.md": "236ed2ab1859a3767dcb8a292934ee0fc7d29607f4d808aac3975732686baf42",
+    "tasks.json": "2d0062669739615c149678e22e2d0150556b7833b21c311ae4bc05c92e3de32b",
+    "verify_handoff.py": "62f64d8a33e9c14092960c8d11d77d0880cb55fa3549cf94daeb7cffe85af2c8"
+  }
+}

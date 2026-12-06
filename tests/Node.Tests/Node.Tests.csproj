@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Node.Contracts/Node.Contracts.csproj" />
+    <ProjectReference Include="../../src/Node.Engine/Node.Engine.csproj" />
+    <ProjectReference Include="../../src/Node.Probes/Node.Probes.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Node.Host/RecoveryBatch.cs" Link="RecoveryBatch.cs" />
+    <EmbeddedResource Include="../../src/Node.Host/RecoveryExport.bat" LogicalName="Node.Host.RecoveryExport.bat" />
+  </ItemGroup>
+</Project>

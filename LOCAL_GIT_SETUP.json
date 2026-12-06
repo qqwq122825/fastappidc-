@@ -1,0 +1,15 @@
+{
+  "scope": "Source repository; user authorized commit and push on2026-12-06",
+  "branch": "main",
+  "remote": "https://github.com/qqwq122825/fastappidc-.git",
+  "identity": "Existing configured Git identity preserved",
+  "sourceBaseline": "v2026.12.6.11 / packaged snapshot c975c0d",
+  "artifactsPolicy": "Keep latest EXE/ZIP locally; remove old packages/source copies; artifacts ignored",
+  "excluded": [
+    "runtime task/account/device data",
+    "settings/databases",
+    "EXE/ZIP build outputs",
+    "SDK/NuGet/build caches",
+    "keys/tokens/certificates"
+  ]
+}
