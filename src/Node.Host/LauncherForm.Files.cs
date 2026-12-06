@@ -210,7 +210,7 @@ internal sealed partial class LauncherForm
         fileExporting = true; resultsView.Enabled = false; fileExport.Enabled = false; var clock = Stopwatch.StartNew();
         try
         {
-            var format=details?"details":category=="all"?"accountPasswordBundle":"accountPassword";
+            var format=details?"details":"accountPasswordBundle";
             var export = await ApiAsync<FileExportView>($"/files/{currentDataFile.Id}/exports?category={category}&format={format}", HttpMethod.Post);
             if (export is null) return; activeExportId = export.Id;RunLog.Info("export","job-created",$"exportId={export.Id} rows={export.TotalRows}");fileExportCancel.Enabled = true;
             while (export.State == "Running")
@@ -224,10 +224,12 @@ internal sealed partial class LauncherForm
             var ticket = await ApiAsync<JsonElement>("/file-exports/" + export.Id + "/download-ticket", HttpMethod.Post);
             using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };
             using var response = await client.GetAsync(baseUrl + ticket.GetProperty("url").GetString(), HttpCompletionOption.ResponseHeadersRead); response.EnsureSuccessStatusCode();
-            await using var stream = await response.Content.ReadAsStreamAsync(); await using var output = new FileStream(picker.FileName, FileMode.Create, FileAccess.Write, FileShare.None, 65536, true);
+            var destination=export.Name.EndsWith(".zip",StringComparison.OrdinalIgnoreCase)&&!picker.FileName.EndsWith(".zip",StringComparison.OrdinalIgnoreCase)?Path.ChangeExtension(picker.FileName,".zip"):picker.FileName;
+            if(!string.Equals(destination,picker.FileName,StringComparison.OrdinalIgnoreCase)&&File.Exists(destination)&&MessageBox.Show(this,"含异常行的导出为ZIP，目标已存在，是否覆盖？\n"+destination,"确认覆盖",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+            await using var stream = await response.Content.ReadAsStreamAsync(); await using var output = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None, 65536, true);
             var buffer = new byte[65536]; var last = 0L; int n;
             while ((n = await stream.ReadAsync(buffer)) > 0) { await output.WriteAsync(buffer.AsMemory(0,n)); if (clock.ElapsedMilliseconds - last < 500) continue; last = clock.ElapsedMilliseconds; fileExportBar.Value = export.BytesWritten > 0 ? (int)Math.Clamp(output.Length * 1000d / export.BytesWritten,0,1000) : 1000; fileExportInfo.Text = $"下载 {output.Length / 1048576d:N1}/{export.BytesWritten / 1048576d:N1} MiB"; }
-            fileExportBar.Value = 1000;fileExportInfo.Text = $"导出完成 {output.Length / 1048576d:N1} MiB · {clock.Elapsed.TotalSeconds:N1}s · SHA256 {export.Sha256[..12]}…";RunLog.Info("export","completed",$"exportId={export.Id} bytes={output.Length} elapsedMs={clock.ElapsedMilliseconds}");
+            fileExportBar.Value = 1000;fileExportInfo.Text = $"导出完成 {output.Length / 1048576d:N1} MiB · {clock.Elapsed.TotalSeconds:N1}s · SHA256 {export.Sha256[..12]}…"+(export.RejectedRows>0?$" · 不完整数据 {export.RejectedRows:N0} 行已单列到ZIP异常行清单":"");RunLog.Info("export","completed",$"exportId={export.Id} bytes={output.Length} elapsedMs={clock.ElapsedMilliseconds}");
         }
         catch(Exception error){RunLog.Error("export","failed",error,$"exportId={activeExportId}");dataFileInfo.Text = "导出未完成，请检查源文件是否变化、服务器状态及写入权限；详情见 data\\run.log。"; }
         finally { fileExporting = false; resultsView.Enabled = true; fileExport.Enabled = true; fileExportCancel.Enabled = false; activeExportId = ""; }

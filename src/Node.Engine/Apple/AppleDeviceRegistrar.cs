@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Node.Engine.Verification;
 
 namespace Node.Engine.Apple;
@@ -11,6 +12,12 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
     private readonly Dictionary<string,bool> known=new(StringComparer.Ordinal);
     private readonly Queue<string> cached=new();
     private readonly HashSet<string> owned=new(StringComparer.Ordinal);
+    private readonly HashSet<string> retiredSlots=new(StringComparer.Ordinal);
+    // A retry may keep ONLY this worker's own newly provisioned, unused identity.
+    // Weak scope keys avoid retaining completed task/attempt objects forever.
+    private readonly ConditionalWeakTable<object,FreshPreparation> freshPreparations=new();
+    private sealed class FreshPreparation{public string? Slot,DeviceId;public bool Accepted;}
+    private static object FreshKey(DeviceRegistrationRequest request)=>request.FreshPreparationScope??request;
     private readonly HashSet<(string Owner,string Task,int Worker)> pending=[];
     private int nextSlot,registering,preparingHeaders;
     private bool loaded;
@@ -18,23 +25,46 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
     private void LoadSlots()
     {
         if(loaded)return;
+        foreach(var pending in anisette.Store.Lifetimes.Pending())
+        {
+            retiredSlots.Add(pending.Slot);
+            try
+            {
+                anisette.Store.Delete(pending.Slot);
+                pending.MarkDeletedAsync(CancellationToken.None).GetAwaiter().GetResult();retiredSlots.Remove(pending.Slot);
+            }
+            catch(Exception error)when(error is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException){}
+        }
         foreach(var item in anisette.Store.InventorySlots())
         {
             // Only a provisioned identity is a device. Leftovers created by a
             // cancelled/failed registration are not eligible for this pool.
+            if(retiredSlots.Contains(item.Slot))continue;
             if(item.Provisioned){known[item.Slot]=true;cached.Enqueue(item.Slot);}
             else try{anisette.Store.Delete(item.Slot);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
         }
         loaded=true;
     }
-    private string Reserve((string Owner,string Task,int Worker) key)
+    private string Reserve(DeviceRegistrationRequest request)
     {
+        var key=(request.Owner,request.TaskId,request.WorkerSlot);
         lock(sync)
         {
-            LoadSlots();if(!pending.Add(key))throw new InvalidOperationException("Worker is already preparing a device.");
+            LoadSlots();QuarantinePending();if(!pending.Add(key))throw new InvalidOperationException("Worker is already preparing a device.");
             string? slot=null;
-            while(cached.TryDequeue(out var candidate))if(known.GetValueOrDefault(candidate)&&!owned.Contains(candidate)){slot=candidate;break;}
-            if(slot is null){do slot=AppleDeviceStateStore.SlotName(nextSlot++);while(known.ContainsKey(slot)||owned.Contains(slot));known[slot]=false;}
+            var preparation=request.ForceNewIdentity?freshPreparations.GetValue(FreshKey(request),_=>new FreshPreparation()):null;
+            if(preparation is {Accepted:false,Slot:{} ownSlot,DeviceId:{} ownId}&&
+               known.GetValueOrDefault(ownSlot)&&!owned.Contains(ownSlot)&&!retiredSlots.Contains(ownSlot)&&anisette.Store.Lifetimes.IsUnused(ownId))
+            {
+                slot=ownSlot;
+                // Remove only stale queue references to this new preparation, not
+                // any original identities. Failed header retries do not grow the queue.
+                var count=cached.Count;for(var i=0;i<count;i++){var entry=cached.Dequeue();if(entry!=ownSlot)cached.Enqueue(entry);}
+            }
+            if(!request.ForceNewIdentity)
+                while(cached.TryDequeue(out var candidate))if(known.GetValueOrDefault(candidate)&&!owned.Contains(candidate)&&!retiredSlots.Contains(candidate)){slot=candidate;break;}
+            if(slot is null){do slot=AppleDeviceStateStore.SlotName(nextSlot++);while(known.ContainsKey(slot)||owned.Contains(slot)||retiredSlots.Contains(slot));known[slot]=false;}
+            if(preparation is not null){preparation.Slot=slot;preparation.Accepted=false;}
             owned.Add(slot);return slot;
         }
     }
@@ -46,23 +76,29 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
             if(!owned.Remove(slot))return;
             if(known.TryGetValue(slot,out var ready))
             {
-                if(ready)cached.Enqueue(slot);
+                if(ready&&!retiredSlots.Contains(slot))cached.Enqueue(slot);
                 else{known.Remove(slot);delete=true;}
             }
         }
         if(delete)try{anisette.Store.Delete(slot);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
     }
+    private void QuarantinePending()
+    {
+        foreach(var item in anisette.Store.Lifetimes.Pending())
+        {retiredSlots.Add(item.Slot);known.Remove(item.Slot);owned.Remove(item.Slot);}
+    }
     public DeviceInventorySnapshot Inventory()
     {
-        lock(sync){LoadSlots();return new(known.Values.Count(value=>value),known.Values.Count(value=>!value),registering,anisette.HeaderActive){WaitingRegistration=0,WaitingHeaders=0,InitialHeaders=preparingHeaders};}
+        lock(sync){LoadSlots();QuarantinePending();return new(known.Values.Count(value=>value),known.Values.Count(value=>!value),registering,anisette.HeaderActive){WaitingRegistration=0,WaitingHeaders=0,InitialHeaders=preparingHeaders,PendingDeletion=retiredSlots.Count};}
     }
     public async Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request,CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(request);token.ThrowIfCancellationRequested();
-        var key=(request.Owner,request.TaskId,request.WorkerSlot);var slot=Reserve(key);var phase=0;var accepted=false;
+        var key=(request.Owner,request.TaskId,request.WorkerSlot);var slot=Reserve(request);var phase=0;var accepted=false;AppleDeviceIdentity? identity=null;
         try
         {
-            var identity=anisette.Store.LoadOrCreate(slot);var newDevice=identity.AdiPb is null;
+            identity=anisette.Store.LoadOrCreate(slot);var newDevice=identity.AdiPb is null;
+            if(request.ForceNewIdentity)lock(sync)freshPreparations.GetValue(FreshKey(request),_=>new FreshPreparation()).DeviceId=identity.DeviceId;
             if(newDevice)
             {
                 lock(sync){known[slot]=false;registering++;phase=1;}
@@ -78,16 +114,29 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
             }
             var route=request.PublicHeadersThroughProxy?AppleProxyRoute.Parse(address):null;
             var headers=await anisette.GetHeadersAsync(slot,identity,route,token,request.Stages,Provisioned).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();accepted=true;
+            token.ThrowIfCancellationRequested();
+            var lifetime=await anisette.Store.Lifetimes.ForAsync(slot,identity.DeviceId,token).ConfigureAwait(false);accepted=true;
+            if(request.ForceNewIdentity)lock(sync)freshPreparations.GetValue(FreshKey(request),_=>new FreshPreparation()).Accepted=true;
             return new RegisteredDevice(identity.DeviceId,DateTimeOffset.UtcNow,
                 new AppleDeviceContext(slot,identity.Profile,headers,Stopwatch.GetTimestamp(),address,request.PublicHeadersThroughProxy,request.PublicHeaderReuse),
-                identity.Profile.Model,AppleDeviceProfile.OperatingSystemVersion);
+                identity.Profile.Model,AppleDeviceProfile.OperatingSystemVersion){Lifetime=lifetime};
         }
         finally
         {
             lock(sync){if(phase==1)registering--;if(phase==2)preparingHeaders--;pending.Remove(key);}
             // A failed header request must not erase a successfully provisioned identity.
-            if(!accepted)ReturnSlot(slot);
+            if(!accepted)
+            {
+                // Stop/EOF can arrive during public-header preparation AFTER the
+                // physical identity was provisioned. Preserve it at zero extra uses,
+                // then return ownership; never fabricate a ready public-header lease.
+                try
+                {
+                    if(identity?.AdiPb is {Length:>0})await anisette.Store.Lifetimes.ForAsync(slot,identity.DeviceId,CancellationToken.None).ConfigureAwait(false);
+                }
+                catch(Exception error)when(error is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException){ }
+                finally{ReturnSlot(slot);}
+            }
         }
     }
     public Task RetireAsync(RegisteredDevice device,CancellationToken token)
@@ -102,13 +151,14 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
         =>device.State is AppleDeviceContext context?context.MoveProxyAsync(address,token):Task.CompletedTask;
     public Task MoveProxyAsync(RegisteredDevice device,string address,RequestStageRunner stages,CancellationToken token)
         =>device.State is AppleDeviceContext context?context.MoveProxyAsync(address,token,stages):Task.CompletedTask;
-    public Task DeleteAsync(RegisteredDevice device,CancellationToken token)
+    public async Task DeleteAsync(RegisteredDevice device,CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();if(device.State is AppleDeviceContext context)
-        {
-            lock(sync){anisette.Store.Delete(context.Slot);known.Remove(context.Slot);owned.Remove(context.Slot);}
-        }
-        return Task.CompletedTask;
+        token.ThrowIfCancellationRequested();if(device.State is not AppleDeviceContext context)return;
+        lock(sync){retiredSlots.Add(context.Slot);known.Remove(context.Slot);owned.Remove(context.Slot);}
+        if(device.Lifetime is {} lifetime)await lifetime.MarkRetiredAsync(token).ConfigureAwait(false);
+        anisette.Store.Delete(context.Slot);
+        if(device.Lifetime is DeviceLifetimeStore.Handle handle)await handle.MarkDeletedAsync(token).ConfigureAwait(false);
+        lock(sync)retiredSlots.Remove(context.Slot);
     }
     // RegisterAsync owns its own reservation/cleanup. Never delete a slot by worker index.
     public Task DiscardRegistrationAsync(DeviceRegistrationRequest request,CancellationToken token)

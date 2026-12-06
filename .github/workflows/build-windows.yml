@@ -7,6 +7,7 @@ on:
     tags: ['v*']
     paths:
       - 'src/**'
+      - 'tools/**'
       - 'tests/**'
       - 'scripts/check_hourly_speed_ui.js'
       - 'scripts/Publish.ps1'
@@ -37,6 +38,11 @@ jobs:
         run: |
           dotnet run --project tests/Storage.Tests/Storage.Tests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw "Storage regression failed: $LASTEXITCODE" }
+      - name: Verify database export and ZIP cleanup tools (synthetic data only)
+        shell: pwsh
+        run: |
+          dotnet run --project tests/Tools.Tests/Tools.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw "Tool regressions failed: $LASTEXITCODE" }
       - name: Verify export names and counts (synthetic data only)
         shell: pwsh
         run: |

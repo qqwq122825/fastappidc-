@@ -591,7 +591,7 @@ public sealed partial class DataFileWorkspace
                 workerProxyAddress=workerProxy?.Value.Address??"";
                 if(held is null)return;
                 // Device identity is never deleted by a route/header result. DevicePool
-                // retires it only after DeviceMaxUses is reached.
+                // deletes it only after DeviceMaxUses is reached and the account finishes.
                 if(options.PublicHeadersThroughProxy)
                 {
                     try
@@ -653,7 +653,7 @@ public sealed partial class DataFileWorkspace
                     // A worker may only claim an account after its proxy, device and
                     // public headers are ready. Preparation failures therefore cannot
                     // create a result row with an empty device snapshot.
-                    var preparingToken=options.KeepPreparingDevices?preparationStop.Token:token;
+                    var preparingToken=preparationStop.Token; // Stop/EOF cancels unclaimed preparation in both modes.
                     for(var prepareAttempt=0;;prepareAttempt++)
                     {
                         try
@@ -671,7 +671,7 @@ public sealed partial class DataFileWorkspace
                             }
                             break;
                         }
-                        catch(OperationCanceledException)when(options.KeepPreparingDevices&&!token.IsCancellationRequested&&preparationStop.IsCancellationRequested){return;}
+                        catch(OperationCanceledException)when(!token.IsCancellationRequested&&preparationStop.IsCancellationRequested){return;}
                         catch(Exception error)when(options.KeepPreparingDevices&&!preparingToken.IsCancellationRequested&&PreparationCanRetry(error))
                         {
                             var address=workerProxy?.Value.Address??workerProxyAddress;
@@ -709,6 +709,7 @@ public sealed partial class DataFileWorkspace
                     };
                     var usedWorkerProxy=false;
                     var deferAtEnd=false;
+                    DevicePool.Lease? rowDevice=null; // Bound only after this row starts using the lease.
                     if(item.Status==0)
                     {
                         if(accountSuccess is not null&&item.AccountKey is { } key&&accountSuccess.FindSuccess(key) is var known&&known>0){await output.Writer.WriteAsync(Skip(item),token);claimed=null;continue;}
@@ -728,10 +729,10 @@ public sealed partial class DataFileWorkspace
                                     stage="AccountVerification";begin=Stopwatch.GetTimestamp();
                                     token.ThrowIfCancellationRequested();
                                     if(accountSuccess is not null&&item.AccountKey is { } finalKey&&accountSuccess.FindSuccess(finalKey) is var finalLine&&finalLine>0){result=Skip(item);break;}
-                                    // A retry can consume the device's last permitted use. Replace
-                                    // that exhausted/invalid lease before waiting on it again.
-                                    if(held is not null&&!held.CanUse)await ReleaseDevice();
-                                    if(held is not null&&attempt>0)await held.WaitUntilReadyAsync(token);
+                                    // Finish all retries of this account on its original lease, even
+                                    // at the use limit. Never carry that exception into the next row.
+                                    if(held is not null&&!held.CanUse&&!ReferenceEquals(held,rowDevice))await ReleaseDevice();
+                                    if(held is not null&&ReferenceEquals(held,rowDevice))await held.WaitUntilReadyAsync(token,retry:true);
                                     // Pauses/cooldowns may outlive a route. In-flight work may finish,
                                     // but an expired lease must never start another account request.
                                     if(options.UseProxyFlow&&(workerProxy is null||!workerProxy.Valid))
@@ -746,7 +747,12 @@ public sealed partial class DataFileWorkspace
                                     if(held is null){stage="DevicePreparation";await RegisterReplacementDevice(item.Row,attempt+1);}
                                     if(options.UseProxyFlow)item=item with{ProxyIndex=lease!.Value.CatalogId};
                                     if(trace is not null&&options.UseProxyFlow)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,stage,attemptProxyAddress,"Connected",false,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);
-                                    if(held is not null){item=item with{DeviceIndex=deviceCatalogId,DeviceUsed=held.BeginUse(),DeviceLimit=options.DeviceMaxUses};Interlocked.Increment(ref job.DeviceUses);}
+                                    if(held is not null)
+                                    {
+                                        var retryDevice=ReferenceEquals(held,rowDevice);
+                                        item=item with{DeviceIndex=deviceCatalogId,DeviceUsed=await held.BeginUseAsync(token,retry:retryDevice),DeviceLimit=options.DeviceMaxUses};
+                                        rowDevice=held;if(!retryDevice)Interlocked.Increment(ref job.DeviceUses);
+                                    }
                                     stage="AccountVerification";AccountVerificationResult verification;
                                     var request=new AccountVerificationRequest(new(job.SourcePath,item.Row,item.Offset,item.Length),held?.Device,lease?.Value.Address??"",delay,options.Seed,options.SuccessPercent,requestStages);
                                     using var requestTrace=requestStages.BeginScope(item.Row,attempt+1,attemptProxyAddress);
@@ -836,6 +842,9 @@ public sealed partial class DataFileWorkspace
                         }
                         finally{Interlocked.Decrement(ref inFlight);}
                     }
+                    // Reclaim an exhausted identity as soon as the account (including
+                    // retries) is finished, not on the next row or via the cache.
+                    if(held is not null&&!held.CanUse)await ReleaseDevice();
                     await output.Writer.WriteAsync(result,token);claimed=null;
                     if(usedWorkerProxy&&workerProxy is not null&&options.ProxyMaxUses>0&&++workerProxyUses>=options.ProxyMaxUses)rotateWorkerProxy=true;
                 }
@@ -867,8 +876,8 @@ public sealed partial class DataFileWorkspace
             ExpiringProxyPool.Lease? route=null;DevicePool.Lease? prepared=null;RequestStageTimeoutException? preparedTimeout=null;
             try
             {
-                route=await AcquireVerifiedProxyAsync(0,1,"InitialBind",dispatchToken);
-                try{prepared=await PrepareDevice(slot,route?.Value.Address??"",dispatchToken);}
+                route=await AcquireVerifiedProxyAsync(0,1,"InitialBind",preparationStop.Token);
+                try{prepared=await PrepareDevice(slot,route?.Value.Address??"",preparationStop.Token);}
                 catch(RequestStageTimeoutException error)when(!dispatchToken.IsCancellationRequested)
                 {
                     preparedTimeout=error;ReportDevicePreparationFailure(error);
@@ -876,7 +885,7 @@ public sealed partial class DataFileWorkspace
                 var handoff=prepared;prepared=null;
                 var handoffRoute=route;route=null;await Worker(slot,handoff,handoffRoute,preparedTimeout);
             }
-            catch(OperationCanceledException)when(job.StopRequested.IsCancellationRequested&&!token.IsCancellationRequested){return;}
+            catch(OperationCanceledException)when(preparationStop.IsCancellationRequested&&!token.IsCancellationRequested){return;}
             catch(IOException error)when(!dispatchToken.IsCancellationRequested)
             {
                 Interlocked.CompareExchange(ref proxyPreparationFailure,error,null);
@@ -1121,7 +1130,7 @@ public sealed partial class DataFileWorkspace
             var item=original with{DeferredRetry=false,DeviceIndex=0,DeviceUsed=0,DeviceLimit=job.Devices is null?0:1};var usedAddresses=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var deferredAttempt=0;
             while(item.TimeoutCount<options.DeferredTimeoutLimit)
             {
-                ExpiringProxyPool.Lease? route=null;DevicePool.Lease? freshDevice=null;var deviceCatalogId=0;var began=false;deferredAttempt++;
+                ExpiringProxyPool.Lease? route=null;DevicePool.Lease? freshDevice=null;var deviceCatalogId=0;var began=false;deferredAttempt++;var freshPreparationScope=new object();
                 try
                 {
                     while(true)
@@ -1133,7 +1142,8 @@ public sealed partial class DataFileWorkspace
                             if(job.Devices is not null)
                             {
                                 using var preparationScope=requestStages.BeginScope(item.Row,options.ProxyRetryCount+1+deferredAttempt,route?.Value.Address??"");
-                                freshDevice=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,route?.Value.Address??"",options.PublicHeadersThroughProxy,1),1,token);
+                                freshDevice=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,route?.Value.Address??"",options.PublicHeadersThroughProxy,1,
+                                    ForceNewIdentity:true,FreshPreparationScope:freshPreparationScope),1,token);
                                 deviceCatalogId=await deviceCatalogue!.RegisterAsync(freshDevice.Device,freshDevice.Used,1,token);
                             }
                             if(route is not null)job.LivePool!.ReportPreparationSuccess(route);break;
@@ -1146,7 +1156,7 @@ public sealed partial class DataFileWorkspace
                         }
                     }
                     var address=route?.Value.Address??"";if(address.Length>0)usedAddresses.Add(address);
-                    item=item with{ProxyIndex=route?.Value.CatalogId??-1,DeviceIndex=deviceCatalogId,DeviceUsed=freshDevice?.BeginUse()??0,DeviceLimit=freshDevice is null?0:1,LastProxyAddress=address};began=freshDevice is not null;if(began)Interlocked.Increment(ref job.DeviceUses);
+                    item=item with{ProxyIndex=route?.Value.CatalogId??-1,DeviceIndex=deviceCatalogId,DeviceUsed=freshDevice is null?0:await freshDevice.BeginUseAsync(token),DeviceLimit=freshDevice is null?0:1,LastProxyAddress=address};began=freshDevice is not null;if(began)Interlocked.Increment(ref job.DeviceUses);
                     var delay=options.DelayMs>0?options.DelayMs:Random.Shared.Next(options.MinDelayMs,options.MaxDelayMs+1);var request=new AccountVerificationRequest(new(job.SourcePath,item.Row,item.Offset,item.Length),freshDevice?.Device,address,delay,options.Seed,options.SuccessPercent,requestStages);
                     AccountVerificationResult verification;var started=Stopwatch.GetTimestamp();using(var scope=requestStages.BeginScope(item.Row,options.ProxyRetryCount+1+deferredAttempt,address))verification=await (session?.VerifyAsync(request,token)??verifier.VerifyAsync(request,token));
                     item=item with{VerificationElapsedMs=item.VerificationElapsedMs+Stopwatch.GetElapsedTime(started).TotalMilliseconds,SrpComputeMicroseconds=checked(item.SrpComputeMicroseconds+verification.SrpComputeMicroseconds)};
@@ -1176,7 +1186,8 @@ public sealed partial class DataFileWorkspace
         {
             if(deferredTimeouts.IsEmpty||job.StopRequested.IsCancellationRequested)return;
             deferredPhase="末尾重试准备中";PublishPool();
-            if(job.Devices is not null)await job.Devices.DeleteIdleAsync();
+            // Keep the original idle pool and persistent identities intact. Each
+            // deferred worker requests its own fresh identity without borrowing them.
             if(options.UseProxyFlow&&job.Refill is not null)job.LivePool!.ResetForFreshBatch();
             deferredPhase="末尾重试中（全新IP/设备/公共头首次使用）";PublishPool();
             var degree=Math.Max(1,Math.Min(concurrency,deferredTimeouts.Count));

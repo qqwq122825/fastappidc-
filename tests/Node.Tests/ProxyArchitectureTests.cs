@@ -25,7 +25,7 @@ internal static class ProxyArchitectureTests
   yield return ("Cached17 recover header preparation while3 missing devices cannot stop their work",Cached17);
   yield return ("Preparation timeout at accountRetry0 changes route and keeps preparing",PreparationRetry);
   yield return ("Replacement Anisette failure retries the row instead of stopping the task",ReplacementHeaderRetry);
-  yield return ("Retry replaces an exhausted device instead of failing the whole task",ExhaustedDeviceRetry);
+  yield return ("Retry keeps the last-use device until the account finishes",ExhaustedDeviceRetry);
   yield return ("No ready devices keeps preparing until stop without consuming account rows",CancelPreparation);
   yield return ("All Anisette providers unavailable keeps retrying until user stops",UnavailableProviderRetries);
   yield return ("Debug task records exact timed-out step, budget and actual entry IP:port",DebugTask);
@@ -101,7 +101,7 @@ internal static class ProxyArchitectureTests
  sealed class Registrar(Func<DeviceRegistrationRequest,int,CancellationToken,Task> prepare):IDeviceRegistrar
  {
   public int Calls;public ConcurrentQueue<string> Routes=[];public ConcurrentDictionary<int,int> PerWorker=[];
-  public async Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest r,CancellationToken token){Interlocked.Increment(ref Calls);Routes.Enqueue(r.ProxyAddress);var n=PerWorker.AddOrUpdate(r.WorkerSlot,1,(_,v)=>v+1);await prepare(r,n,token);return new("fixture-"+r.WorkerSlot,DateTimeOffset.UtcNow);}
+  public async Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest r,CancellationToken token){var registration=Interlocked.Increment(ref Calls);Routes.Enqueue(r.ProxyAddress);var n=PerWorker.AddOrUpdate(r.WorkerSlot,1,(_,v)=>v+1);await prepare(r,n,token);return new("fixture-"+r.WorkerSlot+(r.ForceNewIdentity?"-fresh-"+registration:""),DateTimeOffset.UtcNow);}
   public Task RetireAsync(RegisteredDevice device,CancellationToken token)=>Task.CompletedTask;
  }
  sealed class Verifier: IAccountVerifier
@@ -141,7 +141,7 @@ internal static class ProxyArchitectureTests
  static async Task ExhaustedDeviceRetry()
  {
   await using var first=new Socks();await using var second=new Socks();var reg=new Registrar((r,n,t)=>Task.CompletedTask);var verify=new RecoveringVerifier();var (lab,ready)=await Workspace(reg,verify,1);
-  using(lab){var options=Options(1) with{UseProxyFlow=true,ProxyRetryCount=3,DeviceMaxUses=1};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address}]).Id);Check(result.State=="Completed"&&result.RowsCommitted==1&&result.Counts["PasswordCorrect"]==1,$"exhausted retry stopped task: state={result.State} error={result.Error}");Check(reg.Calls==2&&verify.Calls==2,$"exhausted device was not replaced exactly once: registrations={reg.Calls} verifications={verify.Calls}");}
+  using(lab){var options=Options(1) with{UseProxyFlow=true,ProxyRetryCount=3,DeviceMaxUses=1};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address}]).Id);Check(result.State=="Completed"&&result.RowsCommitted==1&&result.Counts["PasswordCorrect"]==1,$"exhausted retry stopped task: state={result.State} error={result.Error}");Check(reg.Calls==1&&verify.Calls==2,$"last-use retry replaced the device: registrations={reg.Calls} verifications={verify.Calls}");}
  }
  static async Task CancelPreparation()
  {

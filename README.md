@@ -1,25 +1,29 @@
 # NodeController
 
+## 当前基线：v2026.12.6.11（2026-12-06）
+
+- 主仓库`main`业务源码已对齐本地最新版；已有成品的源码快照是`c975c0d`。整理提交的Git号与成品打包快照号不同，业务代码一致。
+- 导出跳过不完整账号密码，不再生成`导出说明.txt`，继续保留`异常行清单.txt`；正常分类TXT及单分类规则不变。
+- 第二阶段线程自行注册新设备、获取公共头，不清空原设备池/原设备文件；剩余次数跨任务持久化，当前账号普通重试完成后再清理耗尽设备。
+- 明确提示`This action cannot be completed at this time`和EC:-22404沿用超时重试计数；错误截图对应的EC:-3000303占位描述仍是其他分类，不因此新增重试。
+- 常规模式超时不保存原始原因，其他分类保留脱敏原因；调试开启时保留脱敏诊断。
+- 中文数据库导出和已有ZIP清理工具源码统一放在`tools/`，用构建脚本生成BAT，生成物不进Git。
+- 本地保留最新EXE/ZIP，旧包、临时源码副本、构建缓存清理；任务/账号/设备数据与settings不在清理范围。
+- 本次主仓库验证：230/230主回归、10/10工具回归、9/9导出规则专项、4/4网页检查通过；Windows GUI和真实业务未在本机实测。
+
+
 C# / .NET 10，WinForms与内嵌网页共用后端。当前接入 Apple 真实校验：GSA SRP 主验证（Web 复核已移除）
 （协议见 `APPLE_PROTOCOL_INTEGRATION.md`），`NODE_APPLE_MODE=simulate` 才回到本地合成数据。
 
-## 当前入口
+## 当前入口与开发
 
-- 成品：`D:\c#gsa\dist\NodeController.exe`
-- 交付ZIP：`D:\c#gsa\artifacts\NodeController-server-win-x64.zip`
-- 当前状态：`D:\c#gsa\CURRENT_PROJECT.md`
-- 协议接入：`D:\c#gsa\APPLE_PROTOCOL_INTEGRATION.md`
-- 接口交接：`D:\c#gsa\VERIFICATION_MODULES.txt`
-- 历史记录：`D:\c#gsa\PROJECT_LOG.md`
+- 当前状态：`CURRENT_PROJECT.md`；源代码：`src/`；测试：`tests/`；工具：`tools/README.md`。
+- 最新本地EXE/ZIP在`artifacts/NodeController-v2026.12.6.11-*`；产物、运行数据、设置、密钥和依赖缓存均不提交Git。
+- Windows一键打包：`一键打包.cmd`（`scripts/Package-Server.ps1`）。
+- 跨平台源码检查：`dotnet build NodeController.slnx -c Release -p:EnableWindowsTargeting=true -m:1`，然后运行`tests/Node.Tests`与`tests/Tools.Tests`。
+- Git仓库：`origin/main`。正常升级停止任务、关闭旧程序，只替换EXE，保留`data/settings`及设备身份。
 
-关闭旧程序后再运行新版；升级保留原运行目录的data。新任务基础业务数据实际存SQLite，可在原TXT移走后预览并导出账号密码/业务详情；旧历史与原格式字节导出仍依赖原TXT。
-
-## 开发与打包
-
-- 源码：`D:\c#gsa\src`；测试代码：`D:\c#gsa\tests`；固定夹具：`D:\c#gsa\fixtures`。
-- 一键打包：`D:\c#gsa\一键打包.cmd`；脚本：`D:\c#gsa\scripts\Package-Server.ps1`。
-- 清理生成物：`D:\c#gsa\scripts\Organize-Workspace.ps1`；加`-Apply`实际清理。按当前状态保留最新成品，保护运行中的程序、历史数据和原始文件。
-- 本地SDK和依赖缓存保留，以便后续构建；不把运行数据、账号文件、密钥、生成的EXE/ZIP提交Git。
+以下内容保留为接口说明和版本演进历史；与当前基线不同的旧描述不代表当前行为。
 
 ## 当前行为
 

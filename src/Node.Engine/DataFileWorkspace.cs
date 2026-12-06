@@ -301,8 +301,17 @@ public sealed partial class DataFileWorkspace : IDisposable
         if(evidence?.SoftwareError is null||sourceHint.Length==0)return reason;
         return reason.Length==0?sourceHint:reason+"；"+sourceHint;
     }
-    internal static string AppleRawReason(VerificationEvidence? evidence,string status)
+    internal static VerificationEvidence? FilterTimeoutRawReason(VerificationEvidence? evidence,string status,bool debug)
     {
+        // Normal-mode business timeouts keep counters/basic fields and summary,
+        // not the original response. Fatal diagnostics remain independently logged.
+        if(!debug&&status=="Timeout"&&evidence?.SoftwareError is {} error&&error.Category!="Fatal")
+            return evidence with{SoftwareError=error with{RawError="",RawErrorTruncated=false}};
+        return evidence;
+    }
+    internal static string AppleRawReason(VerificationEvidence? evidence,string status,bool debug=false)
+    {
+        if(!debug&&status=="Timeout")return "";
         if(evidence?.SoftwareError is not {Category:"Protocol"} error||
            status!="Other"&&!Node.Engine.Apple.AppleVerdict.IsRetryCode(error.ErrorType))return "";
         var raw=error.RawError.Length>0?error.RawError:error.Reason;
@@ -402,8 +411,8 @@ public sealed partial class DataFileWorkspace : IDisposable
             if(AccountPasswordFormat.TrySplit(preview.AsSpan(bomSkip,take-bomSkip),out var separator,out var delimiter)){account=Encoding.UTF8.GetString(preview,bomSkip,separator);password=Encoding.UTF8.GetString(preview,bomSkip+separator+delimiter,take-bomSkip-separator-delimiter);}else account=Encoding.UTF8.GetString(preview,bomSkip,take-bomSkip);
             if(query.Length>0&&!string.Equals(account,query,StringComparison.Ordinal))continue;
             if(rows.Count>=Math.Min(size,LiveResultCapacity)){more=true;break;}
-            var evidence=item.Evidence is null?null:SoftwareDiagnostics.Sanitize(item.Evidence,account,password);var reason=DisplayReason(evidence,item.Reason,evidence?.SoftwareError?.Category=="Fatal"?"原始响应见 errors.txt":"");var timeout=evidence?.TimeoutDetail??(item.Status==10?MockDetail(item.Reason):"");
-            rows.Add(new(){ProxyCatalogId=item.ProxyIndex,DeviceCatalogId=item.DeviceIndex,Stage=evidence?.Stage,Ec=evidence?.Ec,Hsc=evidence?.Hsc,Au=evidence?.Au,SoftwareError=evidence?.SoftwareError,Account=account,Password=password,HttpStatus=evidence?.HttpStatus,HttpIsSimulated=evidence?.IsSimulated??false,BusinessCode=evidence?.BusinessCode??"",WebReview=evidence?.WebReview??"未执行",Reason=reason,AppleRawReason=AppleRawReason(evidence,Categories[item.Status]),TimeoutDetail=timeout,VerificationElapsedMs=(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),SrpComputeMicroseconds=item.SrpComputeMicroseconds,TimeoutCount=item.TimeoutCount,DeviceUsed=item.DeviceUsed,DeviceMaxUses=item.DeviceLimit,LineNumber=item.Row,Status=Categories[item.Status],ByteOffset=item.Offset,ByteLength=item.Length,Detail=reason,Preview=Encoding.UTF8.GetString(preview,0,take).TrimStart('\uFEFF'),Truncated=item.Length>take});
+            var filteredEvidence=FilterTimeoutRawReason(item.Evidence,Categories[item.Status],view.DebugMode);var evidence=filteredEvidence is null?null:SoftwareDiagnostics.Sanitize(filteredEvidence,account,password);var reason=DisplayReason(evidence,item.Reason,evidence?.SoftwareError?.Category=="Fatal"?"原始响应见 errors.txt":"");var timeout=evidence?.TimeoutDetail??(item.Status==10?MockDetail(item.Reason):"");
+            rows.Add(new(){ProxyCatalogId=item.ProxyIndex,DeviceCatalogId=item.DeviceIndex,Stage=evidence?.Stage,Ec=evidence?.Ec,Hsc=evidence?.Hsc,Au=evidence?.Au,SoftwareError=evidence?.SoftwareError,Account=account,Password=password,HttpStatus=evidence?.HttpStatus,HttpIsSimulated=evidence?.IsSimulated??false,BusinessCode=evidence?.BusinessCode??"",WebReview=evidence?.WebReview??"未执行",Reason=reason,AppleRawReason=AppleRawReason(evidence,Categories[item.Status],view.DebugMode),TimeoutDetail=timeout,VerificationElapsedMs=(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),SrpComputeMicroseconds=item.SrpComputeMicroseconds,TimeoutCount=item.TimeoutCount,DeviceUsed=item.DeviceUsed,DeviceMaxUses=item.DeviceLimit,LineNumber=item.Row,Status=Categories[item.Status],ByteOffset=item.Offset,ByteLength=item.Length,Detail=reason,Preview=Encoding.UTF8.GetString(preview,0,take).TrimStart('\uFEFF'),Truncated=item.Length>take});
             proxyIds.Add(item.ProxyIndex);deviceIds.Add(item.DeviceIndex);
         }
         var addresses=history.ProxyAddresses(owner,id,proxyIds);var devices=history.DeviceDetails(owner,id,deviceIds);

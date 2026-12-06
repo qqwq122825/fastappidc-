@@ -1,47 +1,8 @@
 @echo off
-chcp 65001 >nul
-setlocal EnableExtensions EnableDelayedExpansion
-cd /d "%~dp0"
-echo ==================================================
-echo 闪退恢复：选择任务，导出已落库的全部分类 ZIP
-echo 请先确认 NodeController.exe 已经关闭。
-echo ==================================================
-set /a count=0
-for /r "%~dp0tasks" %%F in (job.json) do (
-  set /a count+=1
-  set "task[!count!]=%%~dpF"
-  echo [!count!] %%~dpF
-)
-if !count! EQU 0 (
-  echo 没有找到 data\tasks\...\job.json 任务。
-  pause
-  exit /b 2
-)
-echo [0] 退出
-set /p choice=请输入任务编号：
-if "%choice%"=="0" exit /b 0
-set "selected="
-for /l %%N in (1,1,!count!) do if "%choice%"=="%%N" set "selected=!task[%%N]!"
-if not defined selected (
-  echo 编号无效。
-  pause
-  exit /b 2
-)
-set "exe=%~dp0..\NodeController.exe"
-if not exist "!exe!" (
-  echo 找不到 !exe!，请保持 data 文件夹与 NodeController.exe 相邻。
-  pause
-  exit /b 3
-)
-"!exe!" --recovery-export-task "!selected!"
-set "rc=!errorlevel!"
-if not "!rc!"=="0" (
-  echo 导出失败，详情见 recovery-export-result.txt 和 run.log。
-  type "%~dp0recovery-export-result.txt" 2>nul
-  pause
-  exit /b !rc!
-)
-type "%~dp0recovery-export-result.txt" 2>nul
-if exist "%~dp0recovery-exports" start "" explorer.exe "%~dp0recovery-exports"
+setlocal DisableDelayedExpansion
+set "NODE_DATA_DIR=%~dp0"
+echo Close NodeController.exe before recovery. This only reads committed task data.
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; try { $root=[IO.Path]::GetFullPath($env:NODE_DATA_DIR); $exe=[IO.Path]::GetFullPath((Join-Path $root '..\NodeController.exe')); if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Put this BAT in the data folder next to tasks, with NodeController.exe one level above.' }; $tasks=@(Get-ChildItem -LiteralPath (Join-Path $root 'tasks') -Filter 'job.json' -File -Recurse | Sort-Object FullName); if ($tasks.Count -eq 0) { throw 'No committed task folders found.' }; for ($i=0; $i -lt $tasks.Count; $i++) { Write-Host ('[{0}] {1}' -f ($i+1),$tasks[$i].DirectoryName) }; $n=0; if (![int]::TryParse((Read-Host 'Task number (0 exits)'),[ref]$n)) { throw 'Invalid number.' }; if ($n -eq 0) { exit 0 }; if ($n -lt 1 -or $n -gt $tasks.Count) { throw 'Number out of range.' }; $q=[char]34; $arg=$q+$tasks[$n-1].DirectoryName+$q; $p=Start-Process -FilePath $exe -ArgumentList @('--recovery-export-task',$arg) -Wait -PassThru; $report=Join-Path $root 'recovery-export-result.txt'; if (Test-Path -LiteralPath $report -PathType Leaf) { Write-Host (Get-Content -LiteralPath $report -Raw -Encoding UTF8) }; if ($p.ExitCode -ne 0) { throw ('Recovery failed, exit '+$p.ExitCode+'. See recovery-export-result.txt and run.log.') }; $dest=Join-Path $root 'recovery-exports'; Write-Host ('ZIP output: '+$dest); if (Test-Path -LiteralPath $dest -PathType Container) { Start-Process -FilePath 'explorer.exe' -ArgumentList ($q+$dest+$q) }; exit 0 } catch { Write-Host ('ERROR: '+$_.Exception.Message); exit 5 }"
+set "RECOVERY_RC=%ERRORLEVEL%"
 pause
-exit /b 0
+exit /b %RECOVERY_RC%

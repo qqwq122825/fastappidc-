@@ -17,8 +17,9 @@ internal static class TimeoutRecoveryTests
         yield return ("Public-header failure deletes the IP but refreshes headers on the same device",PublicHeaderFailureKeepsDevice);
         yield return ("Final timeout in debug mode never reads a disposed proxy lease",FinalTimeout);
         yield return ("Configured retry budget is really spent on an Apple business timeout and shown on the row",RetryBudgetSpent);
-        yield return ("EC:-332000 spends the current retry budget and preserves Apple's raw reason",Ec332000RetryBudget);
-        yield return ("EC:-22405 spends the current retry budget and preserves Apple's raw reason",Ec22405RetryBudget);
+        yield return ("EC:-332000 spends the current retry budget and retains raw reason only in debug",Ec332000RetryBudget);
+        yield return ("EC:-22405 spends the current retry budget and retains raw reason only in debug",Ec22405RetryBudget);
+        yield return ("EC:-22404 spends the timeout retry budget and obeys raw-reason debug policy",Ec22404RetryBudget);
         yield return ("EC:-3000303 stays Other and does not spend either retry queue",Ec3000303StaysOther);
         yield return ("Exhausted first-stage timeout is queued then resolved with a fresh one-use device and public header",DeferredTimeoutResolves);
     }
@@ -110,22 +111,28 @@ internal static class TimeoutRecoveryTests
     private static async Task Ec332000RetryBudget()
         =>await TransientEcRetryBudget(-332000,AppleVerdict.TransientRetryCode);
 
+    private static async Task Ec22404RetryBudget()
+        =>await TransientEcRetryBudget(-22404,AppleVerdict.RequestNotCompletedRetryCode,"This request could not be completed.");
+
     private static async Task Ec22405RetryBudget()
         =>await TransientEcRetryBudget(-22405,AppleVerdict.CannotCompleteRetryCode,"This Action Cannot Be Completed");
 
     private static async Task TransientEcRetryBudget(long ec,string expectedCode,string rawReason="Error Description not available")
     {
+        foreach(var debug in new[]{false,true})
+        {
         var root=Path.Combine(Path.GetTempPath(),"transient-ec-retry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         var source=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly");
         var verifier=new TransientEcVerifier(ec,rawReason);using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new Registrar(),verifier);
         var ready=lab.StartLocal("self",source,true);
-        var running=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ProxyRetryCount=3,ValidateRowFormat=false});
+        var running=lab.StartSimulation("self",ready.Id,new(){DebugMode=debug,Concurrency=1,DelayMs=1,ProxyRetryCount=3,ValidateRowFormat=false});
         var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
         Check(verifier.Calls==21,$"EC:{ec} must continue in the end queue until timeout count 20: "+verifier.Calls);
         Check(row.Status=="Timeout"&&row.BusinessCode==expectedCode,$"final EC:{ec} remains an explicit timeout result");
         Check(row.TimeoutCount==20&&done.BusinessTimeouts==21,$"EC:{ec} end-queue retry counters are not lost");
         Check(done.DeferredTimeoutsQueued==1&&done.DeferredRetriesCompleted==1&&done.DeferredRetriesResolved==0,$"EC:{ec} end-queue state is visible");
-        Check(row.AppleRawReason==rawReason,$"Apple's raw EC:{ec} reason must remain visible: "+row.AppleRawReason);
+        Check(row.AppleRawReason==(debug?rawReason:""),$"Apple raw EC:{ec} retention must follow DebugMode={debug}: "+row.AppleRawReason);
+        }
     }
 
     private static async Task Ec3000303StaysOther()
@@ -167,7 +174,7 @@ internal static class TimeoutRecoveryTests
         Check(done.State=="Completed"&&row.Status=="PasswordCorrect"&&verifier.Calls==5,"end queue must replace the first-stage Timeout with the resolved outcome");
         Check(lab.Page("self",done.Id,"Timeout",1,100).Rows.Count==0&&lab.Page("self",done.Id,"PasswordCorrect",1,100).Rows.Single().LineNumber==1,"category indexes must move the row from Timeout to PasswordCorrect");
         Check(row.TimeoutCount==3&&done.DeferredTimeoutsQueued==1&&done.DeferredRetriesCompleted==1&&done.DeferredRetriesResolved==1,"resolved end-queue counters and original timeout count are retained");
-        Check(verifier.Devices.Distinct(StringComparer.Ordinal).Count()==2&&registrar.Registered==2&&registrar.Deleted==2,"end queue must use and then discard a fresh device");
+        Check(verifier.Devices.Distinct(StringComparer.Ordinal).Count()==2&&registrar.Registered==2&&registrar.Deleted==1,"end queue must discard only its new one-use device, not the healthy primary device");
         Check(registrar.HeaderReuse.ToArray() is [7,1],"end queue public header must be first-use only: "+string.Join(',',registrar.HeaderReuse));
         var folder=Path.Combine(data,done.ResultDirectory);using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite")+";Pooling=False");db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT state||':'||final_result FROM deferred_retries WHERE line=1";
         Check((string?)cmd.ExecuteScalar()=="Completed:PasswordCorrect","SQLite end-queue ledger must be completed and parseable");

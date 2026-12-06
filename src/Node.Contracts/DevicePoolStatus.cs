@@ -11,4 +11,6 @@ public sealed record DevicePoolStatus
     public int WaitingRegistration {get;init;}
     public int WaitingHeaders {get;init;}
     public int IncompleteDevices { get; init; }
+    public int PendingDeletion { get; init; }
+    public long CleanupFailures { get; init; }
 }

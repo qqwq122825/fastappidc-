@@ -1,6 +1,6 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const source=fs.readFileSync(process.argv[2],'utf8');
-class Element{constructor(){this.value='';this.textContent='';this.style={};this.listeners={};}addEventListener(k,f){(this.listeners[k]??=[]).push(f);}setAttribute(k,v){this[k]=v;}replaceChildren(){} }
+class Element{constructor(){this.classList={toggle(){}};this.value='';this.textContent='';this.style={};this.listeners={};}addEventListener(k,f){(this.listeners[k]??=[]).push(f);}setAttribute(k,v){this[k]=v;}replaceChildren(){} }
 const elements=new Map();for(const m of source.matchAll(/id="([^"]+)"/g))elements.set(m[1],new Element());const get=id=>{assert(elements.has(id),id);return elements.get(id);};
 let network=0;const sandbox={document:{getElementById:get},window:{},URLSearchParams,location:{hash:'',pathname:'/',search:''},history:{replaceState(){}},sessionStorage:{getItem(){return null;},removeItem(){},setItem(){}},setInterval(){},fetch(){network++;throw new Error('unexpected network');}};
 vm.createContext(sandbox);vm.runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1],sandbox);

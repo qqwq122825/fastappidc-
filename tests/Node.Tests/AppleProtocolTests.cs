@@ -112,6 +112,10 @@ internal static class AppleProtocolTests
             Check(transient.Outcome==AccountOutcome.Timeout&&transient.Code=="EC:-332000","EC:-332000 uses the configured retry path");
             var cannotComplete=AppleVerdict.Classify(-22405,"This Action Cannot Be Completed");
             Check(cannotComplete.Outcome==AccountOutcome.Timeout&&cannotComplete.Code=="EC:-22405","EC:-22405 uses the configured retry path");
+            var requestNotCompleted=AppleVerdict.Classify(-22404,"This request could not be completed.");
+            Check(requestNotCompleted.Outcome==AccountOutcome.Timeout&&requestNotCompleted.Code=="EC:-22404"&&AppleVerdict.IsRetryCode(requestNotCompleted.Code),"EC:-22404 uses configured retry and timeout counters");
+            var actionUnavailable=AppleVerdict.Classify(null,"This action cannot be completed at this time");
+            Check(actionUnavailable.Outcome==AccountOutcome.Timeout&&actionUnavailable.Code==AppleVerdict.ActionUnavailableCode&&AppleVerdict.IsRetryCode(actionUnavailable.Code),"explicit action-unavailable message retries without Try again or numeric EC");
             var unavailable=AppleVerdict.Classify(-3000303,"Error Description not available");
             Check(unavailable.Outcome==AccountOutcome.Other&&unavailable.Code=="EC:-3000303"&&!AppleVerdict.IsRetryCode(unavailable.Code),"EC:-3000303 stays Other and never enters automatic retry");
             Check(AppleVerdict.Classify(-22421, "An unknown error occurred").Outcome == AccountOutcome.Other, "unknown stays other");

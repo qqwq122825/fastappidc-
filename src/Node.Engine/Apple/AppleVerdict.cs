@@ -13,23 +13,31 @@ public static class AppleVerdict
     public const string SecurityLock = "SECURITY_LOCK";
     public const string TryAgainCode = "APPLE_TRY_AGAIN";
     public const string TryAgainReason = "This action could not be completed. Try again.";
+    public const string ActionUnavailableCode = "APPLE_ACTION_UNAVAILABLE";
+    public const string ActionUnavailableReason = "Apple 暂时无法完成操作，按当前超时重试配置重新验证。";
     public const long TransientRetryEc = -332000;
     public const string TransientRetryCode = "EC:-332000";
+    public const long RequestNotCompletedRetryEc = -22404;
+    public const string RequestNotCompletedRetryCode = "EC:-22404";
     public const long CannotCompleteRetryEc = -22405;
     public const string CannotCompleteRetryCode = "EC:-22405";
 
     public static bool IsRetryCode(string? code)
-        => code is TryAgainCode or TransientRetryCode or CannotCompleteRetryCode;
+        => code is TryAgainCode or TransientRetryCode or CannotCompleteRetryCode or RequestNotCompletedRetryCode or ActionUnavailableCode;
 
     public static (AccountOutcome Outcome, string Code, string Detail) Classify(long? ec, string? message)
     {
         var em = Normalize(message);
         if (em.Contains("this action could not be completed", StringComparison.Ordinal) && em.Contains("try again", StringComparison.Ordinal))
             return (AccountOutcome.Timeout, TryAgainCode, TryAgainReason);
+        if (em.Contains("this action cannot be completed at this time", StringComparison.Ordinal))
+            return (AccountOutcome.Timeout, ActionUnavailableCode, ActionUnavailableReason);
         if (ec is null) return (AccountOutcome.Other, "EC_MISSING", "返回缺少 Apple 业务码，无法判定。");
         if (ec == 0) return (AccountOutcome.PasswordCorrect, "EC:0", "");
         if (ec == TransientRetryEc)
             return (AccountOutcome.Timeout, TransientRetryCode, "Apple 临时未完成请求（EC:-332000），按当前重试配置重新验证。");
+        if (ec == RequestNotCompletedRetryEc)
+            return (AccountOutcome.Timeout, RequestNotCompletedRetryCode, "Apple 请求未能完成（EC:-22404），按当前超时重试配置重新验证。");
         if (ec == CannotCompleteRetryEc)
             return (AccountOutcome.Timeout, CannotCompleteRetryCode, "Apple 返回 This Action Cannot Be Completed（EC:-22405），按当前重试配置重新验证。");
         if (em.Contains("the account does not exist", StringComparison.Ordinal)) return (AccountOutcome.NotExists, Code(ec), Text(message));

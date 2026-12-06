@@ -3,7 +3,8 @@ using System.Text;
 namespace Node.Engine.Verification;
 
 public sealed record DeviceRegistrationRequest(string Owner, string TaskId, int WorkerSlot,RequestStageRunner? Stages=null,
-    string ProxyAddress="", bool PublicHeadersThroughProxy=false, int PublicHeaderReuse=15,Func<CancellationToken,Task<string>>? FreshProxy=null);
+    string ProxyAddress="", bool PublicHeadersThroughProxy=false, int PublicHeaderReuse=15,Func<CancellationToken,Task<string>>? FreshProxy=null,
+    bool ForceNewIdentity=false,object? FreshPreparationScope=null);
 public interface IProxyBoundDevice
 {
     string ProxyAddress { get; }
@@ -11,12 +12,23 @@ public interface IProxyBoundDevice
     int ReuseLimit { get; }
 }
 // State is owned by the implementation, never serialized into task/log records.
-public sealed record RegisteredDevice(string Id, DateTimeOffset CreatedUtc, object? State = null, string Model = "", string OsVersion = "");
+public interface IDeviceLifetime
+{
+    int Used { get; }
+    ValueTask<int> ConsumeAsync(int limit,CancellationToken token);
+    ValueTask MarkRetiredAsync(CancellationToken token);
+    ValueTask CheckpointAsync(CancellationToken token);
+}
+public sealed record RegisteredDevice(string Id, DateTimeOffset CreatedUtc, object? State = null, string Model = "", string OsVersion = "")
+{
+    public IDeviceLifetime? Lifetime {get;init;}
+}
 public sealed record DeviceInventorySnapshot(int Provisioned,int Incomplete,int Registering,int PreparingHeaders)
 {
     public int WaitingRegistration {get;init;}
     public int WaitingHeaders {get;init;}
     public int InitialHeaders {get;init;}
+    public int PendingDeletion {get;init;}
 }
 public interface IDeviceInventorySource
 {

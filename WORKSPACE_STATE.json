@@ -1,18 +1,17 @@
 {
-  "active_object": "D:\\c#gsa",
+  "active_object": "repository root",
   "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
   "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
-  "current_task": "P1-A.WORKSPACE_CLEANUP_LOCAL_GIT",
-  "last_confirmed_result": "Removed 5284 generated files/6.85GiB; no business source/EXE change.197 retained runtime/source fingerprints match; original inputs metadata unchanged. Running old skip-option GUI/backend protected, no force stop. Same4roles/latest rollback dependencies retained and compact rollback EXE/engine/archive verified. Loose evidence consolidated.",
-  "next_executable_action": "When user has closed old skip-option GUI/backend, run scripts/Organize-Workspace.ps1 -Apply again to remove its obsolete binary while preserving data. Otherwise continue from current web-protocol source; no real Web HTTP implementation or two IO blocker fixes implied.",
+  "current_task": "V2026.12.6.11_SOURCE_CONSOLIDATION",
+  "last_confirmed_result": "Canonical root production source matches v2026.12.6.11; root Release build succeeded,230/230 main tests,10/10 tool tests,9/9 export-policy checks and4/4 web checks passed. Tool generators output correct BAT packages without referencing deleted snapshots.",
+  "next_executable_action": "Commit and push main; then remove old ignored builds/source copies per user choice,retaining latest EXE/ZIP and current verification/rollback records.",
   "input_paths": [
-    "D:\\c#gsa\\src\\Node.Engine\\Verification\\DevicePool.cs",
-    "D:\\c#gsa\\src\\Node.Engine\\DataFileWorkspace.Simulation.cs",
-    "D:\\c#gsa\\src\\Node.Contracts\\FileModels.cs",
-    "D:\\c#gsa\\src\\Node.Host\\LauncherForm.Files.cs",
-    "D:\\c#gsa\\src\\Node.Host\\wwwroot\\file-io.js"
+    "src",
+    "tests",
+    "tools",
+    "Directory.Build.props"
   ],
-  "acceptance_event": "Generated test copies/obsolete binaries removed safely; original input/runtime paths preserved; latest release/four roles reopened; current source and cleanup instructions committed to local Git with clean working tree.",
+  "acceptance_event": "Source commit reachable at origin/main; retained latest EXE/ZIP hashes unchanged; old ignored build copies removed; clean working tree.",
   "runtime_activation": "Own preview33892 stopped; all probe subprocesses exited normally; user native windows untouched",
   "modified_exe_sha256": "5e5e97a701fba2dc816ca90bd2a91b62d953333fc21832ab649f4730fa40684b",
   "roles": [
@@ -338,23 +337,10 @@
     }
   },
   "local_git": {
-    "scope": "Local source repository only; no remote or push",
     "branch": "main",
-    "identity": "Local Developer <local@localhost> (repository-local, user approved)",
-    "removedGeneratedFiles": 8400,
-    "removedGeneratedBytes": 96898621769,
-    "preservedExe": "D:\\c#gsa\\artifacts\\history-controls-win-x64\\NodeController.exe",
-    "preservedExeSha256": "cd21ea9b6e2fd05373a56a1fd6052f8f18e916267fea47f2ad643aedee798b28",
-    "runtimeData": "Current running release data untouched; older release data preserved under artifacts/archive/preserved-runtime-data",
-    "evidence": "Historical small reports/logs consolidated in artifacts/archive/historical-evidence.zip; transaction roles+baseline dependencies retained",
-    "tests": "64/64 passed; matched baseline/modified/rollback control probe repeated after cleanup",
-    "excluded": [
-      "artifacts",
-      "SDK/NuGet/build caches",
-      "runtime settings/databases",
-      "private certificate/key files",
-      "real account input data"
-    ]
+    "remote": "origin",
+    "sourceOnly": true,
+    "pushAuthorized": true
   },
   "history_export_contract": {
     "exe": "D:\\c#gsa\\artifacts\\history-export-win-x64\\NodeController.exe",
@@ -439,7 +425,14 @@
     "webRegression": true,
     "scope": "UI only: remove native top title and hide-link checkbox; remove web brand D/title/SOCKS5 and hide-link button/handler. Verification semantics unchanged. Baseline native fields unavailable in old contract; baseline and rollback screenshots retained for visual inspection."
   },
-  "current_exe": "D:\\c#gsa\\artifacts\\account-skip-win-x64\\NodeController.exe",
+  "current_exe": {
+    "version": "2026.12.6.11",
+    "sourceSnapshot": "c975c0d30b33790929ba1416864dfe2dddb4dc2b",
+    "exeSha256": "0956065a33dec0ebb3c57fa3cdb338a681e9679bfe45bf54fd4ea631f7431a19",
+    "zipSha256": "47dd2c470d97ec6435ad2d5fb59271569127fe4de56e67d21dc2c7cd3df00db0",
+    "localArtifact": "artifacts/NodeController-v2026.12.6.11-*",
+    "WindowsStartup": "Not run on macOS"
+  },
   "device_cooldown": {
     "baseline": {
       "deviceCooldownMs": 0,
@@ -846,39 +839,16 @@
     "knownIoIssuesNotFixed": true
   },
   "workspace_cleanup": {
-    "report": "D:\\c#gsa\\artifacts\\WORKSPACE_CLEANUP.json",
-    "removedFiles": 5284,
-    "removedBytes": 7350519276,
-    "keptRelease": "D:\\c#gsa\\artifacts\\web-protocol-win-x64",
-    "protected": [
-      {
-        "path": "D:\\c#gsa\\artifacts\\device-cooldown-win-x64",
-        "reason": "User history/settings/original files left at original paths"
-      },
-      {
-        "path": "D:\\c#gsa\\artifacts\\device-pool-win-x64",
-        "reason": "User history/settings/original files left at original paths"
-      },
-      {
-        "path": "D:\\c#gsa\\artifacts\\history-controls-win-x64",
-        "reason": "User history/settings/original files left at original paths"
-      },
-      {
-        "path": "D:\\c#gsa\\artifacts\\history-export-win-x64",
-        "reason": "User history/settings/original files left at original paths"
-      },
-      {
-        "path": "D:\\c#gsa\\artifacts\\skip-option-win-x64",
-        "reason": "Running old version retained, not force stopped",
-        "processIds": [
-          40024,
-          23716
-        ]
-      }
+    "userChoice": "Keep latest EXE/ZIP only; delete old builds/temp source copies",
+    "preserve": [
+      ".git",
+      "canonical source/tests/docs/tools",
+      "latest EXE/ZIP",
+      "required current verification/rollback records",
+      "runtime data/settings if present"
     ],
-    "runtimeFingerprintsChecked": 197,
-    "originalInputsUntouched": true,
-    "businessSourceUnchanged": true,
-    "remoteGitUsed": false
+    "pending": false,
+    "policyConfirmed": true,
+    "executionRecord": "artifacts/device-lifecycle-20261206/REPO_SYNC_CLEANUP.json (local-only; records actual post-push cleanup)"
   }
 }

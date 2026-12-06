@@ -14,6 +14,7 @@ internal static class DeviceInventoryTests
         yield return ("Task concurrency100 starts100 device registrations without a secondary gate",RegistrationTracksWorkers);
         yield return ("Task concurrency100 starts100 public-header requests without a secondary gate",HeaderTracksWorkers);
         yield return ("Startup counts provisioned cache without network or account work",Startup);
+        yield return ("Exhausted cached device is physically deleted and stays gone after restart",ExhaustedCacheDeleted);
         yield return ("Cached10/concurrency20 only provisions10; cached workers progress independently",CacheDeficit);
         yield return ("Reordered worker reuse cannot collide with another live physical device",SlotCollision);
         yield return ("Different owner pools cannot lease the same physical identity",OwnerIsolation);
@@ -27,6 +28,15 @@ internal static class DeviceInventoryTests
         var method=registrar.GetType().GetMethod("Inventory")??throw new Exception("startup inventory API is missing");var value=method.Invoke(registrar,null)!;
         return (int)value.GetType().GetProperty(property)!.GetValue(value)!;
     }
+    static async Task ExhaustedCacheDeleted()
+    {
+        await using var f=new Fixture(1);var pool=new DevicePool(f.Registrar,TimeSpan.Zero);
+        var lease=await pool.RentAsync(new("self","exhausted-cache",0),1,default);
+        lease.BeginUse();lease.CompleteUse();await lease.DisposeAsync();
+        Check(f.Store.InventorySlots().Count==0&&Count(f.Registrar,"Provisioned")==0,"exhausted cache persisted on disk or in inventory");
+        var restarted=new AppleDeviceRegistrar(new AppleAnisetteClient(f.Settings,f.Store,new HttpClient(f.Handler),new HttpClient(f.Handler)));
+        Check(Count(restarted,"Provisioned")==0,"exhausted device reappeared after restart");
+    }
     static async Task Startup()
     {
         await using var f=new Fixture(10);Check(Count(f.Registrar,"Provisioned")==10,"startup cached10");Check(f.HeaderCalls==0&&f.LookupCalls==0,"startup must not access network");
@@ -37,7 +47,11 @@ internal static class DeviceInventoryTests
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(15));var tasks=Enumerable.Range(0,20).Select(i=>pool.RentAsync(new("self","cache-deficit",i,new RequestStageRunner(TimeSpan.FromSeconds(10))),15,stop.Token)).ToArray();
         try
         {
-            await f.WaitLookups(10);Check(tasks.Take(10).All(t=>t.IsCompletedSuccessfully),"cached10 blocked behind fresh registrations");
+            await f.WaitLookups(10);
+            // Persistence is asynchronous: prove cached workers complete independently
+            // while fresh registration is STILL blocked, rather than assuming sync completion.
+            await Task.WhenAll(tasks.Take(10)).WaitAsync(TimeSpan.FromSeconds(2));
+            Check(tasks.Skip(10).All(t=>!t.IsCompleted),"fresh-registration fixture gate must remain closed");
             Check(f.HeaderCalls==10&&Count(f.Registrar,"Registering")==10&&Count(f.Registrar,"Provisioned")==10,"cached headers must not be counted as new registrations");
             f.LookupGate.TrySetResult();var leases=await Task.WhenAll(tasks);Check(leases.Select(l=>l.Device.Id).Distinct().Count()==20,"exclusive identities");
             Check(f.LookupCalls==10&&f.HeaderCalls==20&&Count(f.Registrar,"Provisioned")==20,"exactly10 actual provisioning workflows");

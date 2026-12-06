@@ -14,6 +14,6 @@ internal static class RecoveryBatch
     {
         var data=DataRoot();Directory.CreateDirectory(data);var path=Path.Combine(data,FileName);
         using var resource=typeof(RecoveryBatch).Assembly.GetManifestResourceStream("Node.Host.RecoveryExport.bat")??throw new InvalidOperationException("恢复脚本资源缺失。");using var reader=new StreamReader(resource,Encoding.UTF8,true);var text=reader.ReadToEnd();
-        File.WriteAllText(path,text.Replace("\r\n","\n").Replace("\n","\r\n"),new UTF8Encoding(true));return path;
+        File.WriteAllText(path,text.Replace("\r\n","\n").Replace("\n","\r\n"),Encoding.ASCII);return path;
     }
 }

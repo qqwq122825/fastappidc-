@@ -19,7 +19,7 @@ public sealed partial class DataFileWorkspace
         time??=ExportTime();
         return $"{time}_{ExportCategoryName(category)}({rows.ToString(System.Globalization.CultureInfo.InvariantCulture)})_账号密码.txt";
     }
-    private static string[] BundleCategories(DataFileView file)=>ExportBusinessCategories.Where(category=>file.Counts.GetValueOrDefault(category)>0).ToArray();
+    private static string[] BundleCategories(DataFileView file,string category="all")=>category=="all"?ExportBusinessCategories.Where(item=>file.Counts.GetValueOrDefault(item)>0).ToArray():file.Counts.GetValueOrDefault(category)>0?[category]:[];
     private readonly SemaphoreSlim exportGate = new(1, 1);
     private readonly Dictionary<string, (FileExportView View, CancellationTokenSource Cancel)> exports = new();
     private string ExportFolder(string owner, string id)
@@ -31,18 +31,21 @@ public sealed partial class DataFileWorkspace
     {
         if(format is not ("original" or "accountPassword" or "accountPasswordBundle" or "details"))throw new ArgumentException("Unknown export format.");
         Category(category); var source = Find(owner, fileId); var file = Get(owner, fileId);if(file.SqliteResultsVersion==0||format=="original")VerifySource(source);if(format=="details"&&file.SqliteResultsVersion==0)throw new InvalidOperationException("旧历史没有结构化阶段字段；不伪造详情。");
-        if(format=="accountPasswordBundle"&&category!="all")throw new ArgumentException("Bundle export only supports all categories.");
         if (file.State == "Running" || !exportGate.Wait(0)) throw new InvalidOperationException("Another export is running.");
         try
         {
             var id = Guid.NewGuid().ToString("N"); var folder = ExportFolder(owner, id); Directory.CreateDirectory(folder);
-            var bundleCategories=format=="accountPasswordBundle"?BundleCategories(file):[];var exportTime=ExportTime();
+            var bundleCategories=format=="accountPasswordBundle"?BundleCategories(file,category):[];var exportTime=ExportTime();
+            // Single-category healthy exports remain TXT. Anomalies need a ZIP so
+            // their explicit report travels with the usable credentials.
+            var singleBundleRejected=bundleCategories.Length==1&&file.SqliteResultsVersion>0
+                ?SqliteResultStore.BundleCredentialCounts(source.Folder,bundleCategories[0],Math.Max(1,file.StartRow)+file.RowsCommitted-1).Rejected:0;
             var totalRows = format=="accountPasswordBundle"?bundleCategories.Sum(item=>file.Counts.GetValueOrDefault(item)):category=="all"?file.RowsCommitted:file.Counts.GetValueOrDefault(category);
             var name=format switch
             {
                 "accountPassword"=>AccountPasswordExportName(category,totalRows,exportTime),
                 "details"=>$"{exportTime}_{ExportCategoryName(category)}({totalRows})_业务详情.txt",
-                "accountPasswordBundle" when bundleCategories.Length>1=>$"{exportTime}_全部结果({totalRows.ToString(System.Globalization.CultureInfo.InvariantCulture)})_账号密码.zip",
+                "accountPasswordBundle" when bundleCategories.Length>1||singleBundleRejected>0=>$"{exportTime}_全部结果({totalRows.ToString(System.Globalization.CultureInfo.InvariantCulture)})_账号密码.zip",
                 "accountPasswordBundle" when bundleCategories.Length==1=>AccountPasswordExportName(bundleCategories[0],totalRows,exportTime),
                 "accountPasswordBundle"=>$"{exportTime}_全部结果(0)_账号密码.txt",
                 _=>category+"-"+file.Name
@@ -101,20 +104,41 @@ public sealed partial class DataFileWorkspace
                 };
                 if(initial.Format=="accountPasswordBundle")
                 {
-                    var fileView=Get(owner,initial.FileId);var categories=BundleCategories(fileView);var rowsDone=0L;
-                    if(categories.Length>1)
+                    var fileView=Get(owner,initial.FileId);var categories=BundleCategories(fileView,initial.Category);var rowsDone=0L;
+                    if(initial.Name.EndsWith(".zip",StringComparison.OrdinalIgnoreCase))
                     {
-                        using(var archive=new ZipArchive(target,ZipArchiveMode.Create,true))
+                        var rejectedPath=Path.Combine(folder,"rejected.partial");
+                        try
                         {
-                            var exportTime=initial.Name[..19];
-                            foreach(var category in categories)
+                            await using var rejected=new FileStream(rejectedPath,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,65536,true);
+                            await rejected.WriteAsync(System.Text.Encoding.UTF8.GetBytes("行号\t分类\t已保存账号\t已保存密码\t说明\r\n"),token);
+                            long rejectedRows=0,credentialRows=0;
+                            using(var archive=new ZipArchive(target,ZipArchiveMode.Create,true))
                             {
-                                token.ThrowIfCancellationRequested();var categoryRows=fileView.Counts.GetValueOrDefault(category);
-                                var entry=archive.CreateEntry(AccountPasswordExportName(category,categoryRows,exportTime),CompressionLevel.Optimal);
-                                await using(var entryStream=entry.Open())await ExportAccountPasswordAsync(owner,initial.FileId,category,entryStream,token,(_,rows)=>progress(file.Position,rowsDone+rows));
-                                rowsDone+=categoryRows;progress(file.Position,rowsDone);
+                                var exportTime=initial.Name[..19];var job=Find(owner,initial.FileId);var maximumLine=Math.Max(1,fileView.StartRow)+fileView.RowsCommitted-1;
+                                foreach(var category in categories)
+                                {
+                                    token.ThrowIfCancellationRequested();var categoryRows=fileView.Counts.GetValueOrDefault(category);
+                                    var stats=fileView.SqliteResultsVersion>0?SqliteResultStore.BundleCredentialCounts(job.Folder,category,maximumLine):(categoryRows,0L);
+                                    var entry=archive.CreateEntry(AccountPasswordExportName(category,stats.Item1,exportTime),CompressionLevel.Optimal);
+                                    await using(var entryStream=entry.Open())
+                                    {
+                                        if(fileView.SqliteResultsVersion>0)await SqliteResultStore.ExportBundleCredentials(job.Folder,category,entryStream,rejected,token,(_,rows)=>progress(file.Position,rowsDone+rows),maximumLine);
+                                        else await ExportAccountPasswordAsync(owner,initial.FileId,category,entryStream,token,(_,rows)=>progress(file.Position,rowsDone+rows));
+                                    }
+                                    credentialRows+=stats.Item1;rejectedRows+=stats.Item2;rowsDone+=stats.Item1+stats.Item2;progress(file.Position,rowsDone);
+                                }
+                                if(rejectedRows>0)
+                                {
+                                    await rejected.FlushAsync(token);rejected.Position=0;
+                                    var report=archive.CreateEntry("异常行清单.txt",CompressionLevel.Optimal);
+                                    await using(var output=report.Open())await rejected.CopyToAsync(output,token);
+
+                                }
                             }
+                            view=view with{RejectedRows=rejectedRows};
                         }
+                        finally{if(File.Exists(rejectedPath))File.Delete(rejectedPath);}
                         bytes=file.Length;
                     }
                     else if(categories.Length==1)bytes=await ExportAccountPasswordAsync(owner,initial.FileId,categories[0],target,token,progress);

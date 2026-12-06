@@ -542,6 +542,10 @@ var tests = new List<(string Name, Func<Task> Run)>
 
 var failed = 0;
 tests.AddRange(DevicePoolTests.Cases());
+tests.AddRange(DeviceLifecycleTests.Cases());
+tests.AddRange(DevicePersistenceTests.Cases());
+tests.AddRange(DeferredDeviceIsolationTests.Cases());
+tests.AddRange(ExportResilienceTests.Cases());
 tests.AddRange(RequestStageTests.Cases());
 tests.AddRange(AccountSkipTests.Cases());
 tests.AddRange(UploadEncodingTests.Cases());
@@ -550,6 +554,9 @@ tests.AddRange(PreviewTests.Cases());
 tests.AddRange(CategoryCacheTests.Cases());
 tests.AddRange(AppleProtocolTests.Cases());
 tests.AddRange(TimeoutRecoveryTests.Cases());
+tests.AddRange(Ec22404RetryTests.Cases());
+tests.AddRange(ActionUnavailableRetryTests.Cases());
+tests.AddRange(RawReasonPolicyTests.Cases());
 tests.AddRange(BugfixRegressionTests.Cases());
 tests.AddRange(DeviceInventoryTests.Cases());
 tests.AddRange(ProxyArchitectureTests.Cases());

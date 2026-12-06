@@ -11,7 +11,7 @@ internal sealed partial class LauncherForm
     private void ShowDevicePool(DevicePoolStatus view)
     {
         lastDevicePool=view;var needed=Math.Max(0,(int)mockConcurrency.Value-view.TotalDevices);
-        devicePoolStatus.Text=$"当前设备池 {view.TotalDevices:N0} 个 · 空闲 {view.IdleDevices:N0} · 占用 {view.LeasedDevices:N0} · 注册中 {view.RegisteringDevices:N0} · 取公共头中 {view.PreparingHeaders:N0} \n等待注册 {view.WaitingRegistration:N0} · 等待取头 {view.WaitingHeaders:N0} · 待新增 {needed:N0}";
+        devicePoolStatus.Text=$"当前设备池 {view.TotalDevices:N0} 个 · 空闲 {view.IdleDevices:N0} · 占用 {view.LeasedDevices:N0} · 注册中 {view.RegisteringDevices:N0} · 取公共头中 {view.PreparingHeaders:N0} \n等待注册 {view.WaitingRegistration:N0} · 等待取头 {view.WaitingHeaders:N0} · 待新增 {needed:N0} · 待删除 {view.PendingDeletion:N0} · 清理失败 {view.CleanupFailures:N0}";
     }
     private async Task PollDevicePoolAsync()
     {

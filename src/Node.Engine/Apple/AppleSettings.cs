@@ -142,7 +142,16 @@ public sealed class AppleDeviceStateStore
 {
     private readonly string root;
     private readonly object sync = new();
-    public AppleDeviceStateStore(string directory) { root = Path.GetFullPath(directory); Directory.CreateDirectory(root); }
+    private readonly Dictionary<string,AppleDeviceIdentity> identityCache=new(StringComparer.Ordinal);
+    private readonly Lazy<DeviceLifetimeStore> lifetimes;
+    internal DeviceLifetimeStore Lifetimes=>lifetimes.Value;
+    public string LifecycleDatabasePath=>Path.Combine(root,"device-lifetimes.sqlite");
+    public (long Writes,long Transactions) LifecycleMetrics=>lifetimes.IsValueCreated?lifetimes.Value.Metrics:(0,0);
+    public AppleDeviceStateStore(string directory)
+    {
+        root=Path.GetFullPath(directory);Directory.CreateDirectory(root);
+        lifetimes=new(()=>new DeviceLifetimeStore(LifecycleDatabasePath));
+    }
     public string Root => root;
 
     public static string SlotName(int workerSlot) => workerSlot < 0 ? "shared" : "slot-" + workerSlot.ToString(CultureInfo.InvariantCulture);
@@ -187,6 +196,7 @@ public sealed class AppleDeviceStateStore
                     }
                 }
                 catch(Exception error)when(error is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidDataException){ }
+                if(ready&&!identityCache.ContainsKey(name))LoadOrCreate(name);
                 result.Add((name,ready));
             }
             return result.OrderBy(item=>int.Parse(item.Item1.AsSpan(5),CultureInfo.InvariantCulture)).ToArray();
@@ -211,6 +221,7 @@ public sealed class AppleDeviceStateStore
     {
         lock (sync)
         {
+            if(identityCache.TryGetValue(slot,out var cached))return cached;
             var profile = AppleDeviceProfile.Parse(File.Exists(ProfilePath(slot)) ? ReadAllText(ProfilePath(slot)) : null);
             if (!File.Exists(ProfilePath(slot))) WriteAtomic(ProfilePath(slot), JsonSerializer.Serialize(profile));
             if (File.Exists(IdentityPath(slot)))
@@ -222,7 +233,7 @@ public sealed class AppleDeviceStateStore
                     var identifier = rootElement.TryGetProperty("identifier", out var id) ? id.GetString() : null;
                     var adiPb = rootElement.TryGetProperty("adi_pb", out var adi) && adi.ValueKind == JsonValueKind.String ? adi.GetString() : null;
                     if (identifier is { Length: > 0 } && TryDecodeIdentifier(identifier, out var raw))
-                        return new AppleDeviceIdentity
+                        return identityCache[slot]=new AppleDeviceIdentity
                         {
                             Identifier = identifier,
                             AdiPb = adiPb,
@@ -255,6 +266,7 @@ public sealed class AppleDeviceStateStore
                 ["adi_pb"] = identity.AdiPb
             });
             WriteAtomic(IdentityPath(slot), payload);
+            identityCache[slot]=identity;
         }
     }
 
@@ -267,6 +279,7 @@ public sealed class AppleDeviceStateStore
             var path=Path.GetFullPath(Path.Combine(root,slot));
             if(!path.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Device slot escaped root.");
             if(Directory.Exists(path))Directory.Delete(path,true);
+            identityCache.Remove(slot);
         }
     }
 

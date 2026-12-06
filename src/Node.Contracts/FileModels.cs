@@ -308,6 +308,8 @@ public sealed record TaskHistoryPage
 
 public sealed record FileExportView
 {
+    // RowsWritten counts processed rows; rejected credentials are retained in the ZIP report.
+    public long RejectedRows { get; init; }
     public string Format { get; init; } = "original";
     public string Id { get; init; } = "";
     public string FileId { get; init; } = "";

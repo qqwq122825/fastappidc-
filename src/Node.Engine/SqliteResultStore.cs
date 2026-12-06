@@ -39,7 +39,7 @@ internal sealed class SqliteResultStore : IDisposable
     {var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(folder,"results.sqlite"),Mode=readOnly?SqliteOpenMode.ReadOnly:SqliteOpenMode.ReadWriteCreate,Pooling=false,DefaultTimeout=30}.ToString());db.Open();return db;}
     public void Append(long line,AccountCredentials? credentials,string result,long offset,long length,VerificationEvidence? evidence,int timeouts,int elapsed,int srp,int used,int limit,int reason=0,int proxy=0,int device=0)
     {
-        evidence??=new();
+        evidence=DataFileWorkspace.FilterTimeoutRawReason(evidence,result,debug)??new();
         var retainReason=debug||result is "Other" or "Timeout"||evidence.SoftwareError is not null;
         if(!retainReason)
         {
@@ -51,7 +51,7 @@ internal sealed class SqliteResultStore : IDisposable
         var errorOffset=evidence.SoftwareError is {Category:"Fatal"} failure?Log(line,evidence,failure):null;
         if(debug&&evidence.SpdDiagnostic.Length>0)
         {diagnostics??=new(Path.Combine(folder,"diagnostics.txt"),FileMode.CreateNew,FileAccess.Write,FileShare.Read);Write(diagnostics,$"{task}\t{line}\t{Stage(evidence.Stage)}\t{evidence.SpdDiagnostic}\n");}
-        var appleRawReason=DataFileWorkspace.AppleRawReason(evidence,result);
+        var appleRawReason=DataFileWorkspace.AppleRawReason(evidence,result,debug);
         object?[] values=[line,credentials?.Account,credentials?.Password,result,evidence.Stage,evidence.HttpStatus,evidence.Ec,evidence.Hsc,evidence.Au,evidence.BusinessCode,evidence.IsSimulated?1:0,elapsed,srp,timeouts,offset,length,used,limit,errorOffset,reason,proxy,device,retainReason&&evidence.Reason.Length>0?evidence.Reason:null,debug?evidence.TimeoutDetail:null,appleRawReason.Length>0?appleRawReason:null];
         for(var i=0;i<values.Length;i++)insert.Parameters[i].Value=values[i]??DBNull.Value;insert.ExecuteNonQuery();
     }
@@ -63,10 +63,10 @@ internal sealed class SqliteResultStore : IDisposable
     }
     public void UpdateDeferred(long line,AccountCredentials? credentials,string result,VerificationEvidence? evidence,int timeouts,int elapsed,int srp,int used,int limit,int reason,int proxy,int device)
     {
-        evidence??=new();var retainReason=debug||result is "Other" or "Timeout"||evidence.SoftwareError is not null;
+        evidence=DataFileWorkspace.FilterTimeoutRawReason(evidence,result,debug)??new();var retainReason=debug||result is "Other" or "Timeout"||evidence.SoftwareError is not null;
         evidence=SoftwareDiagnostics.Sanitize(evidence,credentials?.Account??"",credentials?.Password??"");
         var errorOffset=evidence.SoftwareError is {Category:"Fatal"} failure?Log(line,evidence,failure):null;
-        var appleRawReason=DataFileWorkspace.AppleRawReason(evidence,result);
+        var appleRawReason=DataFileWorkspace.AppleRawReason(evidence,result,debug);
         using(var command=db.CreateCommand())
         {
             command.Transaction=transaction;command.CommandText="""
@@ -129,6 +129,36 @@ internal sealed class SqliteResultStore : IDisposable
         if(cells.Length!=16)throw new InvalidDataException("Invalid software error record");
         static int? Number(string text)=>int.TryParse(text,NumberStyles.Integer,CultureInfo.InvariantCulture,out var number)?number:null;
         return new(){Category=cells[4],ErrorType=cells[9],HResult=Number(cells[10]),NativeErrorCode=Number(cells[11]),ExceptionChain=cells[12],Reason=cells[13],RawError=cells[14],RawErrorTruncated=cells[15]=="True"};
+    }
+    // One predicate is shared by the count and streaming bundle queries. Never
+    // fabricate blank credentials, export structural rows, or inject extra TXT lines.
+    private const string BundleCredentialPredicate="result NOT IN ('Empty','InvalidUtf8','TooLong') AND account IS NOT NULL AND account<>'' AND password IS NOT NULL AND password<>'' AND instr(account,char(0))=0 AND instr(password,char(0))=0 AND instr(account,char(9))=0 AND instr(password,char(9))=0 AND instr(account,char(10))=0 AND instr(password,char(10))=0 AND instr(account,char(13))=0 AND instr(password,char(13))=0";
+    public static (long Valid,long Rejected) BundleCredentialCounts(string folder,string category,long maximumLine)
+    {
+        using var db=Open(folder,true);using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT count(*),coalesce(sum(CASE WHEN "+BundleCredentialPredicate+" THEN 1 ELSE 0 END),0) FROM results WHERE result=$category AND line<=$maximum";
+        cmd.Parameters.AddWithValue("$category",category);cmd.Parameters.AddWithValue("$maximum",maximumLine);
+        using var reader=cmd.ExecuteReader();reader.Read();var total=reader.GetInt64(0);var valid=reader.GetInt64(1);return(valid,total-valid);
+    }
+    public static async Task ExportBundleCredentials(string folder,string category,Stream output,Stream rejected,CancellationToken token,Action<long,long> progress,long maximumLine)
+    {
+        using var db=Open(folder,true);using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT line,account,password,result,CASE WHEN "+BundleCredentialPredicate+" THEN 1 ELSE 0 END FROM results WHERE result=$category AND line<=$maximum ORDER BY line";
+        cmd.Parameters.AddWithValue("$category",category);cmd.Parameters.AddWithValue("$maximum",maximumLine);
+        using var reader=cmd.ExecuteReader();long bytes=0,processed=0;
+        while(await reader.ReadAsync(token))
+        {
+            token.ThrowIfCancellationRequested();
+            if(reader.GetInt64(4)!=0)
+            {
+                var data=Encoding.UTF8.GetBytes(reader.GetString(1)+"----"+reader.GetString(2)+"\r\n");await output.WriteAsync(data,token);bytes+=data.Length;
+            }
+            else
+            {
+                var data=Encoding.UTF8.GetBytes(reader.GetInt64(0).ToString(CultureInfo.InvariantCulture)+"\t"+Cell(reader.GetString(3))+"\t"+Cell(reader.IsDBNull(1)?"":reader.GetString(1))+"\t"+Cell(reader.IsDBNull(2)?"":reader.GetString(2))+"\t账号或密码缺失，或包含不能写入账号密码TXT的控制字符；原落库行未修改。\r\n");await rejected.WriteAsync(data,token);
+            }
+            progress(bytes,++processed);
+        }
     }
     public static async Task<long> Export(string folder,string category,Stream output,bool details,CancellationToken token,Action<long,long>? progress,long maximumLine=long.MaxValue)
     {
