@@ -79,12 +79,28 @@ internal sealed partial class DashboardForm
         {
             var row = source[i];
             int device = row.DeviceLabel;
+            string reason = row.Unavailable503Count > 0
+                ? $"{row.Reason} · 本行模拟 503 共 {row.Unavailable503Count} 次" : row.Reason;
+            if (row.IngressFaultCount > 0) reason += $" · 本行入口故障 {row.IngressFaultCount} 次";
+            string timeoutDetail = row.TimeoutCount == 0 ? "—" :
+                $"模拟超时 {row.TimeoutCount} 次 · 本行共重试 {row.Retries} 次 · 最终分类为{row.Outcome}";
             items[i] = new WebTaskRow(row.Number, activeLabels?.Account(row.Number) ?? $"demo{row.Number:D8}",
-                activeLabels?.Password(row.Number) ?? $"mock{row.Number:D8}", row.Outcome, row.Reason, row.Retries,
+                activeLabels?.Password(row.Number) ?? $"mock{row.Number:D8}", row.Outcome, reason, row.Retries,
                 row.ElapsedMs, device, row.RouteLabel)
-                { TimeoutCount = row.TimeoutCount, DeviceId = $"D-{device:X6}",
-                  DeviceModel = $"模拟设备 {(device - 1) % 4 + 1:00}", OsVersion = $"模拟 OS {(device - 1) % 3 + 1}.0" };
+            {
+                TimeoutCount = row.TimeoutCount, DeviceId = $"D-{device:X6}",
+                DeviceModel = $"模拟设备 {(device - 1) % 4 + 1:00}", OsVersion = $"模拟 OS {(device - 1) % 3 + 1}.0",
+                UseCount = row.DeviceUseCount, Stage = "模拟完成", TimeoutDetail = timeoutDetail,
+                BusinessCode = SimulatedCode(row.Outcome), Unavailable503Count = row.Unavailable503Count, Final503 = row.Final503,
+                IngressFaultCount = row.IngressFaultCount, FinalIngressFault = row.FinalIngressFault
+            };
         }
         return formattedPages[category] = items;
     }
+
+    private static string SimulatedCode(string outcome) => outcome switch
+    {
+        "密码正确" => "SIM-01", "密码错误" => "SIM-02", "未激活" => "SIM-03", "锁定" => "SIM-04",
+        "双重验证" => "SIM-05", "不存在" => "SIM-06", "超时" => "SIM-07", "其他" => "SIM-08", _ => "—"
+    };
 }

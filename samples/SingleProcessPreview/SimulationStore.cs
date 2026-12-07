@@ -2,9 +2,22 @@ using System.Runtime.InteropServices;
 
 namespace SingleProcessPreview;
 
-internal readonly record struct StoredOutcome(int Number, int Category, int Retries, int Milliseconds);
+internal readonly record struct StoredOutcome(int Number, int Category, int Retries, int Milliseconds)
+{
+    internal int TimeoutCount { get; init; }
+    internal int Unavailable503Count { get; init; }
+    internal bool Final503 { get; init; }
+    internal int IngressFaultCount { get; init; }
+    internal bool FinalIngressFault { get; init; }
+    internal int DeviceLabel { get; init; }
+    internal int DeviceUseCount { get; init; }
+}
 
-// One private database per synthetic run. Only four integer fields cross this boundary.
+internal readonly record struct StoredDetailTotals(long Rows, long Retries, long TimeoutEvents,
+    long FinalTimeouts, long Unavailable503Events, long Final503s, long IngressFaultEvents,
+    long FinalIngressFaults, long KnownDeviceRows, long MaxDeviceUses);
+
+// One private database per synthetic run. Only numeric facts from the local model cross this boundary.
 // A batch owns its transaction and the one prepared insert until COMMIT or ROLLBACK.
 internal sealed class SimulationStore : IDisposable
 {
@@ -43,10 +56,27 @@ internal sealed class SimulationStore : IDisposable
                     Number INTEGER PRIMARY KEY CHECK(Number BETWEEN 1 AND {total}),
                     Category INTEGER NOT NULL CHECK(Category BETWEEN 1 AND 8),
                     Retries INTEGER NOT NULL CHECK(Retries BETWEEN 0 AND 3),
-                    Milliseconds INTEGER NOT NULL CHECK(Milliseconds >= 0));
+                    Milliseconds INTEGER NOT NULL CHECK(Milliseconds >= 0),
+                    TimeoutCount INTEGER NOT NULL CHECK(TimeoutCount BETWEEN 0 AND 4),
+                    Unavailable503Count INTEGER NOT NULL CHECK(Unavailable503Count BETWEEN 0 AND 4),
+                    Final503 INTEGER NOT NULL CHECK(Final503 IN (0,1)),
+                    IngressFaultCount INTEGER NOT NULL CHECK(IngressFaultCount BETWEEN 0 AND 4),
+                    FinalIngressFault INTEGER NOT NULL CHECK(FinalIngressFault IN (0,1)),
+                    DeviceLabel INTEGER NOT NULL CHECK(DeviceLabel BETWEEN 0 AND {total}),
+                    DeviceUseCount INTEGER NOT NULL CHECK(DeviceUseCount BETWEEN 0 AND 1000),
+                    CHECK(Final503=0 OR (Category=8 AND Unavailable503Count>0 AND FinalIngressFault=0)),
+                    CHECK(FinalIngressFault=0 OR (Category=8 AND IngressFaultCount>0)),
+                    CHECK((DeviceLabel=0 AND DeviceUseCount=0 AND TimeoutCount+Unavailable503Count+IngressFaultCount=0)
+                        OR (DeviceLabel>0 AND DeviceUseCount>0 AND (Category<>7 OR TimeoutCount>0)
+                            AND TimeoutCount+Unavailable503Count+IngressFaultCount
+                                = Retries + (Category=7 OR Final503=1 OR FinalIngressFault=1))));
                 COMMIT;
                 """));
-            insert = Prepare(db, "INSERT INTO Results(Number, Category, Retries, Milliseconds) VALUES(?,?,?,?)");
+            insert = Prepare(db, """
+                INSERT INTO Results(Number,Category,Retries,Milliseconds,TimeoutCount,Unavailable503Count,Final503,
+                    IngressFaultCount,FinalIngressFault,DeviceLabel,DeviceUseCount)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                """);
         }
         catch
         {
@@ -108,6 +138,13 @@ internal sealed class SimulationStore : IDisposable
                 Check(Native.sqlite3_bind_int(insert, 2, value.Category));
                 Check(Native.sqlite3_bind_int(insert, 3, value.Retries));
                 Check(Native.sqlite3_bind_int(insert, 4, value.Milliseconds));
+                Check(Native.sqlite3_bind_int(insert, 5, value.TimeoutCount));
+                Check(Native.sqlite3_bind_int(insert, 6, value.Unavailable503Count));
+                Check(Native.sqlite3_bind_int(insert, 7, value.Final503 ? 1 : 0));
+                Check(Native.sqlite3_bind_int(insert, 8, value.IngressFaultCount));
+                Check(Native.sqlite3_bind_int(insert, 9, value.FinalIngressFault ? 1 : 0));
+                Check(Native.sqlite3_bind_int(insert, 10, value.DeviceLabel));
+                Check(Native.sqlite3_bind_int(insert, 11, value.DeviceUseCount));
                 int rc = Native.sqlite3_step(insert);
                 int reset = Native.sqlite3_reset(insert);
                 Expect(rc, Done);
@@ -246,6 +283,57 @@ internal sealed class SimulationStore : IDisposable
                 }
                 Expect(rc, Done);
                 return counts;
+            }
+            finally { Check(Native.sqlite3_finalize(query)); }
+        }
+        finally { Check(Native.sqlite3_close_v2(reader)); }
+    }
+
+    // Acceptance queries on an explicitly selected new-format database only.
+    // These never participate in an application startup, progress update or export.
+    internal static StoredDetailTotals InspectDetails(string path)
+    {
+        nint reader = Open(Path.GetFullPath(path), ReadOnly);
+        try
+        {
+            nint query = Prepare(reader, """
+                SELECT COUNT(*),SUM(Retries),SUM(TimeoutCount),SUM(Category=7),SUM(Unavailable503Count),
+                    SUM(Final503),SUM(IngressFaultCount),SUM(FinalIngressFault),SUM(DeviceLabel>0),MAX(DeviceUseCount)
+                FROM Results
+                """);
+            try
+            {
+                Expect(Native.sqlite3_step(query), Row);
+                // sqlite3_column_int64 returns 0 for NULL (empty SUM and MAX).
+                long V(int col) => Native.sqlite3_column_int64(query, col);
+                var sums = new StoredDetailTotals(V(0),V(1),V(2),V(3),V(4),V(5),V(6),V(7),V(8),V(9));
+                Expect(Native.sqlite3_step(query), Done);
+                return sums;
+            }
+            finally { Check(Native.sqlite3_finalize(query)); }
+        }
+        finally { Check(Native.sqlite3_close_v2(reader)); }
+    }
+
+    internal static StoredOutcome InspectRow(string path, int number)
+    {
+        nint reader = Open(Path.GetFullPath(path), ReadOnly);
+        try
+        {
+            nint query = Prepare(reader, """
+                SELECT Number,Category,Retries,Milliseconds,TimeoutCount,Unavailable503Count,Final503,
+                    IngressFaultCount,FinalIngressFault,DeviceLabel,DeviceUseCount FROM Results WHERE Number=?
+                """);
+            try
+            {
+                Check(Native.sqlite3_bind_int(query, 1, number));
+                Expect(Native.sqlite3_step(query), Row);
+                int V(int col) => checked((int)Native.sqlite3_column_int64(query, col));
+                var row = new StoredOutcome(V(0),V(1),V(2),V(3)) { TimeoutCount=V(4),
+                    Unavailable503Count=V(5), Final503=V(6)!=0, IngressFaultCount=V(7),
+                    FinalIngressFault=V(8)!=0, DeviceLabel=V(9), DeviceUseCount=V(10) };
+                Expect(Native.sqlite3_step(query), Done);
+                return row;
             }
             finally { Check(Native.sqlite3_finalize(query)); }
         }

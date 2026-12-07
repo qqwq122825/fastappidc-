@@ -17,6 +17,14 @@ internal sealed record WebTaskRow(int Number, string Account, string Password, s
     string Reason, int Retries, long Milliseconds, int DeviceLabel, int RouteLabel)
 {
     public int TimeoutCount { get; init; }
+    public int UseCount { get; init; }
+    public int Unavailable503Count { get; init; }
+    public bool Final503 { get; init; }
+    public int IngressFaultCount { get; init; }
+    public bool FinalIngressFault { get; init; }
+    public string BusinessCode { get; init; } = "";
+    public string Stage { get; init; } = "";
+    public string TimeoutDetail { get; init; } = "";
     public string DeviceModel { get; init; } = "";
     public string OsVersion { get; init; } = "";
     public string DeviceId { get; init; } = "";

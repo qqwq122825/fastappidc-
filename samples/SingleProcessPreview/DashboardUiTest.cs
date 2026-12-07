@@ -153,6 +153,7 @@ internal static class DashboardUiTest
                     start.Enabled || stop.Enabled || speed.Items.Count < 2 || headerUses.Value != 5 || deviceUses.Value != 29) return;
                 var web = await DashboardWebTest.Open(form);
                 await using var webSession = web;
+                int columnCount = await web.ValidateColumnsAndCapacity(form, grid);
                 await web.UploadFirst(12);
                 if (!start.Enabled || SimulationView.Current.Total != 0 || grid.RowCount != 0) return;
 
@@ -279,6 +280,23 @@ internal static class DashboardUiTest
                 var small = await Task.Run(() => SimulationStore.Inspect(demoFile));
                 if (small.Count != 2 || small.DistinctNumbers != 2 || small.State != 1) return;
 
+                // Ordinary runs remain random. Self-test runs use a fixed seed to exercise
+                // both distinct faults in one real result grid, with no network or timeouts.
+                result = 726;
+                string faultFile = Path.Combine(temp.FullName, "fault-rows.txt");
+                await Task.Run(() => SyntheticReadTest.SaveSample(faultFile, 4096, null, CancellationToken.None));
+                form.SelectSample(faultFile);
+                timeout.Value = 6;
+                retries.Value = 0;
+                concurrency.Value = 16;
+                speed.SelectedIndex = speed.Items.Count - 1;
+                start.PerformClick();
+                if (!await UntilAsync(() => start.Enabled && !stop.Enabled &&
+                    SimulationView.Current is { Total: 4096, Committed: 4096, FinalIngressFaultRows: > 0, Final503Rows: > 0 })) return;
+                filter.SelectedIndex = 8;
+                if (!await UntilAsync(() => Filtered(grid, "其他"))) return;
+                var faultRows = await web.VerifyFaultRows(grid);
+
                 result = 268;
                 clear.PerformClick();
                 // The actual dropped TXT determines the ten-million-row task size.
@@ -356,6 +374,14 @@ internal static class DashboardUiTest
                 var persisted = await Task.Run(() => SimulationStore.Inspect(fullFile));
                 var inDatabase = await Task.Run(() => SimulationStore.InspectCategories(fullFile));
                 if (!counts.Select(n => (long)n).SequenceEqual(inDatabase)) return;
+                result = 727;
+                var detail = await Task.Run(() => SimulationStore.InspectDetails(fullFile));
+                if (detail.Rows != FullSize || detail.KnownDeviceRows != FullSize || detail.MaxDeviceUses != (int)deviceUses.Value ||
+                    detail.Retries != done.Retries || detail.TimeoutEvents != done.TimeoutEvents || detail.FinalTimeouts != done.TimedOut ||
+                    detail.Unavailable503Events != done.Unavailable503Events || detail.Final503s != done.Final503Rows ||
+                    detail.IngressFaultEvents != done.IngressFaultEvents || detail.FinalIngressFaults != done.FinalIngressFaultRows ||
+                    detail.Final503s <= 0 || detail.FinalIngressFaults <= 0 || detail.Final503s + detail.FinalIngressFaults > done.Other) return;
+                await web.VerifyFaultSummary(done);
                 result = 638;
                 var capturedExport = form.CaptureExport(0);
                 if (capturedExport is null) return;
@@ -407,6 +433,7 @@ internal static class DashboardUiTest
                     + FormattableString.Invariant($" sqlite_categories_match=8 sqlite_rows={persisted.Count} sqlite_unique={persisted.DistinctNumbers} sqlite_state={persisted.State} sqlite_bytes={databaseBytes}");
                 Summary += FormattableString.Invariant($" debug_gui_enabled=1 debug_gui_samples={evidence.Samples} debug_gui_commit_rows={evidence.SqlRows} debug_gui_bytes={evidence.Bytes}");
                 Summary += FormattableString.Invariant($" zip_verified_rows={bigZip.Rows} zip_bytes={bigZip.Bytes} zip_wall_ms={bigZip.WallMs} web_upload_rows={300} web_gui_filtered_rows={sharedRows} web_export_rows={exportedRows} web_shared_control=1 web_bad_upload_preserved=1 web_upload_exclusive=1 web_cookie_login=1 web_port_conflict_rejected=1 gui_idle_reopen_with_history=1");
+                Summary += FormattableString.Invariant($" grid_columns={columnCount} web_capacity_points=5 visible_final_503={faultRows.Unavailable} visible_final_ingress={faultRows.Ingress} sqlite_detail_rows={detail.Rows} sqlite_503_events={detail.Unavailable503Events} sqlite_final_503={detail.Final503s} sqlite_ingress_events={detail.IngressFaultEvents} sqlite_final_ingress={detail.FinalIngressFaults}");
                 result = 0;
             }
             catch (DashboardWebTest.Failure issue) { result = issue.Code; }

@@ -173,12 +173,19 @@ internal sealed partial class PreviewServer : IAsyncDisposable
         { await SessionApiAsync(context); return; }
         bool change = r.Path == "/view" && HttpMethods.IsPost(r.Method);
         bool task = r.Path.StartsWithSegments("/task");
-        if (!change && !task && !((r.Path == "/snapshot" || r.Path == "/simulation") && HttpMethods.IsGet(r.Method)))
+        if (!change && !task && !((r.Path == "/snapshot" || r.Path == "/simulation" || r.Path == "/capacity") && HttpMethods.IsGet(r.Method)))
         { response.StatusCode = 404; return; }
         if (!Authenticated(r)) { response.StatusCode = 401; return; }
         if (HttpMethods.IsGet(r.Method) && !SafeRead(r)) { response.StatusCode = 403; return; }
 
         if (task) { await TaskApiAsync(context); return; }
+        if (r.Path == "/capacity")
+        {
+            using var span = DebugTrace.Measure("web.capacity.send");
+            await ReplyAsync(context, new { target = 200, limit = 300, ttlSeconds = 60, leadSeconds = 30,
+                points = CapacityScenario.Points.Select(CapacityScenario.At).ToArray() }, context.RequestAborted);
+            return;
+        }
         if (r.Path == "/simulation")
         {
             response.ContentType = "application/json; charset=utf-8";

@@ -23,6 +23,7 @@ internal sealed partial class DashboardForm : Form
     private readonly Button start = Action("scaleStart", "开始任务", true);
     private readonly Button pause = Action("scalePause", "暂停");
     private readonly Button stop = Action("scaleStop", "终止任务");
+    private readonly Button capacity = Action("scaleCapacity", "容量演示");
     private readonly Button web = Action("scaleWeb", "网页访问");
     private readonly Button export = Action("scaleExport", "导出");
     private readonly Button clear = Action("scaleClear", "清空界面");
@@ -65,7 +66,7 @@ internal sealed partial class DashboardForm : Form
 
     private void LayoutDashboard()
     {
-        Text = "数据校验 · 离线模拟 0.6.0";
+        Text = "数据校验 · 离线模拟 0.7.0";
         Name = nameof(DashboardForm);
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -98,7 +99,7 @@ internal sealed partial class DashboardForm : Form
         state.ForeColor = Accent;
         top.Controls.Add(state, 0, 0);
         var toolbar = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-        toolbar.Controls.AddRange([history, clear, web, debugToggle]);
+        toolbar.Controls.AddRange([history, clear, capacity, web, debugToggle]);
         top.Controls.Add(toolbar, 1, 0);
         var logStrip = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
             Margin = new Padding(0, 1, 0, 2), BackColor = Color.White };
@@ -236,12 +237,17 @@ internal sealed partial class DashboardForm : Form
         grid.ShowCellToolTips = true;
         grid.DefaultCellStyle.Padding = new Padding(6, 0, 0, 0);
         foreach (var (name, width) in new[] { ("#", 80), ("账号", 112), ("密码", 112), ("状态", 82),
-            ("验证耗时", 85), ("SRP计算耗时", 106), ("超时次数", 80), ("设备ID（缩略）", 116), ("设备型号", 104), ("OS版本", 80) })
+            ("验证耗时", 85), ("SRP计算耗时", 106), ("超时次数", 80), ("设备ID（缩略）", 116), ("设备型号", 104), ("OS版本", 96),
+            ("使用", 66), ("HTTP", 160), ("业务码", 84), ("阶段", 92), ("原因", 230), ("苹果原始原因", 120), ("超时详情", 285) })
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = name, MinimumWidth = width, FillWeight = width,
                 SortMode = DataGridViewColumnSortMode.NotSortable });
         grid.Columns[3].ToolTipText = "悬停在状态上可查看模拟原因。";
         grid.Columns[5].ToolTipText = "离线模拟不执行 SRP。";
         for (int i = 7; i <= 9; i++) grid.Columns[i].ToolTipText = "虚构的设备资料，仅在模拟中显示。";
+        grid.Columns[10].ToolTipText = "本行结束时，此模拟设备累计完成的行数。";
+        grid.Columns[11].ToolTipText = "只显示本地随机模拟的 503，不产生 HTTP 请求。";
+        grid.Columns[12].ToolTipText = "SIM 为本地分类编号。";
+        grid.Columns[15].ToolTipText = "没有外部服务原始响应。";
         table.Controls.Add(grid, 0, 1);
         right.Controls.Add(table, 0, 1);
     }

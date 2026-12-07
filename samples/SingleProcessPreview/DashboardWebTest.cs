@@ -12,7 +12,7 @@ namespace SingleProcessPreview;
 
 // Only called by the packaged self-test, with a live STA dashboard and its temporary DB directory.
 // Drive the same loopback HTTP contract as the embedded page; no real addresses or credentials.
-internal sealed class DashboardWebTest : IAsyncDisposable
+internal sealed partial class DashboardWebTest : IAsyncDisposable
 {
     internal sealed class Failure(int code) : Exception
     {
@@ -233,6 +233,7 @@ internal sealed class DashboardWebTest : IAsyncDisposable
         {
             int n = item.GetProperty("number").GetInt32();
             var row = grid.Rows[i++];
+            CheckTimeoutDetails(item, row.Cells);
             Check(numbers.Add(n) && RowMatchesInput(item) && item.GetProperty("outcome").GetString() == "超时" &&
                 !string.IsNullOrWhiteSpace(item.GetProperty("reason").GetString()) &&
                 Convert.ToInt32(row.Cells[0].Value, CultureInfo.InvariantCulture) == n &&

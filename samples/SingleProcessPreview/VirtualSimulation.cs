@@ -7,7 +7,12 @@ internal readonly record struct SimulatedResult(int Number, string Outcome, int 
 {
     public string Reason { get; init; } = "";
     public int DeviceLabel { get; init; }
+    public int DeviceUseCount { get; init; }
     public int TimeoutCount { get; init; }
+    public int Unavailable503Count { get; init; }
+    public int IngressFaultCount { get; init; }
+    public bool Final503 { get; init; }
+    public bool FinalIngressFault { get; init; }
     public bool FromFixture { get; init; }
     public int RouteLabel => (DeviceLabel - 1) % 32 + 1;
 }
@@ -23,7 +28,7 @@ internal sealed class VirtualSimulation
     // One upcoming animation frame per visible slot, even for ten million numbers.
     private readonly PriorityQueue<Frame, long> frames;
     // Numbers only. A device label is reused within one slot until its terminal-row quota.
-    private readonly (int Number, long Start, int Display, int Uses, int Timeouts)[] labels;
+    private readonly (int Number, long Start, int Display, int Uses, int Timeouts, int Unavailable, int Ingress)[] labels;
     // Purely virtual per-slot header coupons. A cached one incurs no simulated pickup delay.
     // No header payload, identifier, credential, delegate or connection exists in this model.
     private readonly (int Remaining, bool EverAcquired)[] coupons;
@@ -57,12 +62,12 @@ internal sealed class VirtualSimulation
         Started = Preparing = Math.Min(total, concurrency);
         FixtureLabels = Math.Min(16, Started);
         GeneratedLabels = Started - FixtureLabels;
-        labels = new (int Number, long Start, int Display, int Uses, int Timeouts)[Started];
+        labels = new (int Number, long Start, int Display, int Uses, int Timeouts, int Unavailable, int Ingress)[Started];
         coupons = new (int Remaining, bool EverAcquired)[Started];
         frames = new PriorityQueue<Frame, long>(Started);
         for (int i = 0; i < Started; i++)
         {
-            labels[i] = (i + 1, 0, i + 1, 0, 0);
+            labels[i] = (i + 1, 0, i + 1, 0, 0, 0, 0);
             frames.Enqueue(new Frame(Stage.Preparing, (byte)i, 0), random.Next(80, 301));
         }
     }
@@ -98,6 +103,10 @@ internal sealed class VirtualSimulation
     internal int HeadersRetired { get; private set; }
     internal int Retries { get; private set; }
     internal int TimeoutEvents { get; private set; }
+    internal int Unavailable503Events { get; private set; }
+    internal int IngressFaultEvents { get; private set; }
+    internal int Final503Rows { get; private set; }
+    internal int FinalIngressFaultRows { get; private set; }
     internal long NowMs { get; private set; }
     internal bool Finished => Completed == Total;
     internal bool Stopped { get; private set; }
@@ -178,8 +187,14 @@ internal sealed class VirtualSimulation
             TimeoutEvents++;
             labels[frame.Slot].Timeouts++;
         }
-        // A small fraction of non-expired frames also show a transient error.
-        bool transient = !frame.Expires && random.Next(100) < 5;
+        // Split the existing 5% transient sample into two fictional causes.
+        // A timed-out frame never makes this draw. No response or network exists.
+        int sample = frame.Expires ? 100 : random.Next(100);
+        bool unavailable = sample < 4;
+        bool ingress = sample == 4;
+        bool transient = unavailable || ingress;
+        if (unavailable) { Unavailable503Events++; labels[frame.Slot].Unavailable++; }
+        if (ingress) { IngressFaultEvents++; labels[frame.Slot].Ingress++; }
         if ((frame.Expires || transient) && frame.Attempt < maxRetries)
         {
             Backoff++;
@@ -193,10 +208,18 @@ internal sealed class VirtualSimulation
         {
             < 18 => 1, < 55 => 2, < 64 => 3, < 72 => 4, < 80 => 5, < 96 => 6, _ => 8
         };
+        if (unavailable) Final503Rows++;
+        if (ingress) FinalIngressFaultRows++;
         var label = labels[frame.Slot];
+        label.Uses++;
         var row = new SimulatedResult(label.Number, Outcomes[category], frame.Attempt, NowMs - label.Start)
         {
             DeviceLabel = label.Display,
+            DeviceUseCount = label.Uses,
+            Unavailable503Count = label.Unavailable,
+            IngressFaultCount = label.Ingress,
+            Final503 = unavailable,
+            FinalIngressFault = ingress,
             TimeoutCount = label.Timeouts,
             FromFixture = label.Display <= FixtureLabels,
             Reason = category switch
@@ -208,23 +231,24 @@ internal sealed class VirtualSimulation
                 5 => "模拟需要双重验证",
                 6 => "模拟记录不存在",
                 7 => "模拟超时",
-                _ when !transient => "模拟未知结果",
-                _ => (label.Number % 3) switch
-                {
-                    0 => "模拟 SOCKS5 临时错误",
-                    1 => "模拟连接异常",
-                    _ => "随机临时错误"
-                }
+                _ when unavailable => "模拟 503 服务不可用",
+                _ when ingress => "模拟入口故障（无响应）",
+                _ => "模拟未知结果"
             }
         };
         recent[counts[0]++ % Window] = row;
         recent[category * Window + counts[category]++ % Window] = row;
         if (output is not null)
-            output[written++] = new StoredOutcome(row.Number, category, row.Retries, checked((int)row.ElapsedMs));
+            output[written++] = new StoredOutcome(row.Number, category, row.Retries, checked((int)row.ElapsedMs))
+            {
+                DeviceLabel = row.DeviceLabel, DeviceUseCount = row.DeviceUseCount, TimeoutCount = row.TimeoutCount,
+                Unavailable503Count = row.Unavailable503Count, Final503 = row.Final503,
+                IngressFaultCount = row.IngressFaultCount, FinalIngressFault = row.FinalIngressFault
+            };
 
         // Only terminal rows advance the configured device-use counter. A spare
         // number is never minted for a slot that has no more rows to show.
-        bool rotate = ++label.Uses == DeviceUses;
+        bool rotate = label.Uses == DeviceUses;
         if (rotate) RetiredLabels++;
         if (Started == Total)
         {
@@ -238,7 +262,7 @@ internal sealed class VirtualSimulation
             label.Display = FixtureLabels + ++GeneratedLabels;
             label.Uses = 0;
         }
-        labels[frame.Slot] = (Started, NowMs, label.Display, label.Uses, 0);
+        labels[frame.Slot] = (Started, NowMs, label.Display, label.Uses, 0, 0, 0);
         frames.DequeueEnqueue(new Frame(Stage.Preparing, frame.Slot, 0), NowMs + random.Next(80, 301));
     }
 
@@ -263,5 +287,84 @@ internal sealed class VirtualSimulation
         Stopped = true;
         frames.Clear();
         Preparing = Headers = Waiting = Backoff = 0;
+    }
+}
+
+// Deterministic offline checks. Only one simulated wait pending for each slot.
+// No sleeps or injected I/O callbacks are needed to place a fault at a boundary.
+internal static class VirtualFaultChecks
+{
+    internal static bool Check()
+    {
+        // seed, retry limit, deadline, expected per-row counts and final category.
+        // Seed 35 recovers to a normal result with 1 retry; seed 49 instead times
+        // out on the second attempt. Both should retain the first virtual 503.
+        foreach (var (seed, limit, deadline, retried, timeouts, unavailable, ingress, finalU, finalI, category) in new[]
+        {
+            (35, 0, 6000, 0, 0, 1, 0, true, false, 8),
+            (96, 0, 6000, 0, 0, 0, 1, false, true, 8),
+            (35, 1, 6000, 1, 0, 1, 0, false, false, 1),
+            (96, 1, 6000, 1, 0, 0, 1, false, false, 3),
+            (152, 1, 6000, 1, 0, 2, 0, true, false, 8),
+            (13233, 1, 6000, 1, 0, 0, 2, false, true, 8),
+            (527, 1, 6000, 1, 0, 1, 1, true, false, 8),
+            (1239, 1, 6000, 1, 0, 1, 1, false, true, 8),
+            (49, 1, 3400, 1, 1, 1, 0, false, false, 7),
+            (35, 3, 1000, 3, 4, 0, 0, false, false, 7)
+        })
+        {
+            var m = new VirtualSimulation(1, 1, deadline, limit, seed, deviceUses: 1);
+            var buffer = new StoredOutcome[1];
+            int writes = 0;
+            for (int n = 0; n < 40 && !m.Finished; n++)
+            {
+                writes += m.AdvanceBatch(long.MaxValue, 1, buffer);
+                if (writes != m.Completed || m.DevicesRetired != m.Completed || m.GeneratedLabels != 0) return false;
+            }
+            if (!m.Finished || writes != 1 || m.AdvanceBatch(long.MaxValue, 1000, buffer) != 0) return false;
+            var value = buffer[0];
+            var row = m.Recent()[0];
+            if (value.Number != 1 || value.Category != category || value.Retries != retried ||
+                value.TimeoutCount != timeouts || value.Unavailable503Count != unavailable ||
+                value.IngressFaultCount != ingress || value.Final503 != finalU || value.FinalIngressFault != finalI ||
+                value.DeviceLabel != 1 || value.DeviceUseCount != 1 || m.HeaderAttempts != retried + 1 ||
+                m.TimeoutEvents != timeouts || m.Unavailable503Events != unavailable || m.IngressFaultEvents != ingress ||
+                m.Final503Rows != (finalU ? 1 : 0) || m.FinalIngressFaultRows != (finalI ? 1 : 0) ||
+                m.Recent(category).Length != 1 || row.TimeoutCount != timeouts || row.Unavailable503Count != unavailable ||
+                row.IngressFaultCount != ingress || row.Final503 != finalU || row.FinalIngressFault != finalI ||
+                row.DeviceUseCount != 1 || row.DeviceLabel != 1) return false;
+        }
+
+        // A small interleaved replay checks that repeat attempts cannot create
+        // duplicate terminal rows or carry fault counters into the next number.
+        var model = new VirtualSimulation(97, 3, 4000, 2, 764, deviceUses: 2);
+        var batch = new StoredOutcome[7];
+        var seen = new bool[98];
+        var lastUse = new Dictionary<int, int>();
+        int total = 0, u = 0, i = 0, t = 0, fu = 0, fi = 0;
+        for (int step = 0; !model.Finished && step < 5000; step++)
+        {
+            int count = model.AdvanceBatch(long.MaxValue, 4, batch);
+            for (int n = 0; n < count; n++)
+            {
+                var r = batch[n];
+                if (r.Number is < 1 or > 97 || seen[r.Number]) return false;
+                seen[r.Number] = true;
+                bool failed = r.Category == 7 || r.Final503 || r.FinalIngressFault;
+                if (r.TimeoutCount + r.Unavailable503Count + r.IngressFaultCount != r.Retries + (failed ? 1 : 0) ||
+                    (r.Final503 && (r.FinalIngressFault || r.Unavailable503Count == 0 || r.Category != 8)) ||
+                    (r.FinalIngressFault && (r.IngressFaultCount == 0 || r.Category != 8))) return false;
+                lastUse.TryGetValue(r.DeviceLabel, out int before);
+                if (r.DeviceUseCount != before + 1 || r.DeviceUseCount > 2) return false;
+                lastUse[r.DeviceLabel] = r.DeviceUseCount;
+                total++;
+                u += r.Unavailable503Count; i += r.IngressFaultCount; t += r.TimeoutCount;
+                if (r.Final503) fu++;
+                if (r.FinalIngressFault) fi++;
+            }
+        }
+        return total == 97 && total == model.Completed && t == model.TimeoutEvents &&
+            u == model.Unavailable503Events && i == model.IngressFaultEvents &&
+            fu == model.Final503Rows && fi == model.FinalIngressFaultRows;
     }
 }

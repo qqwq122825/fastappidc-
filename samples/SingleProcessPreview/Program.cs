@@ -23,6 +23,8 @@ internal static class Program
         {
             PreviewLog.Testing = true;
             if (!VerificationSpeed.Check()) return 620;
+            if (!CapacityScenario.Check()) return 641;
+            if (!VirtualFaultChecks.Check()) return 642;
             using var preview = new PreviewForm();
             preview.CreateControl();
             if (PreviewState.Current.State != "idle") return 9;
@@ -54,7 +56,7 @@ internal static class Program
                 report.WriteLine(DashboardUiTest.Summary);
                 report.WriteLine(cpuReport);
                 report.WriteLine(traceReport);
-                report.WriteLine("full_export_checks=1 returned_speed_checks=1");
+                report.WriteLine("full_export_checks=1 returned_speed_checks=1 capacity_timeline_checks=1 synthetic_fault_outcomes_checked=1");
             }
             int local = Task.Run(LocalDemoTests.RunAsync).GetAwaiter().GetResult();
             return local != 0 ? local : Task.Run(PreviewSelfTest.RunAsync).GetAwaiter().GetResult();

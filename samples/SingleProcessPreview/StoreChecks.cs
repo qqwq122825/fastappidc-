@@ -138,7 +138,9 @@ internal static class StoreChecks
                 if (n == 0) continue;
                 step = 372;
                 var last = timed.Recent(7)[0];
-                if (single[0] != new StoredOutcome(before + 1, 7, 3, (int)last.ElapsedMs) ||
+                var stored = new StoredOutcome(before + 1, 7, 3, (int)last.ElapsedMs)
+                    { TimeoutCount = 4, DeviceLabel = before / 8 + 1, DeviceUseCount = before % 8 + 1 };
+                if (single[0] != stored ||
                     last.DeviceLabel != before / 8 + 1 || last.FromFixture != (before < 8) ||
                     last.RouteLabel != last.DeviceLabel || last.Reason != "模拟超时") return step;
             }
@@ -154,6 +156,8 @@ internal static class StoreChecks
             for (int filter = 1; filter <= 8; filter++)
                 if (filter != 7 && timed.Recent(filter).Length != 0) return step;
 
+            step = ResultDetailTests.Run(root.FullName);
+            if (step != 0) return step;
             step = 379;
             root.Delete(true);
             root = null;

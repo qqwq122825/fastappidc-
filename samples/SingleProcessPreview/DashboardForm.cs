@@ -22,6 +22,7 @@ internal sealed partial class DashboardForm
         .Select(_ => Array.Empty<SimulatedResult>()).ToArray();
     private readonly WebTaskRow[]?[] formattedPages = new WebTaskRow[9][];
     private WebTaskRow[] rows = [];
+    private CapacityDialog? capacityWindow;
     private CancellationTokenSource? disk;
     private bool simulating, paused, stopping, exitPending, disposed;
     private bool Busy => simulating || disk is not null;
@@ -44,7 +45,9 @@ internal sealed partial class DashboardForm
             {
                 0 => r.Number, 1 => r.Account, 2 => r.Password, 3 => r.Outcome,
                 4 => $"{r.Milliseconds / 1000d:F2} 秒", 5 => "未执行", 6 => r.TimeoutCount,
-                7 => r.DeviceId, 8 => r.DeviceModel, 9 => r.OsVersion, _ => ""
+                7 => r.DeviceId, 8 => r.DeviceModel, 9 => r.OsVersion, 10 => r.UseCount,
+                11 => r.FinalIngressFault ? "—" : r.Final503 ? "503（模拟，最终）" : r.Unavailable503Count > 0 ? "503（模拟，已重试）" : "—",
+                12 => r.BusinessCode, 13 => r.Stage, 14 => r.Reason, 15 => "—", 16 => r.TimeoutDetail, _ => ""
             };
         };
         grid.CellToolTipTextNeeded += (_, e) =>
@@ -57,6 +60,20 @@ internal sealed partial class DashboardForm
         pause.Click += (_, _) => SetPause(!paused);
         clear.Click += (_, _) => ClearIfReady();
         export.Click += async (_, _) => await ExportCurrentAsync();
+        capacity.Click += (_, _) =>
+        {
+            if (capacityWindow is not { IsDisposed: false })
+            {
+                capacityWindow = new CapacityDialog { Font = Font };
+                capacityWindow.Show(this);
+            }
+            else
+            {
+                if (capacityWindow.WindowState == FormWindowState.Minimized)
+                    capacityWindow.WindowState = FormWindowState.Normal;
+                capacityWindow.Activate();
+            }
+        };
         web.Click += (_, _) => WebAccessDialog.ShowFor(this);
         history.Click += (_, _) => MessageBox.Show(this,
             (finished.Count == 0 ? "本次还没有结束的模拟。" : string.Join(Environment.NewLine, finished.Reverse())) +
@@ -247,7 +264,8 @@ internal sealed partial class DashboardForm
         SetPhase("ui.phase.simulating");
         DebugTrace.Mark("ui.run.start", parsedRows);
         var model = new VirtualSimulation(parsedRows, (int)parallel.Value,
-            (int)timeout.Value * 1000, (int)retry.Value, Random.Shared.Next(), (int)headerUses.Value, (int)deviceUses.Value);
+            (int)timeout.Value * 1000, (int)retry.Value, PreviewLog.Testing ? 202607 : Random.Shared.Next(),
+            (int)headerUses.Value, (int)deviceUses.Value);
         int factor = Factors[speed.SelectedIndex];
         simulating = true;
         filter.SelectedIndex = 0;
@@ -356,7 +374,7 @@ internal sealed partial class DashboardForm
     {
         using var elapsed = DebugTrace.Measure("ui.render");
         var s = SimulationView.Current;
-        state.Text = $"单进程  ·  离线模拟 0.6.0    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
+        state.Text = $"单进程  ·  离线模拟 0.7.0    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
         int[] counts = [s.Total, s.Completed, s.Remaining, 0, s.Correct, s.Incorrect, s.Locked, s.Inactive,
             s.TwoFactor, s.Missing, s.TimedOut, s.Other];
         for (int i = 0; i < metrics.Length; i++)
@@ -376,7 +394,8 @@ internal sealed partial class DashboardForm
             $"{s.Status}  ·  已返回 {ratio:P2}（{s.Completed:N0} 行）    SQLite 已提交 {s.Committed:N0}  ·  待提交 {s.Pending:N0}";
         stages.Text = $"模拟并发 {s.Active}/{s.Concurrency}    设备准备 {s.Preparing}    领取公共头 {s.Headers}    等待返回 {s.Waiting}    等待重试 {s.Backoff}";
         string eta = s.Rate > 0 && s.Status == "模拟中" ? Duration((long)(s.Remaining / s.Rate * 1000)) : "—";
-        tail.Text = $"累计重试 {s.Retries:N0} 次    超时事件 {s.TimeoutEvents:N0} 次    最终超时 {s.TimedOut:N0} 行    预计剩余（实际） {eta}   虚拟用时 {Duration(s.ElapsedMs)}";
+        tail.Text = $"累计重试 {s.Retries:N0} 次    模拟 503 {s.Unavailable503Events:N0} 次    入口故障 {s.IngressFaultEvents:N0} 次    超时事件 {s.TimeoutEvents:N0} 次    最终超时 {s.TimedOut:N0} 行    预计剩余 {eta}";
+        tips.SetToolTip(tail, tail.Text + $"    虚拟用时 {Duration(s.ElapsedMs)}");
         resources.Text = model is null ? "设备和 IP 仅为演示标签，不连接外部服务。" :
             $"模拟设备  预置 {model.FixtureLabels}、新建 {model.GeneratedLabels:N0}、退役 {model.DevicesRetired:N0}    公共头  领取 {model.HeadersAcquired:N0}、续领 {model.HeadersRenewed:N0}";
         // Refresh only when results changed; each filter has its own bounded cache.

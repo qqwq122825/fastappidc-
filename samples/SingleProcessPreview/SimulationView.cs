@@ -9,6 +9,10 @@ internal sealed record SimulationView(
     int Backoff, int Retries, int TimeoutEvents, long ElapsedMs)
 {
     public int Committed { get; init; }
+    public int Unavailable503Events { get; init; }
+    public int IngressFaultEvents { get; init; }
+    public int Final503Rows { get; init; }
+    public int FinalIngressFaultRows { get; init; }
     public int HeadersRenewed { get; init; }
     public int DevicesRetired { get; init; }
     public int Pending => Completed - Committed;
@@ -30,6 +34,8 @@ internal sealed record SimulationView(
         return new SimulationView(status, run.Total, run.Completed, run.Remaining,
             status == "模拟中" ? run.ReturnedSpeed.Read() : 0, run.Correct, run.Incorrect, run.Inactive,
             run.Locked, run.TwoFactor, run.Missing, run.TimedOut, run.Other, run.Active, run.Concurrency,
-            run.Preparing, run.Headers, run.Waiting, run.Backoff, run.Retries, run.TimeoutEvents, run.NowMs) { Committed = (int)committed, HeadersRenewed = run.HeadersRenewed, DevicesRetired = run.DevicesRetired };
+            run.Preparing, run.Headers, run.Waiting, run.Backoff, run.Retries, run.TimeoutEvents, run.NowMs) { Committed = (int)committed, HeadersRenewed = run.HeadersRenewed, DevicesRetired = run.DevicesRetired,
+                Unavailable503Events = run.Unavailable503Events, IngressFaultEvents = run.IngressFaultEvents,
+                Final503Rows = run.Final503Rows, FinalIngressFaultRows = run.FinalIngressFaultRows };
     }
 }
