@@ -39,6 +39,11 @@ jobs:
           if ($summary -notmatch 'debug_trace_ok=1' -or $summary -notmatch 'debug_gui_enabled=1') { throw 'Missing watchdog or UI trace checks' }
           Write-Output $summary
           (Get-FileHash -Algorithm SHA256 $exe).Hash
+      - name: Verify --debug startup traces survive abrupt termination
+        shell: pwsh
+        run: |
+          & ./samples/SingleProcessPreview/Test-StartupTrace.ps1 -ExePath (Resolve-Path dist/SingleProcessPreview.exe).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Startup trace test failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: SingleProcessPreview-win-x64
