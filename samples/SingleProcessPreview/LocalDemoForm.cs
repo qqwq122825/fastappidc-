@@ -47,6 +47,8 @@ internal sealed class LocalDemoForm : Form
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 150 };
     private CancellationTokenSource? fileOperation;
     private LocalDemo? demo;
+    private string? selectedPath;
+    private bool parsing;
     private bool closing;
     private bool CanChoose => !closing && fileOperation is null && demo?.Running != true;
 
@@ -125,7 +127,10 @@ internal sealed class LocalDemoForm : Form
 
         open.Click += async (_, _) => await ChooseFileAsync(false);
         sample.Click += async (_, _) => await ChooseFileAsync(true);
-        start.Click += (_, _) => StartDemo();
+        start.Click += async (_, _) =>
+        {
+            if (CanChoose && selectedPath is string path) await UseFileAsync(path, false);
+        };
         stop.Click += (_, _) => StopDemo();
         clear.Click += (_, _) => { if (CanChoose) ResetView(); };
         timer.Tick += (_, _) =>
@@ -173,16 +178,40 @@ internal sealed class LocalDemoForm : Form
         else await LoadDemoAsync(dialog.FileName);
     }
 
-    internal Task LoadDemoAsync(string path) => UseFileAsync(path, false);
+    // A selection stores only the path. Do not open, stat, count, or cache its contents.
+    internal Task LoadDemoAsync(string path)
+    {
+        if (!CanChoose) return Task.CompletedTask;
+        ResetView();
+        if (!string.Equals(Path.GetExtension(path), ".txt", StringComparison.OrdinalIgnoreCase))
+        {
+            SetMessage("只支持 .txt 文件。", true);
+            return Task.CompletedTask;
+        }
+        selectedPath = path;
+        ShowSelection();
+        UpdateActions();
+        return Task.CompletedTask;
+    }
+
+    private void ShowSelection()
+    {
+        preview.Text = $"已选择 {Path.GetFileName(selectedPath)}";
+        SetMessage("点击“开始”后才会读取、检查文件并自动模拟。");
+    }
 
     private async Task UseFileAsync(string path, bool writing)
     {
         if (!CanChoose) return;
-        if (!writing) ResetView(); // Never leave a previously accepted set armed after a rejected selection.
+        if (!writing)
+        {
+            ResetView(keepSelection: true);
+            parsing = true;
+        }
         using var operation = new CancellationTokenSource();
         fileOperation = operation;
         UpdateActions();
-        SetMessage(writing ? "正在生成合成样例…" : "正在检查演示文件…");
+        SetMessage(writing ? "正在生成合成样例…" : "正在读取并检查演示文件…");
         try
         {
             if (!string.Equals(Path.GetExtension(path), ".txt", StringComparison.OrdinalIgnoreCase))
@@ -201,44 +230,48 @@ internal sealed class LocalDemoForm : Form
             for (int i = 0; i < displayed; i++)
                 grid.Rows.Add(i + 1, loaded.Rows[i].Name, loaded.Rows[i].Status, "—");
             grid.ClearSelection();
-            SetMessage($"已载入 {loaded.Rows.Count:N0} 条合成记录。请选择并发数，然后点击“开始”。");
+            demo.Start((int)concurrency.Value);
+            SetMessage("正在模拟验证。可随时停止。");
             Render();
+            timer.Start();
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
         catch (IOException ex) when (writing && (ex.HResult & 0xffff) is 80 or 183)
         {
+            PreviewLog.App.Record(PreviewEvent.LocalImportError, error: ex);
             if (!closing) SetMessage("同名文件已存在，未覆盖原文件。请另选一个新文件名。", true);
         }
         catch (InvalidDataException ex)
         {
+            PreviewLog.App.Record(PreviewEvent.LocalImportError, error: ex);
             // LocalDemo reports only validation rules and physical line numbers.
             if (!closing) SetMessage(ex.Message, true);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not AccessViolationException)
         {
+            PreviewLog.App.Record(PreviewEvent.LocalImportError, error: ex);
             if (closing) return;
-            if (!writing) ResetView();
+            if (!writing) ResetView(keepSelection: true);
             SetMessage(writing ? "样例保存失败。请检查文件名和目录权限。"
                 : "未加载文件。请检查 TXT 是否可读，且每行均为规定的演示格式。", true);
         }
         finally
         {
+            parsing = false;
             fileOperation = null;
             if (!closing) UpdateActions();
         }
     }
 
-    private void StartDemo()
-    {
-        if (!CanChoose || demo is null || demo.Rows.Count == 0) return;
-        demo.Start((int)concurrency.Value);
-        SetMessage("正在模拟验证。可随时停止。");
-        Render();
-        if (demo.Running) timer.Start();
-    }
-
     private void StopDemo()
     {
+        if (parsing && fileOperation is not null)
+        {
+            fileOperation.Cancel();
+            stop.Enabled = false;
+            SetMessage("已取消文件解析。");
+            return;
+        }
         if (demo?.Running != true) return;
         timer.Stop();
         demo.Stop();
@@ -276,20 +309,21 @@ internal sealed class LocalDemoForm : Form
     private void UpdateActions()
     {
         open.Enabled = sample.Enabled = concurrency.Enabled = CanChoose;
-        start.Enabled = CanChoose && demo is { Rows.Count: > 0 };
-        stop.Enabled = !closing && demo?.Running == true;
-        clear.Enabled = CanChoose && demo is not null;
+        start.Enabled = clear.Enabled = CanChoose && selectedPath is not null;
+        stop.Enabled = !closing && (demo?.Running == true || (parsing && fileOperation?.IsCancellationRequested == false));
     }
 
-    private void ResetView()
+    private void ResetView(bool keepSelection = false)
     {
         timer.Stop();
         demo = null;
+        if (!keepSelection) selectedPath = null;
         grid.Rows.Clear();
         progress.Value = 0;
         summary.Text = "完成 0 / 0      运行中 0      模拟正确 0      模拟错误 0";
         preview.Text = "暂无演示记录";
         SetMessage("打开或拖入一个演示 TXT 文件，也可以先生成样例。");
+        if (selectedPath is not null) ShowSelection();
         UpdateActions();
     }
 

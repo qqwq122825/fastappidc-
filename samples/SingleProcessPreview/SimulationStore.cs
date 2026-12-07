@@ -1,0 +1,251 @@
+using System.Runtime.InteropServices;
+
+namespace SingleProcessPreview;
+
+internal readonly record struct StoredOutcome(int Number, int Category, int Retries, int Milliseconds);
+
+// One private database per synthetic run. Only four integer fields cross this boundary.
+// A batch owns its transaction and the one prepared insert until COMMIT or ROLLBACK.
+internal sealed class SimulationStore : IDisposable
+{
+    private const int ReadOnly = 1, ReadWrite = 2, Row = 100, Done = 101;
+    private readonly Lock owner = new();
+    private readonly int total;
+    private nint db, insert;
+    private long committed;
+    private bool finished, poisoned;
+    internal string FilePath { get; }
+    internal long Committed => Interlocked.Read(ref committed);
+
+    internal SimulationStore(string directory, int total)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        if (total is < 1 or > 10_000_000) throw new ArgumentOutOfRangeException(nameof(total));
+        this.total = total;
+        var root = Directory.CreateDirectory(directory);
+        FilePath = Path.Combine(root.FullName, $"simulation-{Guid.NewGuid():N}.db");
+        // Reserve a brand new name. SQLite is never granted CREATE on the supplied path.
+        using (new FileStream(FilePath, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+        try
+        {
+            db = Open(FilePath, ReadWrite);
+            Exec(db, "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-8192;");
+            Exec(db, FormattableString.Invariant($"""
+                BEGIN IMMEDIATE;
+                CREATE TABLE SimulationMeta(
+                    Id INTEGER PRIMARY KEY CHECK(Id=1),
+                    Total INTEGER NOT NULL,
+                    State INTEGER NOT NULL CHECK(State IN (0,1,2)));
+                INSERT INTO SimulationMeta VALUES(1,{total},0);
+                CREATE TABLE Results(
+                    Number INTEGER PRIMARY KEY CHECK(Number BETWEEN 1 AND {total}),
+                    Category INTEGER NOT NULL CHECK(Category BETWEEN 1 AND 8),
+                    Retries INTEGER NOT NULL CHECK(Retries BETWEEN 0 AND 3),
+                    Milliseconds INTEGER NOT NULL CHECK(Milliseconds >= 0));
+                COMMIT;
+                """));
+            insert = Prepare(db, "INSERT INTO Results(Number, Category, Retries, Milliseconds) VALUES(?,?,?,?)");
+        }
+        catch
+        {
+            // Closing the exclusively owned connection also rolls back incomplete schema creation.
+            if (db != 0) Native.sqlite3_close_v2(db);
+            db = 0;
+            throw;
+        }
+    }
+
+    internal void Append(StoredOutcome[] buffer, int count)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        if ((uint)count > (uint)buffer.Length) throw new ArgumentOutOfRangeException(nameof(count));
+        lock (owner)
+        {
+            EnsureWritable();
+            if (count == 0) return;
+            if (count > total - committed) throw new InvalidDataException("模拟结果超过设定总量。");
+            Exec(db, "BEGIN IMMEDIATE");
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    ref readonly var value = ref buffer[i];
+                    Check(Native.sqlite3_bind_int(insert, 1, value.Number));
+                    Check(Native.sqlite3_bind_int(insert, 2, value.Category));
+                    Check(Native.sqlite3_bind_int(insert, 3, value.Retries));
+                    Check(Native.sqlite3_bind_int(insert, 4, value.Milliseconds));
+                    int rc = Native.sqlite3_step(insert);
+                    // Reset even on a constraint failure so the next batch can reuse this statement.
+                    int reset = Native.sqlite3_reset(insert);
+                    Expect(rc, Done);
+                    Check(reset);
+                }
+                Exec(db, "COMMIT");
+                Interlocked.Add(ref committed, count);
+            }
+            catch
+            {
+                // Some errors cause an automatic rollback. A failed manual rollback invalidates the writer.
+                if (Native.sqlite3_get_autocommit(db) == 0)
+                {
+                    try { Exec(db, "ROLLBACK"); }
+                    catch { poisoned = true; throw; }
+                }
+                throw;
+            }
+        }
+    }
+
+    internal void Finish(bool completed)
+    {
+        lock (owner)
+        {
+            EnsureWritable();
+            if (completed && committed != total) throw new InvalidOperationException("仍有模拟结果未提交。");
+            Exec(db, completed ? "UPDATE SimulationMeta SET State=1 WHERE Id=1" :
+                                 "UPDATE SimulationMeta SET State=2 WHERE Id=1");
+            finished = true;
+        }
+    }
+
+    private void EnsureWritable()
+    {
+        ObjectDisposedException.ThrowIf(db == 0, this);
+        if (finished || poisoned) throw new InvalidOperationException("模拟数据库不可继续写入。");
+    }
+
+    // Self-test only. No schema discovery, migration, recovery or automatic history scanning.
+    internal static (long Count, long DistinctNumbers, int State) Inspect(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        nint reader = Open(Path.GetFullPath(path), ReadOnly);
+        try
+        {
+            nint query = Prepare(reader, "SELECT State, Total, (SELECT count(*) FROM Results), (SELECT count(DISTINCT Number) FROM Results) FROM SimulationMeta WHERE Id=1");
+            try
+            {
+                Expect(Native.sqlite3_step(query), Row);
+                long state = Native.sqlite3_column_int64(query, 0);
+                long size = Native.sqlite3_column_int64(query, 1);
+                long count = Native.sqlite3_column_int64(query, 2);
+                long distinct = Native.sqlite3_column_int64(query, 3);
+                Expect(Native.sqlite3_step(query), Done);
+                if (state is < 0 or > 2 || size is < 1 or > 10_000_000 || count > size ||
+                    (state == 1 && count != size)) throw new InvalidDataException("模拟数据库统计不一致。");
+                // INTEGER PRIMARY KEY aliases rowid, enforcing a unique non-null Number for every row.
+                return (count, distinct, (int)state);
+            }
+            finally { Check(Native.sqlite3_finalize(query)); }
+        }
+        finally { Check(Native.sqlite3_close_v2(reader)); }
+    }
+
+    // Offline acceptance check. No startup or UI status polling ever runs this query.
+    internal static long[] InspectCategories(string path)
+    {
+        nint reader = Open(Path.GetFullPath(path), ReadOnly);
+        try
+        {
+            nint query = Prepare(reader, "SELECT Category,count(*) FROM Results GROUP BY Category");
+            try
+            {
+                long[] counts = new long[8];
+                int rc;
+                while ((rc = Native.sqlite3_step(query)) == Row)
+                {
+                    int category = checked((int)Native.sqlite3_column_int64(query, 0));
+                    if (category < 1 || category > 8) throw new InvalidDataException();
+                    counts[category - 1] = Native.sqlite3_column_int64(query, 1);
+                }
+                Expect(rc, Done);
+                return counts;
+            }
+            finally { Check(Native.sqlite3_finalize(query)); }
+        }
+        finally { Check(Native.sqlite3_close_v2(reader)); }
+    }
+
+    public void Dispose()
+    {
+        lock (owner)
+        {
+            if (db == 0) return;
+            int finalized = insert == 0 ? 0 : Native.sqlite3_finalize(insert);
+            insert = 0;
+            int closed = Native.sqlite3_close_v2(db);
+            db = 0;
+            Check(finalized);
+            Check(closed);
+        }
+    }
+
+    private static nint Open(string path, int flags)
+    {
+        int rc = Native.sqlite3_open_v2(path, out nint handle, flags, 0);
+        try
+        {
+            Check(rc);
+            Check(Native.sqlite3_busy_timeout(handle, 1500));
+            return handle;
+        }
+        catch
+        {
+            if (handle != 0) Native.sqlite3_close_v2(handle);
+            throw;
+        }
+    }
+
+    private static void Exec(nint handle, string sql) => Check(Native.sqlite3_exec(handle, sql, 0, 0, 0));
+
+    private static nint Prepare(nint handle, string sql)
+    {
+        Check(Native.sqlite3_prepare_v2(handle, sql, -1, out nint statement, 0));
+        return statement;
+    }
+
+    private static void Check(int code) => Expect(code, 0);
+
+    private static void Expect(int code, int expected)
+    {
+        if (code != expected) throw new IOException($"模拟数据库操作失败（SQLite {code}）。");
+    }
+
+    private static class Native
+    {
+        private const string Dll = "winsqlite3.dll";
+
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Dll, ExactSpelling = true)]
+        internal static extern int sqlite3_open_v2([MarshalAs(UnmanagedType.LPUTF8Str)] string file, out nint db, int flags, nint vfs);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Dll, ExactSpelling = true)]
+        internal static extern int sqlite3_close_v2(nint db);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Dll, ExactSpelling = true)]
+        internal static extern int sqlite3_busy_timeout(nint db, int ms);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Dll, ExactSpelling = true)]
+        internal static extern int sqlite3_exec(nint db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, nint callback, nint state, nint error);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Dll, ExactSpelling = true)]
+        internal static extern int sqlite3_prepare_v2(nint db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, int length, out nint statement, nint tail);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Dll, ExactSpelling = true)]
+        internal static extern int sqlite3_bind_int(nint statement, int index, int value);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Dll, ExactSpelling = true)]
+        internal static extern int sqlite3_step(nint statement);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Dll, ExactSpelling = true)]
+        internal static extern int sqlite3_reset(nint statement);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Dll, ExactSpelling = true)]
+        internal static extern int sqlite3_finalize(nint statement);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Dll, ExactSpelling = true)]
+        internal static extern int sqlite3_get_autocommit(nint db);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Dll, ExactSpelling = true)]
+        internal static extern long sqlite3_column_int64(nint statement, int index);
+    }
+}

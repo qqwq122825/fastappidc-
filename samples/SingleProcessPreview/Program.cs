@@ -13,9 +13,16 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         if (args is ["--self-test"] or ["--self-test", "--report"])
         {
+            PreviewLog.Testing = true;
             using var preview = new PreviewForm();
             preview.CreateControl();
             if (PreviewState.Current.State != "idle") return 9;
+            int logs = PreviewLog.SelfTest();
+            if (logs != 0) return logs;
+            int memory = Task.Run(MemoryReadTestChecks.Run).GetAwaiter().GetResult();
+            if (memory != 0) return memory;
+            int sql = Task.Run(StoreChecks.Run).GetAwaiter().GetResult();
+            if (sql != 0) return sql;
             int ui = LocalDemoUiTest.Run();
             if (ui != 0) return ui;
             int dashboard = DashboardUiTest.Run();
@@ -28,14 +35,17 @@ internal static class Program
                     FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 using var report = new StreamWriter(stream);
                 report.WriteLine(SimulationTests.Summary);
+                report.WriteLine(DashboardUiTest.Summary);
             }
             int local = Task.Run(LocalDemoTests.RunAsync).GetAwaiter().GetResult();
             return local != 0 ? local : Task.Run(PreviewSelfTest.RunAsync).GetAwaiter().GetResult();
         }
 
+        using var log = PreviewLog.App;
+        log.Record(PreviewEvent.Opened);
         using var form = new DashboardForm();
         try { Application.Run(form); }
-        finally { WebAccessDialog.Shutdown(); }
+        finally { WebAccessDialog.Shutdown(); log.Record(PreviewEvent.Closed); }
         return Environment.ExitCode;
     }
 }

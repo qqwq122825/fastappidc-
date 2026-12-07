@@ -6,6 +6,37 @@ namespace SingleProcessPreview;
 // Exercise the packaged dashboard on its STA thread. All data are anonymous virtual rows.
 internal static class DashboardUiTest
 {
+    private const int FullSize = 10_000_000;
+    internal static string Summary { get; private set; } = "";
+
+    private static bool Filtered(DataGridView grid, string outcome) =>
+        grid.Rows.Count == 100 && grid.Rows.Cast<DataGridViewRow>().All(row =>
+            Equals(row.Cells[1].Value, outcome));
+
+    private static string DatabasePath(DashboardForm form)
+    {
+        var path = form.LastDatabase;
+        var root = Path.GetFullPath(form.ResultDirectory) + Path.DirectorySeparatorChar;
+        if (path is null || !Path.IsPathFullyQualified(path) ||
+            !Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+            throw new InvalidDataException("Missing test database.");
+        return path;
+    }
+
+    private static long WriteFullPairFixture(string path)
+    {
+        // A real 10M-line file in the user's separator format, with fixed synthetic labels.
+        ReadOnlySpan<byte> row = "demo001----mock001\n"u8;
+        const int blockSize = 4096;
+        var block = new byte[blockSize * row.Length];
+        for (int i = 0; i < blockSize; i++) row.CopyTo(block.AsSpan(i * row.Length));
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        for (int i = 0; i < FullSize; i += blockSize)
+            stream.Write(block.AsSpan(0, Math.Min(blockSize, FullSize - i) * row.Length));
+        stream.Flush(true);
+        return stream.Length;
+    }
+
     private static async Task<bool> UntilAsync(Func<bool> condition)
     {
         var watch = Stopwatch.StartNew();
@@ -19,14 +50,20 @@ internal static class DashboardUiTest
 
     internal static int Run()
     {
+        Summary = "";
         using var form = new DashboardForm { ShowInTaskbar = false, Opacity = 0 };
         T Find<T>(string name) where T : Control => (T)form.Controls.Find(name, true).Single();
         int result = 250;
         form.Shown += async (_, _) =>
         {
+            DirectoryInfo? temp = null;
             Button? stop = null;
             try
             {
+                result = 320;
+                temp = Directory.CreateTempSubdirectory("PreviewDashboard-");
+                form.ResultDirectory = temp.CreateSubdirectory("DB").FullName;
+                result = 250;
                 var rows = Find<NumericUpDown>("scaleRows");
                 var concurrency = Find<NumericUpDown>("scaleConcurrency");
                 var timeout = Find<NumericUpDown>("scaleTimeout");
@@ -38,6 +75,7 @@ internal static class DashboardUiTest
                 var clear = Find<Button>("scaleClear");
                 var preset = Find<Button>("scalePreset");
                 var grid = Find<DataGridView>("scaleGrid");
+                var filter = Find<ComboBox>("scaleFilter");
                 _ = Find<Button>("scaleIO");
                 result = 251;
                 if (SimulationView.Current.Total != 0 || grid.Rows.Count != 0 ||
@@ -70,12 +108,18 @@ internal static class DashboardUiTest
                 result = 256;
                 pause.PerformClick();
                 if (!await UntilAsync(() => !SimulationView.Current.Status.Contains("暂停") &&
-                    SimulationView.Current.Active > 0 && stop.Enabled)) return;
+                    SimulationView.Current is { Active: > 0, Completed: > 0 } && stop.Enabled)) return;
                 result = 257;
                 stop.PerformClick();
                 if (!await UntilAsync(() => start.Enabled && !stop.Enabled && SimulationView.Current.Active == 0)) return;
                 result = 258;
                 if (SimulationView.Current.Total != 12 || SimulationView.Current.Completed >= 12 || !clear.Enabled) return;
+                result = 321;
+                var stoppedFile = DatabasePath(form);
+                var stopped = await Task.Run(() => SimulationStore.Inspect(stoppedFile));
+                if (stopped.State != 2 || stopped.Count != SimulationView.Current.Completed ||
+                    stopped.Count == 0 || stopped.DistinctNumbers != stopped.Count) return;
+                result = 258;
                 clear.PerformClick();
                 if (!await UntilAsync(() => SimulationView.Current.Total == 0 && grid.Rows.Count == 0)) return;
 
@@ -91,20 +135,158 @@ internal static class DashboardUiTest
                 if (SimulationView.Current is not { Total: 300, Active: 0, Remaining: 0, Concurrency: 16,
                     TimedOut: 300, TimeoutEvents: 600, Retries: 300 }) return;
                 result = 261;
-                if (!await UntilAsync(() => grid.Rows.Count == 100)) return;
+                if (!await UntilAsync(() => grid.Rows.Count == 100) || filter.Items.Count != 9) return;
+                filter.SelectedIndex = 1;
+                if (!await UntilAsync(() => grid.Rows.Count == 0)) return;
+                filter.SelectedIndex = 7;
+                if (!await UntilAsync(() => Filtered(grid, "超时"))) return;
+                filter.SelectedIndex = 0;
                 clear.PerformClick();
                 result = 262;
                 if (!await UntilAsync(() => grid.Rows.Count == 0 && SimulationView.Current is
                     { Total: 0, Active: 0, Completed: 0, TimedOut: 0, TimeoutEvents: 0, Retries: 0 })) return;
                 result = 263;
                 preset.PerformClick();
-                if (rows.Value != 10_000_000 || !start.Enabled || SimulationView.Current.Total != 0) return;
+                if (rows.Value != FullSize || !start.Enabled || SimulationView.Current.Total != 0) return;
+
+                // Selecting a path must work before its file exists. Start must use the
+                // newly generated 17-row fixture, ignoring the ten-million-row preset.
+                result = 264;
+                string path = Path.Combine(temp.FullName, "selection.txt");
+                form.SelectSample(path);
+                if (File.Exists(path) || !start.Enabled || stop.Enabled ||
+                    SimulationView.Current.Total != 0 || grid.Rows.Count != 0) return;
+                await Task.Run(() => SyntheticReadTest.SaveSample(path, 17, null, CancellationToken.None));
+                result = 265;
+                start.PerformClick();
+                if (!await UntilAsync(() => start.Enabled && !stop.Enabled &&
+                    SimulationView.Current is { Total: 17, Completed: 17, Active: 0 }) || grid.Rows.Count != 17) return;
+
+                // Keep the selection valid at drop time, then break the contents before
+                // Start. Stale in-memory counts and a cached parse must not survive.
+                result = 266;
+                form.SelectSample(path);
+                if (!start.Enabled || grid.Rows.Count != 0 || SimulationView.Current.Total != 0) return;
+                await File.WriteAllTextAsync(path, "ROW-00000001\nROW-00000003\n");
+                start.PerformClick();
+                if (!await UntilAsync(() => start.Enabled && !stop.Enabled) || grid.Rows.Count != 0 ||
+                    SimulationView.Current is not { Total: 0, Completed: 0, Active: 0 }) return;
+                result = 267;
+                File.Delete(path);
+                form.SelectSample(path);
+                if (!start.Enabled) return;
+                start.PerformClick();
+                if (!await UntilAsync(() => start.Enabled && !stop.Enabled) ||
+                    SimulationView.Current.Total != 0 || grid.Rows.Count != 0) return;
+
+                // A hand-written synthetic TXT follows the same parse -> run -> commit path.
+                result = 322;
+                string demo = Path.Combine(temp.FullName, "manual.txt");
+                await File.WriteAllTextAsync(demo, "demo001----mock001\ndemo002----mock002");
+                form.SelectSample(demo);
+                if (!start.Enabled || grid.Rows.Count != 0 || SimulationView.Current.Total != 0) return;
+                speed.SelectedIndex = speed.Items.Count - 1;
+                start.PerformClick();
+                if (!await UntilAsync(() => start.Enabled && !stop.Enabled &&
+                    SimulationView.Current is { Total: 2, Completed: 2, Active: 0 }) || grid.Rows.Count != 2) return;
+                result = 323;
+                var demoFile = DatabasePath(form);
+                var small = await Task.Run(() => SimulationStore.Inspect(demoFile));
+                if (small.Count != 2 || small.DistinctNumbers != 2 || small.State != 1) return;
+
+                result = 268;
+                clear.PerformClick();
+                preset.PerformClick();
+                // A stale numeric setting must never silently substitute for a real full read.
+                rows.Value = 13;
+                concurrency.Value = 256;
+                timeout.Value = 4;
+                retries.Value = 1;
+                speed.SelectedIndex = speed.Items.Count - 1;
+                var inputBytes = await Task.Run(() => WriteFullPairFixture(path));
+                if (inputBytes != 190_000_000L) return;
+                form.SelectSample(path);
+                if (!start.Enabled || grid.Rows.Count != 0 || SimulationView.Current.Total != 0) return;
+
+                // Cancel on the same UI turn, before an asynchronous read can publish its result.
+                result = 269;
+                start.PerformClick();
+                if (start.Enabled || !stop.Enabled || SimulationView.Current.Status != "解析中") return;
+                stop.PerformClick();
+                if (!await UntilAsync(() => start.Enabled && !stop.Enabled) ||
+                    SimulationView.Current is not { Completed: 0, Active: 0 } || grid.Rows.Count != 0) return;
+
+                // Run the full desktop path with the actual generated file. Delays post
+                // back to the same WinForms synchronization context as the buttons.
+                result = 270;
+                form.SelectSample(path);
+                int thread = Environment.CurrentManagedThreadId;
+                int heartbeats = 0, lastCount = 0;
+                long lastBeat = 0, maxGap = 0;
+                var elapsed = Stopwatch.StartNew();
+                start.PerformClick();
+                if (start.Enabled || !stop.Enabled || SimulationView.Current.Status != "解析中") return;
+                while (!start.Enabled)
+                {
+                    await Task.Delay(60);
+                    long now = elapsed.ElapsedMilliseconds;
+                    if (now >= 150_000 || Environment.CurrentManagedThreadId != thread) return;
+                    maxGap = Math.Max(maxGap, now - lastBeat);
+                    lastBeat = now;
+                    if (start.Enabled) break;
+                    heartbeats++;
+                    var tick = SimulationView.Current;
+                    if (tick.Completed < lastCount || tick.Completed > FullSize || !stop.Enabled) return;
+                    lastCount = tick.Completed;
+                }
+                elapsed.Stop();
+                result = 271;
+                if (heartbeats < 3 || maxGap > 8500 || stop.Enabled ||
+                    SimulationView.Current is not { Total: FullSize, Completed: FullSize, Remaining: 0,
+                        Active: 0, Concurrency: 256 } || grid.Rows.Count != 100) return;
+
+                result = 272;
+                var done = SimulationView.Current;
+                int[] counts = [done.Correct, done.Incorrect, done.Inactive, done.Locked, done.TwoFactor,
+                    done.Missing, done.TimedOut, done.Other];
+                if (counts.Sum() != FullSize || counts.Any(n => n < 100)) return;
+                result = 324;
+                var fullFile = DatabasePath(form);
+                var persisted = await Task.Run(() => SimulationStore.Inspect(fullFile));
+                var inDatabase = await Task.Run(() => SimulationStore.InspectCategories(fullFile));
+                if (!counts.Select(n => (long)n).SequenceEqual(inDatabase)) return;
+                long databaseBytes = new FileInfo(fullFile).Length;
+                if (persisted.Count != FullSize || persisted.DistinctNumbers != FullSize ||
+                    persisted.State != 1 || databaseBytes <= 0) return;
+                string[] outcomes = ["密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"];
+                result = 273;
+                for (int index = 0; index < outcomes.Length; index++)
+                {
+                    filter.SelectedIndex = index + 1;
+                    if (!await UntilAsync(() => Filtered(grid, outcomes[index])) ||
+                        SimulationView.Current != done) return;
+                }
+                result = 274;
+                filter.SelectedIndex = 0;
+                clear.PerformClick();
+                if (!await UntilAsync(() => grid.Rows.Count == 0 && SimulationView.Current.Total == 0) ||
+                    !File.Exists(path)) return;
+                result = 275;
+                temp.Delete(true);
+                temp = null;
+                Summary = FormattableString.Invariant($"synthetic_gui_rows={done.Completed} gui_input_bytes={inputBytes} gui_wall_ms={elapsed.ElapsedMilliseconds} gui_heartbeat_count={heartbeats} gui_max_heartbeat_gap_ms={maxGap} gui_categories={outcomes.Length} gui_rows_per_category=100")
+                    + FormattableString.Invariant($" sqlite_categories_match=8 sqlite_rows={persisted.Count} sqlite_unique={persisted.DistinctNumbers} sqlite_state={persisted.State} sqlite_bytes={databaseBytes}");
                 result = 0;
             }
             catch (Exception) { /* Return only the checkpoint number. */ }
             finally
             {
-                if (stop?.Enabled == true) stop.PerformClick();
+                if (stop?.Enabled == true)
+                {
+                    stop.PerformClick();
+                    await UntilAsync(() => Find<Button>("scaleStart").Enabled);
+                }
+                try { temp?.Delete(true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 form.Close();
             }
         };

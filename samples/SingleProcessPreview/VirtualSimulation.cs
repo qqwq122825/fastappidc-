@@ -3,7 +3,13 @@ using System.Collections.Generic;
 
 namespace SingleProcessPreview;
 
-internal readonly record struct SimulatedResult(int Number, string Outcome, int Retries, long ElapsedMs);
+internal readonly record struct SimulatedResult(int Number, string Outcome, int Retries, long ElapsedMs)
+{
+    public string Reason { get; init; } = "";
+    public int DeviceLabel { get; init; }
+    public bool FromFixture { get; init; }
+    public int RouteLabel => (DeviceLabel - 1) % 32 + 1;
+}
 
 // Single-owner animation of anonymous numbers. All times are virtual milliseconds.
 // The only input is a set of numeric parameters. There is no per-row payload,
@@ -15,8 +21,13 @@ internal sealed class VirtualSimulation
 
     // One upcoming animation frame per visible slot, even for ten million numbers.
     private readonly PriorityQueue<Frame, long> frames;
-    private readonly (int Number, long Start)[] labels;
-    private readonly SimulatedResult[] recent = new SimulatedResult[100];
+    // Display-only integers, never used to decide timing, retries or outcomes.
+    private readonly (int Number, long Start, int Display, int Uses)[] labels;
+    private const int Window = 100;
+    private static readonly string[] Outcomes =
+        ["全部", "密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"];
+    private readonly SimulatedResult[] recent = new SimulatedResult[9 * Window];
+    private readonly int[] counts = new int[9];
     private readonly Random random;
     private readonly int timeoutMs;
     private readonly int maxRetries;
@@ -34,11 +45,13 @@ internal sealed class VirtualSimulation
         this.maxRetries = maxRetries;
         random = new Random(seed);
         Started = Preparing = Math.Min(total, concurrency);
-        labels = new (int Number, long Start)[Started];
+        FixtureLabels = Math.Min(16, Started);
+        GeneratedLabels = Started - FixtureLabels;
+        labels = new (int Number, long Start, int Display, int Uses)[Started];
         frames = new PriorityQueue<Frame, long>(Started);
         for (int i = 0; i < Started; i++)
         {
-            labels[i] = (i + 1, 0);
+            labels[i] = (i + 1, 0, i + 1, 0);
             frames.Enqueue(new Frame(Stage.Preparing, (byte)i, 0), random.Next(80, 301));
         }
     }
@@ -51,16 +64,19 @@ internal sealed class VirtualSimulation
     internal int Headers { get; private set; }
     internal int Waiting { get; private set; }
     internal int Backoff { get; private set; }
-    internal int Completed { get; private set; }
+    internal int Completed => counts[0];
     internal int Remaining => Total - Completed;
-    internal int Correct { get; private set; }
-    internal int Incorrect { get; private set; }
-    internal int Inactive { get; private set; }
-    internal int Locked { get; private set; }
-    internal int TwoFactor { get; private set; }
-    internal int Missing { get; private set; }
-    internal int TimedOut { get; private set; }
-    internal int Other { get; private set; }
+    internal int Correct => counts[1];
+    internal int Incorrect => counts[2];
+    internal int Inactive => counts[3];
+    internal int Locked => counts[4];
+    internal int TwoFactor => counts[5];
+    internal int Missing => counts[6];
+    internal int TimedOut => counts[7];
+    internal int Other => counts[8];
+    internal int FixtureLabels { get; }
+    internal int GeneratedLabels { get; private set; }
+    internal int RetiredLabels { get; private set; }
     internal int Retries { get; private set; }
     internal int TimeoutEvents { get; private set; }
     internal long NowMs { get; private set; }
@@ -70,8 +86,21 @@ internal sealed class VirtualSimulation
     // Process a bounded number of frames. Never report a later time than a pending
     // frame. A caller can repeat its absolute target to continue a large time jump.
     internal void Advance(long targetMs, int eventBudget)
+        => AdvanceCore(targetMs, eventBudget, null);
+
+    // Return only terminal numbers completed during this call, in completion order.
+    // The caller owns and can immediately reuse the buffer. A full buffer pauses
+    // the animation before processing another event, even at the same timestamp.
+    internal int AdvanceBatch(long targetMs, int eventBudget, StoredOutcome[] output)
     {
-        if (Stopped || Finished || targetMs < NowMs || eventBudget <= 0) return;
+        ArgumentNullException.ThrowIfNull(output);
+        return output.Length == 0 ? 0 : AdvanceCore(targetMs, eventBudget, output);
+    }
+
+    private int AdvanceCore(long targetMs, int eventBudget, StoredOutcome[]? output)
+    {
+        if (Stopped || Finished || targetMs < NowMs || eventBudget <= 0) return 0;
+        int written = 0;
         while (eventBudget-- > 0 && frames.TryPeek(out Frame frame, out long due) && due <= targetMs)
         {
             NowMs = due;
@@ -91,7 +120,8 @@ internal sealed class VirtualSimulation
                     break;
                 case Stage.Waiting:
                     Waiting--;
-                    EndWait(frame);
+                    EndWait(frame, output, ref written);
+                    if (output is not null && written == output.Length) return written;
                     break;
                 case Stage.Backoff:
                     Backoff--;
@@ -102,9 +132,10 @@ internal sealed class VirtualSimulation
             }
         }
         if (frames.TryPeek(out _, out long next) && next > targetMs) NowMs = targetMs;
+        return written;
     }
 
-    private void EndWait(Frame frame)
+    private void EndWait(Frame frame, StoredOutcome[]? output, ref int written)
     {
         if (frame.Expires) TimeoutEvents++;
         // A small fraction of non-expired frames also show a transient error.
@@ -118,26 +149,42 @@ internal sealed class VirtualSimulation
         }
 
         // Each virtual number contributes exactly one terminal result.
-        string outcome;
-        if (frame.Expires) { TimedOut++; outcome = "超时"; }
-        else if (transient) { Other++; outcome = "其他"; }
-        else
+        int category = frame.Expires ? 7 : transient ? 8 : random.Next(100) switch
         {
-            switch (random.Next(100))
-            {
-                case < 18: Correct++; outcome = "密码正确"; break;
-                case < 55: Incorrect++; outcome = "密码错误"; break;
-                case < 64: Inactive++; outcome = "未激活"; break;
-                case < 72: Locked++; outcome = "锁定"; break;
-                case < 80: TwoFactor++; outcome = "双重验证"; break;
-                case < 96: Missing++; outcome = "不存在"; break;
-                default: Other++; outcome = "其他"; break;
-            }
-        }
+            < 18 => 1, < 55 => 2, < 64 => 3, < 72 => 4, < 80 => 5, < 96 => 6, _ => 8
+        };
         var label = labels[frame.Slot];
-        recent[Completed % recent.Length] = new SimulatedResult(label.Number, outcome,
-            frame.Attempt, NowMs - label.Start);
-        Completed++;
+        var row = new SimulatedResult(label.Number, Outcomes[category], frame.Attempt, NowMs - label.Start)
+        {
+            DeviceLabel = label.Display,
+            FromFixture = label.Display <= FixtureLabels,
+            Reason = category switch
+            {
+                1 => "模拟匹配",
+                2 => "模拟不匹配",
+                3 => "模拟未激活",
+                4 => "模拟锁定",
+                5 => "模拟需要双重验证",
+                6 => "模拟记录不存在",
+                7 => "模拟超时",
+                _ when !transient => "模拟未知结果",
+                _ => (label.Number % 3) switch
+                {
+                    0 => "模拟 SOCKS5 临时错误",
+                    1 => "模拟连接异常",
+                    _ => "随机临时错误"
+                }
+            }
+        };
+        recent[counts[0]++ % Window] = row;
+        recent[category * Window + counts[category]++ % Window] = row;
+        if (output is not null)
+            output[written++] = new StoredOutcome(row.Number, category, row.Retries, checked((int)row.ElapsedMs));
+
+        // Only terminal rows advance the eight-use display counter. A spare
+        // number is never minted for a slot that has no more rows to show.
+        bool rotate = ++label.Uses == 8;
+        if (rotate) RetiredLabels++;
         if (Started == Total)
         {
             frames.Dequeue();
@@ -145,18 +192,27 @@ internal sealed class VirtualSimulation
         }
         Started++;
         Preparing++;
-        labels[frame.Slot] = (Started, NowMs);
+        if (rotate)
+        {
+            label.Display = FixtureLabels + ++GeneratedLabels;
+            label.Uses = 0;
+        }
+        labels[frame.Slot] = (Started, NowMs, label.Display, label.Uses);
         frames.DequeueEnqueue(new Frame(Stage.Preparing, frame.Slot, 0), NowMs + random.Next(80, 301));
     }
 
-    // Only the UI's bounded snapshot is copied. No completed row is retained beyond this window.
-    internal SimulatedResult[] Recent()
+    // One bounded ring for "all" and one for each independent outcome filter.
+    internal SimulatedResult[] Recent() => Recent(0);
+
+    internal SimulatedResult[] Recent(int filter)
     {
-        int count = Math.Min(Completed, recent.Length);
+        if (filter is < 0 or > 8) throw new ArgumentOutOfRangeException(nameof(filter));
+        int total = counts[filter];
+        int count = Math.Min(total, Window);
         if (count == 0) return Array.Empty<SimulatedResult>();
         var result = new SimulatedResult[count];
         for (int i = 0; i < count; i++)
-            result[i] = recent[(Completed - 1 - i) % recent.Length];
+            result[i] = recent[filter * Window + (total - 1 - i) % Window];
         return result;
     }
 

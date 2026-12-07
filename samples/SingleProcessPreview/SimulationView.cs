@@ -12,6 +12,8 @@ internal sealed record SimulationView(
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     private static SimulationView current = Empty;
     internal static SimulationView Current => Volatile.Read(ref current);
+    internal static void Parsing() => Volatile.Write(ref current, Empty with { Status = "解析中" });
+    internal static void Failed() => Volatile.Write(ref current, Empty with { Status = "写入中断" });
     internal static void Clear() => Volatile.Write(ref current, Empty);
 
     internal static void Publish(VirtualSimulation run, string state) =>

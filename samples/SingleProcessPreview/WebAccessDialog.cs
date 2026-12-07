@@ -130,7 +130,7 @@ internal sealed class WebAccessDialog : Form
         status.Text = address is null ? "正在停止分享…" : "正在开启访问…";
         string? error = null;
         try { await Task.Run(() => ReplaceAsync(address)); }
-        catch (Exception e) { error = e.GetType().Name; }
+        catch (Exception e) { error = e.GetType().Name; PreviewLog.App.Record(PreviewEvent.WebError, error: e); }
         if (IsDisposed || Disposing) return;
         var current = server;
         link.Text = current?.Link ?? "";

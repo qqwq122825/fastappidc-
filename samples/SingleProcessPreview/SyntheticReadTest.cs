@@ -6,35 +6,247 @@ using System.Threading;
 namespace SingleProcessPreview;
 
 internal readonly record struct ReadTestProgress(bool Reading, int Rows, long Bytes);
-internal readonly record struct ReadTestResult(int Rows, long Bytes, long WriteMs, long ReadMs);
+internal readonly record struct ReadTestResult(int Rows, long Bytes, long WriteMs, long ReadMs)
+{
+    internal int BufferBytes { get; init; }
+    internal bool WholeFile { get; init; }
+}
 
-// A closed I/O benchmark. Only a private, newly created file is used. No path,
-// record contents, or row callbacks are exposed to the rest of the program.
+// Only strict anonymous ordinal or demo/mock samples can be read. Callers receive counts,
+// timings and buffer information. No row payload or per-row callback is exposed.
 internal static class SyntheticReadTest
 {
     private const int RowBytes = 13; // UTF-8 without BOM, e.g. ROW-00000001 followed by LF
     private const int BlockRows = 4096;
     private const int ReportRows = 64 * BlockRows;
+    private const int MiB = 1 << 20;
 
-    internal static ReadTestResult Run(int rows, IProgress<ReadTestProgress>? progress, CancellationToken token)
+    // Both pressure estimates must allow the allocation. The GC's last sample is
+    // only an estimate. Cap the optional buffer and preserve the existing fallback.
+    internal static long Budget(long available, long threshold, long load, long processBytes)
+    {
+        if (available <= 0 || threshold <= 0 || load <= 0 || processBytes <= 0) return 0;
+        long headroom = Math.Min(available - processBytes, threshold - load);
+        if (headroom <= 256L * MiB) return 0;
+        return Math.Min(384L * MiB, (headroom - 256L * MiB) / 6);
+    }
+
+    private static long CurrentBudget()
+    {
+        try
+        {
+            var gc = GC.GetGCMemoryInfo();
+            using var process = Process.GetCurrentProcess();
+            return Budget(gc.TotalAvailableMemoryBytes, gc.HighMemoryLoadThresholdBytes,
+                gc.MemoryLoadBytes, Math.Max(process.PrivateMemorySize64, GC.GetTotalMemory(false)));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException
+            or System.ComponentModel.Win32Exception or UnauthorizedAccessException) { return 0; }
+    }
+
+    internal static ReadTestResult Run(int rows, IProgress<ReadTestProgress>? progress,
+        CancellationToken token, bool autoBuffer = false) =>
+        RunFixture(rows, progress, token, autoBuffer ? null : 0L);
+
+    // Tests can supply a deterministic memory budget for this private fixture.
+    internal static ReadTestResult RunFixture(int rows, IProgress<ReadTestProgress>? progress,
+        CancellationToken token, long? budget)
     {
         if (rows is < 1 or > 10_000_000) throw new ArgumentOutOfRangeException(nameof(rows));
         token.ThrowIfCancellationRequested();
-        long expectedBytes = (long)rows * RowBytes;
-        var buffer = new byte[BlockRows * RowBytes]; // 53,248 bytes even for 10 million rows
+        var buffer = new byte[BlockRows * RowBytes]; // Always available as the small read buffer.
         string path = Path.Combine(Path.GetTempPath(), $"SinglePreview-{Guid.NewGuid():N}.txt");
         // CreateNew prevents replacement, and the OS removes this file on close
         // on success, cancellation, or exception. Never reopen any file by path.
         using var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite,
             FileShare.None, 1, FileOptions.SequentialScan | FileOptions.DeleteOnClose);
 
-        void Report(bool reading, int done)
-        {
-            if (done == BlockRows || done == rows || done % ReportRows == 0)
-                progress?.Report(new ReadTestProgress(reading, done, (long)done * RowBytes));
-            token.ThrowIfCancellationRequested();
-        }
+        var saved = WriteRows(file, rows, progress, token, buffer);
+        return ReadRows(file, rows, progress, token, budget, buffer, saved.WriteMs);
+    }
 
+    internal static ReadTestResult SaveSample(string path, int rows, IProgress<ReadTestProgress>? progress,
+        CancellationToken token)
+    {
+        if (rows is < 1 or > 10_000_000) throw new ArgumentOutOfRangeException(nameof(rows));
+        token.ThrowIfCancellationRequested();
+        string target = LocalTextPath(path, false);
+        if (File.Exists(target) || Directory.Exists(target)) throw new IOException("目标已存在，请使用新文件名。");
+        string partial = Path.Combine(Path.GetDirectoryName(target)!, $".Preview-{Guid.NewGuid():N}.tmp");
+        bool owned = false;
+        try
+        {
+            ReadTestResult result;
+            using (var file = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                1, FileOptions.SequentialScan))
+            {
+                owned = true;
+                result = WriteRows(file, rows, progress, token, new byte[BlockRows * RowBytes]);
+            }
+            token.ThrowIfCancellationRequested();
+            // Commit by same-directory rename. A new file created at the destination
+            // while we were writing is protected by the no-overwrite move.
+            File.Move(partial, target, overwrite: false);
+            owned = false;
+            return result;
+        }
+        finally
+        {
+            if (owned) File.Delete(partial);
+        }
+    }
+
+    internal static ReadTestResult CheckSample(string path, IProgress<ReadTestProgress>? progress,
+        CancellationToken token, bool autoBuffer)
+    {
+        token.ThrowIfCancellationRequested();
+        string target = LocalTextPath(path, true);
+        using var file = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read, 1,
+            FileOptions.SequentialScan);
+        long bytes = file.Length;
+        if (bytes < RowBytes || bytes > 384L * MiB)
+            throw new InvalidDataException("请选择非空的合成样例 TXT，文件最大为 384 MiB。");
+        // Reject unrelated files before considering any sizeable allocation.
+        Span<byte> first = stackalloc byte[RowBytes];
+        file.ReadExactly(first);
+        bool ordinal = first.SequenceEqual("ROW-00000001\n"u8);
+        bool demo = first.StartsWith("\uFEFF"u8) || first[0] is 10 or 13 or 32 or 9 or 68 or 100;
+        first.Clear();
+        if (ordinal && bytes <= 10_000_000L * RowBytes && bytes % RowBytes == 0)
+            return ReadRows(file, (int)(bytes / RowBytes), progress, token,
+                autoBuffer ? null : 0L, new byte[BlockRows * RowBytes], 0);
+        if (!demo) throw new InvalidDataException("仅支持连续序号样例或 demo001----mock001 格式的合成样例。");
+        return CountDemoRows(file, (int)bytes, progress, token, autoBuffer);
+    }
+
+    private static ReadTestResult CountDemoRows(FileStream file, int bytes, IProgress<ReadTestProgress>? progress,
+        CancellationToken token, bool autoBuffer)
+    {
+        const int maxLine = 80;
+        var watch = Stopwatch.StartNew();
+        byte[] buffer = new byte[BlockRows * RowBytes];
+        Span<byte> carry = stackalloc byte[maxLine + 1]; // optional CR before LF
+        int used = 0, line = 1, accepted = 0;
+        try
+        {
+            file.Position = 0;
+            bool whole = Prefetch(file, bytes, autoBuffer ? null : 0L, ref buffer, token);
+            for (int offset = 0; offset < bytes;)
+            {
+                token.ThrowIfCancellationRequested();
+                int size = Math.Min(BlockRows * RowBytes, bytes - offset);
+                Span<byte> chunk = buffer.AsSpan(whole ? offset : 0, size);
+                if (!whole) file.ReadExactly(chunk);
+                if (offset == 0 && chunk.StartsWith("\uFEFF"u8)) chunk = chunk[3..];
+                while (!chunk.IsEmpty)
+                {
+                    int end = chunk.IndexOf((byte)'\n');
+                    int length = end < 0 ? chunk.Length : end;
+                    if (length > carry.Length - used) throw BadDemoLine(line);
+                    chunk[..length].CopyTo(carry[used..]);
+                    used += length;
+                    if (end < 0) break;
+                    if (used > 0 && carry[used - 1] == (byte)'\r') used--;
+                    CountDemoLine(carry[..used], line++, ref accepted);
+                    used = 0;
+                    chunk = chunk[(end + 1)..];
+                }
+                int previous = offset;
+                offset += size;
+                if (offset < bytes && (previous == 0 || previous / (4 * MiB) != offset / (4 * MiB)))
+                    progress?.Report(new ReadTestProgress(true, accepted, offset));
+            }
+            if (used > 0) CountDemoLine(carry[..used], line, ref accepted);
+            if (accepted == 0 || file.Position != bytes || file.ReadByte() != -1)
+                throw new InvalidDataException("文件中没有可用的合成数据，或文件已发生变化。");
+            token.ThrowIfCancellationRequested();
+            progress?.Report(new ReadTestProgress(true, accepted, bytes));
+            token.ThrowIfCancellationRequested();
+            return new ReadTestResult(accepted, bytes, 0, watch.ElapsedMilliseconds)
+                { BufferBytes = buffer.Length, WholeFile = whole };
+        }
+        finally
+        {
+            carry.Clear();
+            buffer.AsSpan().Clear();
+        }
+    }
+
+    private static InvalidDataException BadDemoLine(int line) =>
+        new($"第 {line} 行格式不符，须为 demo 加数字、四个短横线、mock 加数字。");
+
+    private static void CountDemoLine(ReadOnlySpan<byte> input, int line, ref int accepted)
+    {
+        if (input.Length > 80) throw BadDemoLine(line);
+        while (!input.IsEmpty && input[0] is 9 or 32) input = input[1..];
+        while (!input.IsEmpty && input[^1] is 9 or 32) input = input[..^1];
+        if (input.IsEmpty) return;
+        // The only legal bytes are the two fixed ASCII labels, digits and the delimiter.
+        // Do not decode or retain either field, even on a validation failure.
+        int split = input.IndexOf("----"u8);
+        if (split < 0 || !Label(input[..split], "demo"u8) || !Label(input[(split + 4)..], "mock"u8))
+            throw BadDemoLine(line);
+        if (accepted == 10_000_000) throw new InvalidDataException("合成样例最多允许 1,000 万条记录。");
+        accepted++;
+
+        static bool Label(ReadOnlySpan<byte> text, ReadOnlySpan<byte> lower)
+        {
+            if (text.Length is < 5 or > 12) return false;
+            for (int i = 0; i < 4; i++) if ((text[i] | 32) != lower[i]) return false;
+            for (int i = 4; i < text.Length; i++) if ((uint)(text[i] - '0') > 9) return false;
+            return true;
+        }
+    }
+
+    private static string LocalTextPath(string path, bool reading)
+    {
+        const string message = "请选择本地磁盘上的普通 .txt 文件。";
+        if (string.IsNullOrWhiteSpace(path) || path.Length < 4 || !char.IsAsciiLetter(path[0]) ||
+            path[1] != ':' || (path[2] != '\\' && path[2] != '/') || path.AsSpan(2).Contains(':') ||
+            !string.Equals(Path.GetExtension(path), ".txt", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException(message);
+        string full = Path.GetFullPath(path);
+        var drive = new DriveInfo(Path.GetPathRoot(full)!);
+        if (drive.DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
+            throw new InvalidDataException(message);
+
+        // Do not follow junctions or links into a network share. Check DOS device
+        // aliases before querying the final file, even with an apparent .txt suffix.
+        if (Reserved(Path.GetFileName(full))) throw new InvalidDataException(message);
+        var parents = new Stack<DirectoryInfo>();
+        for (var parent = Directory.GetParent(full); parent != null; parent = parent.Parent)
+            parents.Push(parent);
+        foreach (var parent in parents)
+        {
+            if (Reserved(parent.Name) || (parent.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException(message);
+        }
+        if (reading && (File.GetAttributes(full) & (FileAttributes.Directory | FileAttributes.Device |
+            FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0)
+            throw new InvalidDataException(message);
+        return full;
+
+        static bool Reserved(string name)
+        {
+            string prefix = name.Split('.')[0].TrimEnd().ToUpperInvariant();
+            return prefix is "CON" or "CONIN$" or "CONOUT$" or "PRN" or "AUX" or "NUL" or "CLOCK$" ||
+                (prefix.Length == 4 && (prefix.StartsWith("COM", StringComparison.Ordinal) ||
+                prefix.StartsWith("LPT", StringComparison.Ordinal)) && "0123456789¹²³".Contains(prefix[3]));
+        }
+    }
+
+    private static void Report(IProgress<ReadTestProgress>? progress, CancellationToken token,
+        bool reading, int done, int rows)
+    {
+        if (done == BlockRows || done == rows || done % ReportRows == 0)
+            progress?.Report(new ReadTestProgress(reading, done, (long)done * RowBytes));
+        token.ThrowIfCancellationRequested();
+    }
+
+    private static ReadTestResult WriteRows(FileStream file, int rows, IProgress<ReadTestProgress>? progress,
+        CancellationToken token, byte[] buffer)
+    {
+        long expectedBytes = (long)rows * RowBytes;
         var timer = Stopwatch.StartNew();
         for (int written = 0; written < rows;)
         {
@@ -55,7 +267,7 @@ internal static class SyntheticReadTest
             }
             file.Write(block);
             written += count;
-            Report(false, written);
+            Report(progress, token, false, written, rows);
         }
         file.Flush(flushToDisk: true);
         long writeMs = timer.ElapsedMilliseconds;
@@ -63,17 +275,49 @@ internal static class SyntheticReadTest
         if (file.Position != expectedBytes || file.Length != expectedBytes)
             throw new InvalidDataException("合成文件写入字节数不符。");
 
+        return new ReadTestResult(rows, expectedBytes, writeMs, 0) { BufferBytes = buffer.Length };
+    }
+
+    private static bool Prefetch(FileStream file, long expectedBytes, long? budget, ref byte[] buffer,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        bool wholeFile = expectedBytes <= (budget ?? CurrentBudget());
+        if (wholeFile && expectedBytes > buffer.Length)
+        {
+            token.ThrowIfCancellationRequested();
+            try { buffer = GC.AllocateUninitializedArray<byte>((int)expectedBytes); }
+            catch (OutOfMemoryException) { wholeFile = false; }
+        }
+        if (wholeFile)
+        {
+            // Load every byte before validation. Limit each synchronous I/O to
+            // one MiB to provide cancellation points even during the initial fill.
+            for (int offset = 0; offset < expectedBytes; offset += MiB)
+            {
+                token.ThrowIfCancellationRequested();
+                file.ReadExactly(buffer.AsSpan(offset, Math.Min(MiB, (int)expectedBytes - offset)));
+            }
+        }
+        return wholeFile;
+    }
+
+    private static ReadTestResult ReadRows(FileStream file, int rows, IProgress<ReadTestProgress>? progress,
+        CancellationToken token, long? budget, byte[] buffer, long writeMs)
+    {
+        long expectedBytes = (long)rows * RowBytes;
         // This immediate readback can use the OS file cache. The time includes
         // checking all eight digits, the prefix and the line ending on every row.
         file.Position = 0;
-        timer.Restart();
+        var timer = Stopwatch.StartNew();
+        bool wholeFile = Prefetch(file, expectedBytes, budget, ref buffer, token);
         int read = 0;
         while (read < rows)
         {
             token.ThrowIfCancellationRequested();
             int count = Math.Min(BlockRows, rows - read);
-            Span<byte> block = buffer.AsSpan(0, count * RowBytes);
-            file.ReadExactly(block);
+            Span<byte> block = buffer.AsSpan(wholeFile ? read * RowBytes : 0, count * RowBytes);
+            if (!wholeFile) file.ReadExactly(block);
             for (int i = 0; i < count; i++)
             {
                 ReadOnlySpan<byte> row = block.Slice(i * RowBytes, RowBytes);
@@ -89,11 +333,12 @@ internal static class SyntheticReadTest
                 if (ordinal != read + i + 1) throw new InvalidDataException("合成文件序号不连续。");
             }
             read += count;
-            Report(true, read);
+            Report(progress, token, true, read, rows);
         }
         if (file.Position != expectedBytes || file.ReadByte() != -1)
             throw new InvalidDataException("合成文件回读字节数不符。");
         token.ThrowIfCancellationRequested();
-        return new ReadTestResult(read, file.Position, writeMs, timer.ElapsedMilliseconds);
+        return new ReadTestResult(read, file.Position, writeMs, timer.ElapsedMilliseconds)
+            { BufferBytes = buffer.Length, WholeFile = wholeFile };
     }
 }

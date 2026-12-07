@@ -7,45 +7,56 @@ internal sealed partial class DashboardForm
 {
     private static readonly int[] Factors = [1, 100, 10_000, 100_000, 0];
     private readonly Queue<string> finished = new();
+    private readonly SimulatedResult[][] pages = Enumerable.Range(0, 9)
+        .Select(_ => Array.Empty<SimulatedResult>()).ToArray();
     private SimulatedResult[] rows = [];
     private LocalDemoForm? local;
     private PreviewForm? views;
     private CancellationTokenSource? disk;
     private bool simulating, paused, stopping, exitPending, disposed;
     private bool Busy => simulating || disk is not null;
+    internal string ResultDirectory { get; set; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SingleProcessPreview", "results");
+    internal string? LastDatabase { get; private set; }
 
     internal DashboardForm()
     {
         LayoutDashboard();
+        BindFiles();
+        filter.SelectedIndexChanged += (_, _) => ShowPage();
         grid.CellValueNeeded += (_, e) =>
         {
             if ((uint)e.RowIndex >= (uint)rows.Length) return;
             var r = rows[e.RowIndex];
             e.Value = e.ColumnIndex switch
             {
-                0 => $"ROW-{r.Number:00000000}", 1 => r.Outcome,
-                2 => r.Retries.ToString(), 3 => $"{r.ElapsedMs / 1000d:F2} 秒", _ => ""
+                0 => $"ROW-{r.Number:00000000}", 1 => r.Outcome, 2 => r.Reason,
+                3 => $"{(r.FromFixture ? "预置" : "模拟")} {r.DeviceLabel}", 4 => $"IP-{r.RouteLabel:00}",
+                5 => r.Retries.ToString(), 6 => $"{r.ElapsedMs / 1000d:F2} 秒", _ => ""
             };
         };
         preset.Click += (_, _) =>
         {
             if (Busy) return;
+            ForgetSelection();
             amount.Value = 10_000_000;
             parallel.Value = 256;
             retry.Value = 1;
             timeout.Value = 4;
             speed.SelectedIndex = Factors.Length - 1;
-            info.Text = "已选千万行。点“开始模拟”测虚拟调度，或点“读写测试”单独测文件。";
+            info.Text = "已选千万行。可直接模拟，或生成文件后再点“开始模拟”。";
+            ioInfo.Text = "预设已切回内置序号。样例仅在手动生成时写入文件。";
         };
-        start.Click += async (_, _) => await SimulateAsync();
+        start.Click += async (_, _) => await BeginAsync();
         stop.Click += (_, _) => RequestStop();
         pause.Click += (_, _) =>
         {
             if (!simulating || stopping) return;
             paused = !paused;
             pause.Text = paused ? "继续" : "暂停";
+            PreviewLog.App.Record(paused ? PreviewEvent.Paused : PreviewEvent.Resumed);
         };
-        clear.Click += (_, _) => { if (!Busy) Reset(); };
+        clear.Click += (_, _) => { if (!Busy) { Reset(); PreviewLog.App.Record(PreviewEvent.Cleared); } };
         io.Click += async (_, _) => await TestDiskAsync();
         sample.Click += (_, _) =>
         {
@@ -59,7 +70,9 @@ internal sealed partial class DashboardForm
         };
         web.Click += (_, _) => WebAccessDialog.ShowFor(this);
         history.Click += (_, _) => MessageBox.Show(this,
-            finished.Count == 0 ? "本次打开程序后，还没有结束的模拟。" : string.Join(Environment.NewLine, finished.Reverse()),
+            (finished.Count == 0 ? "本次还没有结束的模拟。" : string.Join(Environment.NewLine, finished.Reverse())) +
+            Environment.NewLine + Environment.NewLine + "匿名 SQLite 结果保存在" + Environment.NewLine + ResultDirectory +
+            Environment.NewLine + "清空界面不会删除数据库。",
             "本次历史 · 最近 10 次模拟", MessageBoxButtons.OK, MessageBoxIcon.Information);
         FormClosing += (_, e) =>
         {
@@ -79,23 +92,22 @@ internal sealed partial class DashboardForm
 
     private void Reset()
     {
-        SimulationView.Clear();
         finished.Clear();
-        Render([]);
-        info.Text = "点击开始即可模拟。观察超时可设为 4 秒，重试 1 次。";
-        ioInfo.Text = "仅读写内置序号，不打开用户文件。读写测试与模拟任务相互独立。";
-        Buttons();
+        filter.SelectedIndex = 0;
+        ForgetSelection();
+        info.Text = "拖入合成 TXT 后点开始。也可直接按设定的行数模拟。";
+        ioInfo.Text = "每个任务单独保存 SQLite。清空界面不删除结果库或源文件。";
     }
 
     private void Buttons()
     {
         bool ready = !Busy && !exitPending;
-        start.Enabled = amount.Enabled = parallel.Enabled = timeout.Enabled = retry.Enabled =
-            speed.Enabled = preset.Enabled = io.Enabled = clear.Enabled = ready;
+        start.Enabled = parallel.Enabled = timeout.Enabled = retry.Enabled =
+            speed.Enabled = preset.Enabled = clear.Enabled = chooseFile.Enabled = prefetch.Enabled = ready;
+        makeFile.Enabled = amount.Enabled = io.Enabled = ready && samplePath is null;
         stop.Enabled = Busy && !stopping;
         pause.Enabled = simulating && !stopping;
         pause.Text = paused ? "继续" : "暂停";
-        history.Enabled = finished.Count > 0;
     }
 
     private void RequestStop()
@@ -103,7 +115,7 @@ internal sealed partial class DashboardForm
         if (!Busy || stopping) return;
         stopping = true;
         disk?.Cancel();
-        info.Text = "正在结束本次操作…";
+        info.Text = "正在结束本次操作，等待当前批次收尾…";
         Buttons();
     }
 
@@ -115,8 +127,9 @@ internal sealed partial class DashboardForm
         if (exitPending) BeginInvoke(new System.Action(Close));
     }
 
-    // Only this loop owns the model. At most one bounded calculation is in flight.
-    // UI button handlers set flags; they never read or mutate the worker's queue.
+    // Advance and persist in the same bounded work item. There is one owner of
+    // the virtual queue and the database, no concurrent writers or result backlog.
+    // No UI or web snapshot advertises a batch before its COMMIT succeeds.
     private async Task SimulateAsync()
     {
         if (Busy || exitPending) return;
@@ -124,35 +137,47 @@ internal sealed partial class DashboardForm
             (int)timeout.Value * 1000, (int)retry.Value, Random.Shared.Next());
         int factor = Factors[speed.SelectedIndex];
         simulating = true;
+        filter.SelectedIndex = 0;
         Buttons();
-        info.Text = "每次等待 3–5 个虚拟秒。模拟超时或临时失败后，随机等待再重试。";
-        var clock = Stopwatch.StartNew();
+        info.Text = "每次等待 3–5 个虚拟秒。速度按虚拟时间计算，结果仅为模拟。";
+        var clock = new Stopwatch();
         var paint = Stopwatch.StartNew();
+        SimulationStore? store = null;
+        LastDatabase = null;
+        PreviewLog.App.Record(PreviewEvent.SimulationStarted, model.Total);
         try
         {
             SimulationView.Publish(model, "模拟中");
-            Render([]);
+            Render(model);
+            string root = ResultDirectory;
+            store = await Task.Run(() => new SimulationStore(root, model.Total));
+            LastDatabase = store.FilePath;
+            var batch = new StoredOutcome[Math.Min(model.Total, 32768)];
+            clock.Start();
             while (!model.Finished && !stopping)
             {
                 if (paused)
                 {
                     clock.Stop();
                     SimulationView.Publish(model, "已暂停");
-                    Render(model.Recent());
+                    Render(model);
                     while (paused && !stopping) await Task.Delay(35);
                     if (stopping) break;
                     clock.Start();
                     SimulationView.Publish(model, "模拟中");
-                    Render(model.Recent());
+                    Render(model);
                 }
-
                 long until = factor == 0 ? 1_000_000_000_000L : clock.ElapsedMilliseconds * factor;
-                await Task.Run(() => model.Advance(until, 100_000));
+                await Task.Run(() =>
+                {
+                    int count = model.AdvanceBatch(until, 100_000, batch);
+                    if (count > 0) store.Append(batch, count);
+                });
                 if (stopping || paused || model.Finished) continue;
                 if (paint.ElapsedMilliseconds >= 180)
                 {
                     SimulationView.Publish(model, "模拟中");
-                    Render(model.Recent());
+                    Render(model);
                     paint.Restart();
                 }
                 if (factor != 0) await Task.Delay(40);
@@ -160,20 +185,37 @@ internal sealed partial class DashboardForm
             }
             if (!model.Finished) model.Stop();
             var message = model.Finished ? "已完成" : "已终止";
+            if (store.Committed != model.Completed) throw new InvalidDataException();
+            await Task.Run(() => store.Finish(model.Finished));
+            clock.Stop();
             SimulationView.Publish(model, message);
-            Render(model.Recent());
+            Render(model);
             if (finished.Count == 10) finished.Dequeue();
-            finished.Enqueue($"{DateTime.Now:HH:mm:ss}  {message}    {model.Completed:N0} / {model.Total:N0}    重试 {model.Retries:N0} 次");
-            info.Text = $"{message}。本轮实际用时 {clock.Elapsed.TotalSeconds:F2} 秒（不含暂停）。";
+            finished.Enqueue($"{DateTime.Now:HH:mm:ss}  {message}    {model.Completed:N0} / {model.Total:N0}    {Path.GetFileName(store.FilePath)}");
+            PreviewLog.App.Record(model.Finished ? PreviewEvent.Completed : PreviewEvent.Stopped, model.Total, model.Completed);
+            info.Text = $"{message}。实际用时 {clock.Elapsed.TotalSeconds:F2} 秒（不含暂停）。";
+            ioInfo.Text = $"SQLite 已提交 {store.Committed:N0} 行。点“本次历史”查看保存路径。";
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not AccessViolationException)
         {
+            int safe = (int)(store?.Committed ?? 0);
             model.Stop();
-            SimulationView.Publish(model, "已中断");
-            Render(model.Recent());
-            info.Text = "模拟已中断，可清空后重试。";
+            SimulationView.Failed();
+            Render(null);
+            PreviewLog.App.Record(PreviewEvent.SimulationError, model.Total, safe, ex);
+            info.Text = "模拟已中断，未确认的结果不计入完成。请检查磁盘空间和权限。";
+            ioInfo.Text = $"SQLite 已确认提交 {safe:N0} 行。";
         }
-        finally { EndOperation(); }
+        finally
+        {
+            try { if (store is not null) await Task.Run(store.Dispose); }
+            catch (Exception ex)
+            {
+                PreviewLog.App.Record(PreviewEvent.SimulationError, error: ex);
+                info.Text = "关闭结果库时发生错误，请检查错误日志。";
+            }
+            EndOperation();
+        }
     }
 
     private async Task TestDiskAsync()
@@ -183,21 +225,24 @@ internal sealed partial class DashboardForm
         disk = job;
         Buttons();
         int size = (int)amount.Value;
-        info.Text = "正在单独测试临时文件。右侧仍显示上次模拟的统计。";
+        bool automatic = prefetch.Checked;
+        PreviewLog.App.Record(PreviewEvent.FileTestStarted, size);
+        info.Text = "正在单独测试临时文件。右侧保留上次模拟的统计。";
         ioInfo.Text = "正在准备临时文件…";
-        var observer = new Progress<ReadTestProgress>(p =>
-        {
-            if (disk != job || stopping || IsDisposed) return;
-            ioInfo.Text = $"{(p.Reading ? "回读校验" : "写入")}  {p.Rows:N0} / {size:N0} 行  ·  {p.Bytes / 1048576d:F1} MiB";
-        });
+        var observer = ObserveFile(job);
         try
         {
-            var report = await Task.Run(() => SyntheticReadTest.Run(size, observer, job.Token));
-            ioInfo.Text = $"已校验 {report.Rows:N0} 行，写入 {report.WriteMs:N0} ms，回读校验 {report.ReadMs:N0} ms。临时文件已删除。";
+            var report = await Task.Run(() => SyntheticReadTest.Run(size, observer, job.Token, automatic));
+            ioInfo.Text = $"{(report.WholeFile ? "整块预读" : "分块读取")} {report.Rows:N0} 行，写入 {report.WriteMs:N0} ms，回读校验 {report.ReadMs:N0} ms。";
+            PreviewLog.App.Record(PreviewEvent.FileTestFinished, size, report.Rows);
         }
-        catch (OperationCanceledException) when (job.IsCancellationRequested) { ioInfo.Text = "读写测试已取消。"; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-        { ioInfo.Text = "读写测试未完成，请检查临时目录权限和可用空间。"; }
+        catch (OperationCanceledException) when (job.IsCancellationRequested)
+        { ioInfo.Text = "读写测试已取消。"; PreviewLog.App.Record(PreviewEvent.FileTestCancelled); }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not AccessViolationException)
+        {
+            ioInfo.Text = "读写测试未完成，请检查临时目录权限和可用空间。";
+            PreviewLog.App.Record(PreviewEvent.FileTestError, error: ex);
+        }
         finally
         {
             info.Text = "可开始模拟或再次测试。";
@@ -205,10 +250,10 @@ internal sealed partial class DashboardForm
         }
     }
 
-    private void Render(SimulatedResult[] latest)
+    private void Render(VirtualSimulation? model)
     {
         var s = SimulationView.Current;
-        state.Text = $"单进程  ·  离线模拟 0.3.0    /    {s.Status}";
+        state.Text = $"单进程  ·  离线模拟 0.4.0    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
         int[] counts = [s.Total, s.Completed, s.Remaining, 0, s.Correct, s.Incorrect, s.Inactive, s.Locked,
             s.TwoFactor, s.Missing, s.TimedOut, s.Other];
         for (int i = 0; i < metrics.Length; i++)
@@ -218,13 +263,21 @@ internal sealed partial class DashboardForm
         }
         double ratio = s.Total == 0 ? 0 : (double)s.Completed / s.Total;
         progress.Value = (int)(ratio * progress.Maximum);
-        caption.Text = s.Total == 0 ? "尚未开始  ·  只显示本次模拟的统计" :
-            $"合成序号  ·  {s.Status}  ·  {ratio:P2}  ·  已返回 {s.Completed:N0} 行  ·  虚拟用时 {Duration(s.ElapsedMs)}";
+        caption.Text = s.Total == 0 ? (s.Status == "空闲" ? "尚未开始  ·  只显示本次模拟的统计" : s.Status) :
+            $"匿名模拟  ·  {s.Status}  ·  {ratio:P2}  ·  SQLite 已提交 {s.Completed:N0} 行  ·  虚拟用时 {Duration(s.ElapsedMs)}";
         stages.Text = $"模拟并发 {s.Active}/{s.Concurrency}    设备准备 {s.Preparing}    领取公共头 {s.Headers}    等待返回 {s.Waiting}    等待重试 {s.Backoff}";
         string eta = s.Rate > 0 && s.Status == "模拟中" ? Duration((long)(s.Remaining / s.Rate * 1000)) : "—";
         tail.Text = $"累计重试 {s.Retries:N0} 次    超时事件 {s.TimeoutEvents:N0} 次    最终超时 {s.TimedOut:N0} 行    预计剩余（虚拟） {eta}";
-        results.Text = $"当前任务结果    ·    最近 {latest.Length} 行";
-        rows = latest;
+        resources.Text = model is null ? "设备和 IP 仅为演示标签，不连接外部服务。" :
+            $"演示设备标签    预置 {model.FixtureLabels}    新建 {model.GeneratedLabels:N0}    退役 {model.RetiredLabels:N0}    ·    IP 和设备均为虚拟标签";
+        for (int i = 0; i < pages.Length; i++) pages[i] = model?.Recent(i) ?? [];
+        ShowPage();
+    }
+
+    private void ShowPage()
+    {
+        rows = pages[Math.Max(filter.SelectedIndex, 0)];
+        results.Text = $"当前任务结果    ·    最近 {rows.Length} 行";
         if (grid.RowCount != rows.Length) grid.RowCount = rows.Length;
         grid.Invalidate();
     }
