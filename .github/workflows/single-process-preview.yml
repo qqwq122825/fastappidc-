@@ -40,3 +40,35 @@ jobs:
           path: dist/SingleProcessPreview.exe
           if-no-files-found: error
           retention-days: 7
+
+  publish-preview:
+    if: >-
+      github.ref == 'refs/heads/feature/single-process-ui' &&
+      github.event.head_commit.message == 'release(preview): single-preview-0.2.0'
+    needs: preview
+    runs-on: windows-2022
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SingleProcessPreview-win-x64
+          path: dist
+      - name: Publish only the tested preview as a separate prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = "dist/SingleProcessPreview.exe"
+          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike '0.2.0*') { throw 'Incorrect preview version' }
+          $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
+          "$hash  SingleProcessPreview.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          $notes = @"
+          Windows x64 单文件独立演示。下载 SingleProcessPreview.exe，点击「本地 TXT 模拟」并生成演示样例。
+          仅读取 demo001----mock001 格式的合成数据。并发 1–20，每条随机等待 3–5 秒，结果为随机模拟，不连接任何登录服务。请勿使用真实账号或密码。
+          网页访问默认关闭，只能在受信局域网内切换示例视图。网页与离线 TXT 模拟窗口隔离。
+          SHA-256: $hash
+          "@
+          gh release create single-preview-0.2.0 $exe dist/SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "单进程本地模拟 0.2.0 · Windows x64" --notes "$notes"
+          if ($LASTEXITCODE -ne 0) { throw "Preview release failed" }
