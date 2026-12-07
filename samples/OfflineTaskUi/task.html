@@ -18,18 +18,19 @@ button,a.button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button.
 <label>公共头次数<input id="headers" type="number" min="1" max="1000" value="5"></label>
 <label>设备次数<input id="uses" type="number" min="1" max="1000" value="29"></label>
 <label>时钟档位<select id="speed"><option value="0">×1</option><option value="1">×100</option><option value="2">×10000</option><option value="3">×100000</option><option value="4">不限速</option></select></label></div>
+<label>前冲上限（留空为自动）<input id="windowLimit" type="number" min="1" max="65536" step="1"></label>
 <label><input id="prefetch" type="checkbox" checked> 自动预读</label></fieldset>
 <div class="actions"><button class="main" id="start">开始模拟</button><button id="pause" disabled>暂停</button><button id="cancel" disabled>终止</button></div>
 <p id="message" role="status" aria-live="polite"></p></section></aside>
-<div><section><h2>进度与结果</h2><dl><div><dt>状态</dt><dd id="phase">空闲</dd></div><div><dt>总数</dt><dd id="total">0</dd></div><div><dt>已交接</dt><dd id="handedOff">0</dd></div><div><dt>已提交</dt><dd id="committed">0</dd></div><div><dt>待提交</dt><dd id="pending">0</dd></div><div><dt>恢复位置</dt><dd id="checkpoint">0</dd></div></dl></section>
-<section><h2>当前任务结果</h2><div class="actions"><select id="filter" aria-label="结果分类"><option>全部</option><option>密码正确</option><option>密码错误</option><option>未激活</option><option>锁定</option><option>双重验证</option><option>不存在</option><option>超时</option><option>其他</option></select>
+<div><section><h2>进度与结果</h2><dl><div><dt>状态</dt><dd id="phase">空闲</dd></div><div><dt>总数</dt><dd id="total">0</dd></div><div><dt>已交接</dt><dd id="handedOff">0</dd></div><div><dt>已提交</dt><dd id="committed">0</dd></div><div><dt>待提交</dt><dd id="pending">0</dd></div><div><dt>恢复位置</dt><dd id="checkpoint">0</dd></div></dl><p id="telemetry" class="muted" hidden></p></section>
+<section><h2>当前任务结果</h2><div class="actions"><select id="filter" aria-label="结果分类"><option>全部</option><option>密码正确</option><option>密码错误</option><option>未激活</option><option>锁定</option><option>双重验证</option><option>不存在</option><option>超时</option><option>其他</option><option>解析成功未验证</option><option>空行</option><option>编码非法</option><option>超长行</option><option>已成功跳过</option></select>
 <button id="back" disabled>上一页</button><span id="page">第 1 页</span><button id="next" disabled>下一页</button><a id="export" class="button" hidden>导出</a></div>
 <div class="scroll"><table><thead><tr><th>行号</th><th>账号</th><th>密码</th><th>结果分类</th><th>耗时(ms)</th><th>超时次数</th><th>入口切换次数</th><th>尝试次数</th><th>设备用量(used/max)</th><th>原因文案</th></tr></thead><tbody id="rows"></tbody></table></div>
 <footer class="muted">每页最多显示 100 条，只读取当前任务。</footer></section></div></main>
 <script>
 'use strict';
 const $=s=>document.getElementById(s), base='/offline', phases=['准备中','就绪','运行中','已暂停','收尾中','已完成','已终止','故障'];
-let task=null, snap=null, page=0, serial=0, busy=false, refreshing=false, requested=false, rowsTotal=0, pageKey='';
+let task=null, snap=null, page=0, serial=0, busy=false, rowsTotal=0, pageKey='', snapshotController=null, pageController=null, suspended=false;
 const uuid=s=>typeof s==='string'&&/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(s);
 const nfmt=n=>Number(n).toLocaleString('zh-CN'), report=m=>{$('message').textContent=m};
 function buttons(){
@@ -46,26 +47,40 @@ async function http(path,opts){
 }
 const post=(path,body)=>http(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 async function action(fn){if(busy)return;busy=true;buttons();report('');try{await fn()}catch(e){report(e.message)}finally{busy=false;buttons()}}
-function resetRows(){pageKey='';rowsTotal=0;$('page').textContent='第 '+(page+1)+' 页';$('rows').replaceChildren();buttons()}
-function render(s){snap=s;$('phase').textContent=phases[s.phase]||'未知';for(const k of ['total','handedOff','committed','pending','checkpoint'])$(k).textContent=nfmt(s[k]);buttons()}
-async function refresh(knownSnapshot=null){
- if(!task)return;if(refreshing){requested=true;return}refreshing=true;
- const rev=serial,t=task,filter=$('filter').selectedIndex,p=page;
- try{const s=knownSnapshot??await http('/tasks/'+t);if(rev!==serial||t!==task)return;render(s);
- const key=[t,s.committed,filter,p].join('/');if(key===pageKey)return;
- const r=await http('/tasks/'+t+'/rows?category='+filter+'&page='+p+'&size=100');
- if(rev!==serial||t!==task||filter!==$('filter').selectedIndex||p!==page)return;
- const body=document.createDocumentFragment();for(const x of r.items){const tr=document.createElement('tr');for(const val of [x.number,x.account,x.password,x.outcome,x.elapsedMs,x.timeoutCount,x.entrySwitchCount,x.attemptCount,x.deviceUsage.used+'/'+x.deviceUsage.max,x.reason]){const cell=document.createElement('td');cell.textContent=String(val);tr.append(cell)}body.append(tr)}
+function resetRows(){pageController?.abort();pageKey='';rowsTotal=0;$('page').textContent='第 '+(page+1)+' 页';$('rows').replaceChildren();buttons()}
+function render(s){snap=s;$('phase').textContent=phases[s.phase]||'未知';for(const k of ['total','handedOff','committed','pending','checkpoint'])$(k).textContent=nfmt(s[k]);
+ const telemetry=[['devicePoolCount','设备池'],['entryPoolCount','入口池'],['inFlightCount','在飞'],['preparationRetryCount','准备重试']];
+ const el=$('telemetry');el.hidden=!telemetry.some(([k])=>s[k]!=null);el.textContent=el.hidden?'':telemetry.map(([k,label])=>label+' '+(s[k]==null?'—':nfmt(s[k]))).join('　');buttons()}
+function wantedPage(){return task&&snap?[task,snap.checkpoint,$('filter').selectedIndex,page].join('/'):''}
+async function readRows(){
+ const key=wantedPage();if(suspended||pageController||!key||key===pageKey)return;
+ const t=task,filter=$('filter').selectedIndex,p=page,controller=new AbortController();pageController=controller;
+ try{const r=await http('/tasks/'+t+'/rows?category='+filter+'&page='+p+'&size=100',{signal:controller.signal});
+ if(controller.signal.aborted||t!==task||filter!==$('filter').selectedIndex||p!==page)return;
+ const body=document.createDocumentFragment();for(const x of r.items){const tr=document.createElement('tr');for(const val of [x.number,x.account,x.password,x.outcome,x.elapsedMs,x.timeoutCount,x.entrySwitchCount,x.attemptCount,x.deviceUsage.used+'/'+x.deviceUsage.max,x.reason]){const cell=document.createElement('td');cell.textContent=val==null?'':String(val);tr.append(cell)}body.append(tr)}
  $('rows').replaceChildren(body);rowsTotal=r.total;$('page').textContent='第 '+(p+1)+' 页，共 '+nfmt(r.total)+' 条';pageKey=key;buttons()
- }catch(e){if(rev===serial)report(e.message)}finally{refreshing=false;if(requested){requested=false;void refresh()}}}
+ }catch(e){if(!controller.signal.aborted)report(e.message)}finally{pageController=null;
+ if(controller.signal.aborted||(pageKey===key&&wantedPage()!==key))void readRows()}
+}
+async function refresh(knownSnapshot=null){
+ if(!task||suspended)return;
+ if(knownSnapshot){render(knownSnapshot);void readRows();return}
+ if(snapshotController)return;
+ const t=task,rev=serial,controller=new AbortController();snapshotController=controller;
+ try{const s=await http('/tasks/'+t,{signal:controller.signal});
+ if(!controller.signal.aborted&&rev===serial&&t===task){render(s);void readRows()}
+ }catch(e){if(!controller.signal.aborted&&rev===serial)report(e.message)}finally{snapshotController=null;
+ if(t!==task)void refresh()}
+}
 $('upload').onclick=()=>action(async()=>{const f=$('file').files[0];if(!f)return;if(f.size>384*1024*1024)throw Error('文件过大');
  const src=await http('/sources',{method:'POST',headers:{'Content-Type':'text/plain; charset=utf-8'},body:f});$('source').value=src.sourceId;report('上传完成，点击开始模拟。')});
 $('start').onclick=()=>action(async()=>{const o={concurrency:+$('workers').value,timeoutSeconds:+$('timeout').value,retries:+$('retries').value,speed:+$('speed').value,autoPrefetch:$('prefetch').checked,headerUses:+$('headers').value,deviceUses:+$('uses').value};
- const h=await post('/tasks',{sourceId:$('source').value.trim(),options:o});if(!uuid(h.id))throw Error('任务句柄无效');task=h.id;history.replaceState(null,'',location.pathname+'#task='+task);snap=null;serial++;page=0;$('filter').selectedIndex=0;resetRows();$('phase').textContent='已受理';void refresh()});
-$('pause').onclick=()=>action(async()=>{const s=await post('/tasks/'+task+'/pause',{paused:snap?.phase!==3});serial++;render(s);void refresh()});
-$('cancel').onclick=()=>action(async()=>{const s=await post('/tasks/'+task+'/cancel',{});serial++;render(s);void refresh()});
-function move(p){page=p;serial++;resetRows();void refresh()}$('back').onclick=()=>move(Math.max(0,page-1));$('next').onclick=()=>move(page+1);$('filter').onchange=()=>move(0);
-$('source').oninput=buttons;$('file').onchange=()=>{$('source').value='';buttons()};buttons();setInterval(()=>{if(!document.hidden&&(!snap?.isClosed||!pageKey))void refresh()},1000);
+ const limit=$('windowLimit');if(limit.value!==''){if(!limit.checkValidity()||!Number.isInteger(limit.valueAsNumber))throw Error('前冲上限须为 1 到 65,536 的整数。');o.maxUnacknowledged=limit.valueAsNumber}
+ const h=await post('/tasks',{sourceId:$('source').value.trim(),options:o});if(!uuid(h.id))throw Error('任务句柄无效');snapshotController?.abort();task=h.id;history.replaceState(null,'',location.pathname+'#task='+task);snap=null;serial++;page=0;$('filter').selectedIndex=0;resetRows();$('phase').textContent='已受理';void refresh()});
+$('pause').onclick=()=>action(async()=>{const s=await post('/tasks/'+task+'/pause',{paused:snap?.phase!==3});serial++;void refresh(s)});
+$('cancel').onclick=()=>action(async()=>{const s=await post('/tasks/'+task+'/cancel',{});serial++;void refresh(s)});
+function move(p){page=p;resetRows();void readRows()}$('back').onclick=()=>move(Math.max(0,page-1));$('next').onclick=()=>move(page+1);$('filter').onchange=()=>move(0);
+$('source').oninput=buttons;$('file').onchange=()=>{$('source').value='';buttons()};buttons();setInterval(()=>{if(!document.hidden){if(snap?.isClosed)void readRows();else void refresh()}},1000);
 async function attachFromLink(){
  if(!location.hash)return;
  const id=location.hash.startsWith('#task=')?location.hash.slice(6):'';
@@ -77,6 +92,8 @@ async function attachFromLink(){
   task=s.id;serial++;page=0;$('filter').selectedIndex=0;resetRows();await refresh(s);
  })
 }
+window.addEventListener('pagehide',()=>{suspended=true;snapshotController?.abort();pageController?.abort()});
+window.addEventListener('pageshow',()=>{if(suspended){suspended=false;void refresh()}});
 window.addEventListener('hashchange',()=>location.reload());
 void attachFromLink();
 </script></body></html>

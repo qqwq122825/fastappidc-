@@ -104,16 +104,17 @@ public static class TaskWeb
             Results.Json(tasks.Cancel(Owner(ctx), id), Json));
         group.MapGet("/tasks/{id:guid}", (HttpContext ctx, Guid id) =>
             Results.Json(tasks.Snapshot(Owner(ctx), id), Json));
-        group.MapGet("/tasks/{id:guid}/rows", (HttpContext ctx, Guid id) =>
+        group.MapGet("/tasks/{id:guid}/rows", async (HttpContext ctx, Guid id) =>
         {
             var q = ctx.Request.Query;
-            if (!Integer(q,"category",0,0,8,out int cat) || !Integer(q,"page",0,0,int.MaxValue,out int page) ||
+            if (!Integer(q,"category",0,0,(int)ResultCategory.Skipped,out int cat) || !Integer(q,"page",0,0,int.MaxValue,out int page) ||
                 !Integer(q,"size",100,1,100,out int size)) return Results.BadRequest();
-            return Results.Json(tasks.Page(Owner(ctx), id, (ResultCategory)cat, page, size), Json);
+            var rows = await tasks.PageAsync(Owner(ctx), id, (ResultCategory)cat, page, size, ctx.RequestAborted);
+            return Results.Json(rows, Json);
         });
         group.MapGet("/tasks/{id:guid}/export", async (HttpContext ctx, Guid id) =>
         {
-            if (!Integer(ctx.Request.Query, "category", 0, 0, 8, out int cat)) return Results.BadRequest();
+            if (!Integer(ctx.Request.Query, "category", 0, 0, (int)ResultCategory.Skipped, out int cat)) return Results.BadRequest();
             Guid owner = Owner(ctx);
             // Verify ownership before setting attachment headers or writing any response bytes.
             _ = tasks.Snapshot(owner, id);
@@ -143,7 +144,7 @@ public static class TaskWeb
     }
     private static bool IsValid(SimulationOptions o) => o.Concurrency is >= 1 and <= 256 &&
         o.TimeoutSeconds is >= 1 and <= 6 && o.Retries is >= 0 and <= 3 && o.Speed is >= 0 and <= 4 &&
-        o.HeaderUses is >= 1 and <= 1000 && o.DeviceUses is >= 1 and <= 1000;
+        o.HeaderUses is >= 1 and <= 1000 && o.DeviceUses is >= 1 and <= 1000 && SimulationOptions.IsValidWindow(o.MaxUnacknowledged);
     private static bool Integer(IQueryCollection query, string key, int fallback, int min, int max, out int n)
     {
         n = fallback;

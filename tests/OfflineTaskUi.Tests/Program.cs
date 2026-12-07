@@ -59,6 +59,23 @@ internal static class Program
             fake.FinishDrain(PausedFixture.OwnerA, id);
             PumpUntil(() => stats.Text.Contains("已终止") && stats.Text.Contains("恢复前缀 2"), "desktop final checkpoint");
 
+            ResultCategory[] order = [ResultCategory.All, ResultCategory.Correct, ResultCategory.Incorrect, ResultCategory.Inactive,
+                ResultCategory.Locked, ResultCategory.TwoFactor, ResultCategory.Missing, ResultCategory.TimedOut, ResultCategory.Other,
+                ResultCategory.Parsed, ResultCategory.Empty, ResultCategory.InvalidUtf8, ResultCategory.TooLong, ResultCategory.Skipped];
+            var category = Find<ComboBox>("taskCategory");
+            Check(order.Select(x => (int)x).SequenceEqual(Enumerable.Range(0, 14)) && category.Items.Count == 14, "stable result category IDs and desktop filters");
+            Check(PausedFixture.Example.Reason == "其他" && PausedFixture.ImportRows[0].Row.Reason == "密码错误" &&
+                (new RowView(0, "", "", "未验证", 0, 0, 0, 0, new(0,0), "密码错误+raw")).Reason == "其他", "exact reason allowlist, no prefix matches");
+            var importRun = fake.OpenImportFixture(PausedFixture.OwnerA);
+            Check(panel.AttachTask(importRun), "attach synthetic import rows");
+            var stalled = fake.BlockNextPage(importRun, ResultCategory.Parsed);
+            category.SelectedIndex = (int)ResultCategory.Parsed;
+            PumpUntil(() => stalled.Started.Task.IsCompletedSuccessfully, "desktop query entered");
+            category.SelectedIndex = (int)ResultCategory.Empty;
+            PumpUntil(() => stalled.Cancelled.Task.IsCompletedSuccessfully && grid.RowCount == 1 &&
+                Equals(grid.Rows[0].Cells[3].Value, "空行"), "desktop filter cancels the old read and shows the new import page");
+            Check(panel.AttachTask(id), "restore original desktop task");
+
             // No DoEvents or WindowsFormsSynchronizationContext continuation may be required
             // for a real HTTP start, pause, cancel, page, or export. Wait on a non-pumping event.
             bool pumpRan = false;
@@ -78,7 +95,7 @@ internal static class Program
             Check(!pumpRan, "desktop pump should stay suspended for the entire HTTP test");
             Application.DoEvents();
             Check(pumpRan, "sentinel posted to real desktop window");
-            Console.WriteLine("offline_facade_ui=1 web_without_ui_pump=1 prepare_handle=1 owner_isolation=1 row_view_fields=10 drain_checkpoint=1");
+            Console.WriteLine("offline_facade_ui=1 web_without_ui_pump=1 prepare_handle=1 owner_isolation=1 row_view_fields=10 drain_checkpoint=1 parse_filters=13 cancellable_page=1 fixed_reason_allowlist=1");
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

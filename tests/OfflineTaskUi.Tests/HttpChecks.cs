@@ -55,13 +55,13 @@ internal static class HttpChecks
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var client = new HttpClient { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(6) };
             async Task<HttpResponseMessage> Send(HttpMethod method, string url, string session = "alpha", object? payload = null,
-                bool sendOrigin = true)
+                bool sendOrigin = true, CancellationToken ct = default)
             {
                 using var req = new HttpRequestMessage(method, url);
                 req.Headers.TryAddWithoutValidation("X-Fixture-Session", session);
                 if (method != HttpMethod.Get && sendOrigin) req.Headers.TryAddWithoutValidation("Origin", address);
                 if (payload is not null) req.Content = new StringContent(JsonSerializer.Serialize(payload, JsonSerializerOptions.Web), Encoding.UTF8, "application/json");
-                return await client.SendAsync(req);
+                return await client.SendAsync(req, ct);
             }
             async Task<JsonElement> Json(HttpMethod verb, string path, object? payload = null, HttpStatusCode expected = HttpStatusCode.OK)
             {
@@ -88,14 +88,18 @@ internal static class HttpChecks
             using var uploaded = await client.SendAsync(upload);
             Program.Check(uploaded.StatusCode == HttpStatusCode.Created, "owner-scoped synthetic upload");
             Guid source = (await Body(uploaded)).GetProperty("sourceId").GetGuid();
-            var cmd = new { sourceId = source, options = new SimulationOptions() };
+            var cmd = new { sourceId = source, options = new SimulationOptions { MaxUnacknowledged = 64 } };
+            foreach (int badWindow in new[] { 0, -1, SimulationOptions.MaximumWindow + 1 })
+                using (var invalid = await Send(HttpMethod.Post, basePath, payload: new {
+                    sourceId = source, options = new SimulationOptions { MaxUnacknowledged = badWindow } }))
+                    Program.Check(invalid.StatusCode == HttpStatusCode.BadRequest, "window range rejected by HTTP facade");
             using (var noOrigin = await Send(HttpMethod.Post, basePath, payload: cmd, sendOrigin: false))
                 Program.Check(noOrigin.StatusCode == HttpStatusCode.Forbidden, "cross-origin mutation denied");
             using (var foreign = await Send(HttpMethod.Post, basePath, "beta", cmd))
                 Program.Check(foreign.StatusCode == HttpStatusCode.NotFound, "foreign sources cannot create runs");
             var start = await Json(HttpMethod.Post, basePath, cmd, HttpStatusCode.Accepted);
             var id = start.GetProperty("id").GetGuid();
-            Program.Check(id != Guid.Empty && id != source, "fresh handle during preparation");
+            Program.Check(id != Guid.Empty && id != source && fake.LastWindow == 64, "fresh handle and bounded window during preparation");
             string path = basePath + "/" + id;
             var preparing = await Json(HttpMethod.Get, path);
             Program.Check(preparing.GetProperty("phase").GetInt32() == (int)TaskPhase.Preparing &&
@@ -115,12 +119,41 @@ internal static class HttpChecks
             string[] fields = ["number", "account", "password", "outcome", "elapsedMs", "timeoutCount", "entrySwitchCount", "attemptCount", "deviceUsage", "reason"];
             var keys = row.EnumerateObject().Select(p => p.Name).ToArray();
             Program.Check(keys.Length == 10 && keys.ToHashSet().SetEquals(fields), "exact ten RowView keys");
-            Program.Check(row.GetProperty("reason").GetString() == "模拟未知结果" && !row.GetRawText().Contains("raw-diagnostic"), "only fixed reason text is exposed");
+            Program.Check(row.GetProperty("reason").GetString() == "其他" && !row.GetRawText().Contains("raw-diagnostic"), "only fixed reason text is exposed");
             var usage = row.GetProperty("deviceUsage");
             var usageKeys = usage.EnumerateObject().Select(x => x.Name).ToArray();
             Program.Check(usageKeys.Length == 2 && usageKeys.ToHashSet().SetEquals(["used", "max"]) &&
                 usage.GetProperty("max").GetInt32() == 4 && row.GetProperty("account").GetString() == "demo0001", "nested deviceUsage and labels");
 
+            Guid import = fake.OpenImportFixture(own);
+            string imports = basePath + "/" + import;
+            foreach (var (cat, fixtureRow) in PausedFixture.ImportRows)
+            {
+                var response = await Json(HttpMethod.Get, imports + "/rows?category=" + (int)cat);
+                var r = response.GetProperty("items").EnumerateArray().Single();
+                Program.Check(r.GetProperty("number").GetInt32() == fixtureRow.Number &&
+                    r.GetProperty("outcome").GetString() == fixtureRow.Outcome && r.GetProperty("reason").GetString() == fixtureRow.Outcome,
+                    "fixed business reason and category " + cat);
+            }
+            using (var invalidCategory = await Send(HttpMethod.Get, imports + "/rows?category=14"))
+                Program.Check(invalidCategory.StatusCode == HttpStatusCode.BadRequest, "category after Skipped rejected");
+            using (var importedExport = await Send(HttpMethod.Get, imports + "/export?category=13"))
+                Program.Check(importedExport.StatusCode == HttpStatusCode.OK && fake.LastExport == ResultCategory.Skipped, "import category forwarded by export route");
+
+            var blocked = fake.BlockNextPage(import, ResultCategory.Parsed);
+            using (var cancelRead = new CancellationTokenSource())
+            {
+                var waiting = Send(HttpMethod.Get, imports + "/rows?category=9", ct: cancelRead.Token);
+                await blocked.Started.Task.WaitAsync(TimeSpan.FromSeconds(4));
+                var during = await Json(HttpMethod.Get, imports);
+                Program.Check(during.GetProperty("devicePoolCount").GetInt32() == 0 && during.GetProperty("entryPoolCount").GetInt32() == 2 &&
+                    during.GetProperty("inFlightCount").GetInt32() == 0 && during.GetProperty("preparationRetryCount").GetInt64() == 5,
+                    "authenticated snapshot completed while a row query was pending");
+                cancelRead.Cancel();
+                try { using var unexpected = await waiting; throw new InvalidOperationException("cancelled request completed normally"); }
+                catch (OperationCanceledException) when (cancelRead.IsCancellationRequested) { }
+                await blocked.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            }
             var drain = await Json(HttpMethod.Post, path + "/cancel");
             Program.Check(drain.GetProperty("phase").GetInt32() == (int)TaskPhase.Draining &&
                 drain.GetProperty("handedOff").GetInt64() == 2 && drain.GetProperty("committed").GetInt64() == 1 &&

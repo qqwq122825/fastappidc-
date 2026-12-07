@@ -32,7 +32,7 @@ internal sealed class TaskRowPages
     private RowView Project(SimulatedResult row)
     {
         string reason = row.Final503 ? "模拟 503 服务不可用"
-            : row.FinalIngressFault ? "模拟入口故障（无响应）" : "";
+            : row.FinalIngressFault ? "模拟入口故障（无响应）" : row.Reason;
         // Attempts reuse the same slot/entry. An ingress fault does not count as a switch.
         return new RowView(row.Number, labels?.Account(row.Number) ?? $"demo{row.Number:D8}",
             labels?.Password(row.Number) ?? $"mock{row.Number:D8}", row.Outcome, row.ElapsedMs,

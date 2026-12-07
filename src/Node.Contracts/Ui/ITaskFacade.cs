@@ -24,8 +24,12 @@ public interface ITaskFacade
     Snapshot Cancel(Guid owner, Guid id);
 
     // Zero-based page; size 1..100. Pages use ascending input line within the committed prefix;
-    // total counts the matching committed rows, not the in-memory preview capacity.
-    PagedRows Page(Guid owner, Guid id, ResultCategory category, int page, int size);
+    // Within one call, read both the filtered total and rows from the same committed prefix.
+    // A subsequent page request may see newer commits. Never block the caller on disk I/O;
+    // if the provider only supports synchronous SQLite reads, schedule them off the UI thread.
+    // Honor cancellation during the read and release cursors/read transactions promptly.
+    Task<PagedRows> PageAsync(Guid owner, Guid id, ResultCategory category, int page, int size,
+        CancellationToken ct = default);
 
     // Return logical rows written, report rows, respect cancellation and leave the caller's stream
     // open on all paths. All exports ZIP, each individual outcome exports UTF-8 TXT.

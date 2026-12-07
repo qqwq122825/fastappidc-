@@ -20,9 +20,10 @@ public sealed class TaskPanel : UserControl
         notice = Label("taskNotice", "");
     private readonly NumericUpDown concurrency = Number("taskConcurrency", 1, 256, 3),
         timeout = Number("taskTimeout", 1, 6, 5), retries = Number("taskRetries", 0, 3, 1),
-        headerUses = Number("taskHeaderUses", 1, 1000, 5), deviceUses = Number("taskDeviceUses", 1, 1000, 29);
+        headerUses = Number("taskHeaderUses", 1, 1000, 5), deviceUses = Number("taskDeviceUses", 1, 1000, 29),
+        window = Number("taskWindow", 0, SimulationOptions.MaximumWindow, 0);
     private readonly ComboBox category = List("taskCategory",
-        ["全部结果", "密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"]);
+        Enum.GetValues<ResultCategory>().Select(ResultCategories.Label).ToArray());
     private readonly DataGridView grid = new()
     {
         Name = "taskRows", Dock = DockStyle.Fill, ReadOnly = true, VirtualMode = true,
@@ -32,11 +33,13 @@ public sealed class TaskPanel : UserControl
     private string? path;
     private Guid? task;
     private Snapshot? snapshot;
-    private (Guid Task, ResultCategory Category, int Page, long Committed)? loaded;
+    private (Guid Task, ResultCategory Category, int Page, long Checkpoint)? loaded;
     private int page;
     private long viewGeneration;
     private long matching;
-    private bool reading, closed;
+    private bool closed;
+    private CancellationTokenSource? pageRead;
+    private Task pageCancellation = Task.CompletedTask;
     private CancellationTokenSource? exporting;
     private long exportCount;
 
@@ -52,7 +55,7 @@ public sealed class TaskPanel : UserControl
         for (int i = 0; i < 6; i++) layout.RowStyles.Add(new RowStyle(i == 4 ? SizeType.Percent : SizeType.AutoSize, i == 4 ? 100 : 0));
         layout.Controls.Add(Bar(choose, file, start, pause, stop), 0, 0);
         layout.Controls.Add(Bar(Label("", "并发"), concurrency, Label("", "超时(秒)"), timeout, Label("", "重试"), retries,
-            Label("", "公共头次数"), headerUses, Label("", "设备次数"), deviceUses), 0, 1);
+            Label("", "公共头次数"), headerUses, Label("", "设备次数"), deviceUses, Label("", "前冲上限(0=自动)"), window), 0, 1);
         layout.Controls.Add(totals, 0, 2);
         layout.Controls.Add(Bar(category, previous, pageInfo, next, export), 0, 3);
         layout.Controls.Add(grid, 0, 4);
@@ -146,7 +149,8 @@ public sealed class TaskPanel : UserControl
         try
         {
             var options = new SimulationOptions((int)concurrency.Value, (int)timeout.Value, (int)retries.Value,
-                HeaderUses: (int)headerUses.Value, DeviceUses: (int)deviceUses.Value);
+                HeaderUses: (int)headerUses.Value, DeviceUses: (int)deviceUses.Value)
+                { MaxUnacknowledged = window.Value == 0 ? null : (int)window.Value };
             sourceId = facade.StartLocal(owner, path, prepareOnly: true).Id;
             task = facade.StartSimulation(owner, sourceId.Value, options).Id;
             sourceId = null; // the run now owns its preparation
@@ -180,7 +184,13 @@ public sealed class TaskPanel : UserControl
     {
         if (closed || s.Id != task) return;
         snapshot = s;
-        totals.Text = $"{PhaseName(s.Phase)}　总数 {s.Total:N0}　已交接 {s.HandedOff:N0}　已提交 {s.Committed:N0}　待提交 {s.Pending:N0}　恢复前缀 {s.Checkpoint:N0}";
+        string summary = $"{PhaseName(s.Phase)}　总数 {s.Total:N0}　已交接 {s.HandedOff:N0}　已提交 {s.Committed:N0}　待提交 {s.Pending:N0}　恢复前缀 {s.Checkpoint:N0}";
+        if (s.DevicePoolCount.HasValue || s.EntryPoolCount.HasValue || s.InFlightCount.HasValue || s.PreparationRetryCount.HasValue)
+        {
+            static string N(long? value) => value?.ToString("N0") ?? "—";
+            summary += $"　设备池 {N(s.DevicePoolCount)}　入口池 {N(s.EntryPoolCount)}　在飞 {N(s.InFlightCount)}　准备重试 {N(s.PreparationRetryCount)}";
+        }
+        if (totals.Text != summary) totals.Text = summary;
         UpdateButtons();
         _ = ReadPageAsync();
     }
@@ -191,28 +201,48 @@ public sealed class TaskPanel : UserControl
 
     private void ChangePage(int value)
     {
-        viewGeneration++; page = value; matching = 0; loaded = null;
+        viewGeneration++; CancelPageRead(); page = value; matching = 0; loaded = null;
         SetRows([]); pageInfo.Text = $"第 {(long)page + 1} 页"; UpdateButtons();
         _ = ReadPageAsync();
     }
+    // A new view invalidates the old read. The timer never cancels a read of the current page.
+    private void CancelPageRead()
+    {
+        if (pageRead is { IsCancellationRequested: false } pending) pageCancellation = pending.CancelAsync();
+    }
+
     private async Task ReadPageAsync()
     {
-        if (reading || closed || !IsHandleCreated || task is not Guid id || snapshot == null) return;
-        var wanted = (Task: id, Category: Filter, Page: page, Committed: snapshot.Committed);
+        if (pageRead != null || closed || !IsHandleCreated || task is not Guid id || snapshot == null) return;
+        var wanted = (Task: id, Category: Filter, Page: page, Checkpoint: snapshot.Checkpoint);
         if (loaded == wanted) return;
         long generation = viewGeneration;
-        reading = true;
+        using var cts = new CancellationTokenSource();
+        pageRead = cts;
+        pageCancellation = Task.CompletedTask;
         try
         {
-            var result = await Task.Run(() => facade.Page(owner, id, wanted.Category, wanted.Page, PageSize));
+            var result = await facade.PageAsync(owner, id, wanted.Category, wanted.Page, PageSize, cts.Token);
             if (closed || !IsHandleCreated || generation != viewGeneration || task != id || page != wanted.Page || Filter != wanted.Category) return;
             matching = result.Total;
             SetRows(result.Items);
             pageInfo.Text = $"第 {(long)page + 1} 页　共 {matching:N0} 行";
             loaded = wanted;
         }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         catch (Exception e) when (Recoverable(e)) { if (!closed && generation == viewGeneration) notice.Text = "结果页读取失败，将在下次刷新时重试。"; }
-        finally { reading = false; if (!closed) UpdateButtons(); }
+        finally
+        {
+            try { await pageCancellation; }
+            catch (Exception e) when (Recoverable(e)) { if (!closed) notice.Text = "上一页未能正常取消。"; }
+            pageRead = null;
+            if (!closed)
+            {
+                UpdateButtons();
+                // Keep only one query in flight; skip intermediate filters after rapid changes.
+                if (generation != viewGeneration) _ = ReadPageAsync();
+            }
+        }
     }
     private void SetRows(ImmutableArray<RowView> value)
     {
@@ -222,7 +252,7 @@ public sealed class TaskPanel : UserControl
     }
     private void UpdateButtons()
     {
-        choose.Enabled = concurrency.Enabled = timeout.Enabled = retries.Enabled = headerUses.Enabled = deviceUses.Enabled = CanChoose;
+        choose.Enabled = concurrency.Enabled = timeout.Enabled = retries.Enabled = headerUses.Enabled = deviceUses.Enabled = window.Enabled = CanChoose;
         start.Enabled = CanChoose && path != null;
         pause.Enabled = snapshot?.Phase is TaskPhase.Running or TaskPhase.Paused;
         pause.Text = snapshot?.Phase == TaskPhase.Paused ? "继续" : "暂停";
@@ -268,10 +298,10 @@ public sealed class TaskPanel : UserControl
     }
     private static bool Recoverable(Exception e) => e is not OutOfMemoryException and not AccessViolationException;
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); if (!closed) timer.Start(); }
-    protected override void OnHandleDestroyed(EventArgs e) { if (!closed) timer.Stop(); base.OnHandleDestroyed(e); }
+    protected override void OnHandleDestroyed(EventArgs e) { if (!closed) { timer.Stop(); viewGeneration++; CancelPageRead(); } base.OnHandleDestroyed(e); }
     protected override void Dispose(bool disposing)
     {
-        if (disposing && !closed) { closed = true; timer.Stop(); timer.Dispose(); exporting?.Cancel(); }
+        if (disposing && !closed) { closed = true; timer.Stop(); timer.Dispose(); CancelPageRead(); exporting?.Cancel(); }
         base.Dispose(disposing);
     }
 }
