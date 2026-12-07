@@ -118,12 +118,15 @@ function Wait-Stage($Proc,[string]$Name,[scriptblock]$Predicate,[int]$Seconds=35
     } while ($timer.Elapsed.TotalSeconds -lt $Seconds)
     throw "Timeout at $Name for the fixture process."
 }
-function Read-Trace([string]$Path) {
+function Read-SharedText([string]$Path) {
     $file=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
     try {
         $reader=[IO.StreamReader]::new($file)
-        try { $s=$reader.ReadToEnd() } finally { $reader.Dispose() }
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
     } finally { $file.Dispose() }
+}
+function Read-Trace([string]$Path) {
+    $s=Read-SharedText $Path
     $end=$s.LastIndexOf([char]10)
     if ($end -ge 0) {
         foreach ($line in $s.Substring(0,$end).Split([char]10)) {
@@ -195,6 +198,14 @@ try {
             return @($rows | Where-Object { $_.type -eq 'sample' -and $_.returned -eq $count -and $_.committed -eq $count }).Length -gt 0
         } 10
     }
+    foreach ($task in @(@($one,$rootA,2),@($two,$second,3))) {
+        $proc,$storage,$count=$task
+        $run=Join-Path $storage 'logs/run.log'
+        $null=Wait-Stage $proc 'runtime log for this exact task' {
+            (Test-Path -LiteralPath $run -PathType Leaf) -and
+                (Read-SharedText $run).Contains(" Completed total=$count completed=$count ")
+        } 8
+    }
     $one.Kill($false)
     if (!$one.WaitForExit(5000)) { throw 'First instance did not exit.' }
     $before=@(Read-Trace $trace2).Length
@@ -209,7 +220,7 @@ try {
     if ((Test-Path -LiteralPath (Join-Path $work $stemA)) -or (Test-Path -LiteralPath (Join-Path $work $stemB))) {
         throw 'A storage directory was derived from the working directory.'
     }
-    Write-Output 'portable_multi_process_ok=1 portable_simultaneous_processes=3 portable_real_gui_task_dbs=2 portable_renamed_exes=2 portable_root_reuse=1 portable_trace_pids=4'
+    Write-Output 'portable_multi_process_ok=1 portable_simultaneous_processes=3 portable_real_gui_task_dbs=2 portable_run_logs=2 portable_renamed_exes=2 portable_root_reuse=1 portable_trace_pids=4'
 } finally {
     # Only processes started by this isolated fixture and the private root it created.
     foreach ($p in $children) { try { if (!$p.HasExited) {$p.Kill($false);$null=$p.WaitForExit(5000)} } finally {$p.Dispose()} }

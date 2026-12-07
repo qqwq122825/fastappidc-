@@ -64,7 +64,8 @@ internal static class PortableSqliteChecks
                     var next = await Task.Run(() => WriteDatabase(secondary.TasksPath, 4, 8));
                     if (!Matches(next, expectedA2, 4, 8) || next == files[1]) return stage;
                 }
-                if (!saved.SequenceEqual(await File.ReadAllBytesAsync(files[0])) ||
+                var afterSecond = await File.ReadAllBytesAsync(files[0]);
+                if (!saved.AsSpan().SequenceEqual(afterSecond) ||
                     Directory.EnumerateFiles(expectedA, "*.db").Count() != 1 ||
                     Directory.EnumerateFiles(expectedA2, "*.db").Count() != 2 ||
                     Directory.EnumerateFiles(expectedB, "*.db").Count() != 1) return stage;
@@ -86,7 +87,8 @@ internal static class PortableSqliteChecks
                 window.Close();
             }
             stage = 934;
-            if (!saved.SequenceEqual(await File.ReadAllBytesAsync(files[0])) ||
+            var afterRestart = await File.ReadAllBytesAsync(files[0]);
+            if (!saved.AsSpan().SequenceEqual(afterRestart) ||
                 !Matches(files[0], expectedA, 2, 1) || !Matches(files[1], expectedA2, 5, 3) ||
                 !Matches(files[2], expectedB, 3, 6)) return stage;
             return 0;
