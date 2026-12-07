@@ -16,7 +16,10 @@ internal static class Program
             using var preview = new PreviewForm();
             preview.CreateControl();
             if (PreviewState.Current.State != "idle") return 9;
-            return Task.Run(PreviewSelfTest.RunAsync).GetAwaiter().GetResult();
+            int ui = LocalDemoUiTest.Run();
+            if (ui != 0) return ui;
+            int local = Task.Run(LocalDemoTests.RunAsync).GetAwaiter().GetResult();
+            return local != 0 ? local : Task.Run(PreviewSelfTest.RunAsync).GetAwaiter().GetResult();
         }
 
         using var form = new PreviewForm();
@@ -45,6 +48,7 @@ internal sealed class PreviewForm : Form
     private readonly Label note = TextLabel(Muted);
     private readonly System.Windows.Forms.Timer refresh = new() { Interval = 200 };
     private Screen? selected;
+    private LocalDemoForm? localDemo;
 
     public PreviewForm()
     {
@@ -62,9 +66,25 @@ internal sealed class PreviewForm : Form
         Controls.Add(layout);
         var banner = Columns(3);
         banner.Controls.Add(TextLabel(Ink, "本次会话", title), 0, 0);
-        var badge = TextLabel(Teal, "独立演示 · 合成文档");
-        badge.TextAlign = ContentAlignment.MiddleCenter;
-        banner.Controls.Add(badge, 1, 0);
+        var simulator = new Button
+        {
+            Text = "本地 TXT 模拟", Anchor = AnchorStyles.Right, Size = new Size(158, 36),
+            BackColor = Teal, ForeColor = Color.White, FlatStyle = FlatStyle.Flat,
+            Margin = Padding.Empty, UseVisualStyleBackColor = false, Cursor = Cursors.Hand
+        };
+        simulator.FlatAppearance.BorderSize = 0;
+        simulator.Click += (_, _) =>
+        {
+            if (localDemo is { IsDisposed: false })
+            {
+                if (localDemo.WindowState == FormWindowState.Minimized) localDemo.WindowState = FormWindowState.Normal;
+                localDemo.Activate();
+                return;
+            }
+            localDemo = new LocalDemoForm();
+            localDemo.Show(this);
+        };
+        banner.Controls.Add(simulator, 1, 0);
         var web = new Button
         {
             Text = "网页访问…", Anchor = AnchorStyles.Right, Size = new Size(128, 36),
@@ -156,7 +176,7 @@ internal sealed class PreviewForm : Form
         var view = screen switch
         {
             Screen.Idle => ("本次会话   /   空闲", "尚未选择文档",
-                "本次会话没有活动。可切换到“历史记录”查看独立示例。",
+                "点“本地 TXT 模拟”打开离线演示。网页只同步本窗口的示例视图。",
                 "0", "0", "0", "每次打开均从空闲页开始。", Teal),
             Screen.Progress => ("本次会话   /   示例进度", "文档整理示例",
                 "静态示例展示一组文档的整理进度，数字不会自动变化。",
