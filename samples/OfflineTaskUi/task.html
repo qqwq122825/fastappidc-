@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>单进程离线任务</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#1c2934;font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+header{background:white;border-bottom:1px solid #dce2e6;padding:16px max(18px,4vw);display:flex;gap:1rem;align-items:center}h1,h2{margin:0}h1{font-size:21px}h2{font-size:18px;margin-bottom:14px}
+main{margin:22px auto;padding:0 18px;max-width:1500px;display:grid;grid-template-columns:minmax(250px,315px) minmax(0,1fr);gap:16px;align-items:start}
+section{padding:19px;background:white;border:1px solid #dce2e6;border-radius:12px;min-width:0}section+section{margin-top:14px}
+small,.muted{color:#546575}fieldset{border:0;padding:0;margin:0}label{display:block;margin:8px 0}input,button,select,a.button{font:inherit;padding:7px;border:1px solid #a8b4be;border-radius:6px;background:white;color:inherit;max-width:100%}input:not([type=checkbox]),select{width:100%}
+button,a.button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button.main{background:#11695d;color:white;border-color:#11695d}.actions{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}.pair{display:grid;grid-template-columns:1fr 1fr;gap:7px}dl{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:10px}dt{color:#546575}dd{margin:0;font-size:22px;font-weight:650}table{border-collapse:collapse;min-width:830px;width:100%;font-size:14px}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid #dce2e6}th{white-space:nowrap;background:#f4f6f8}.scroll{overflow:auto}footer{margin:8px 0}#message{min-height:1.5em;overflow-wrap:anywhere}a.button{text-decoration:none}#file{padding:10px;border-style:dashed}#page{align-self:center}#filter{width:auto}
+@media(max-width:760px){main{grid-template-columns:1fr;padding:0 10px;margin-top:10px}section{padding:13px}}
+</style></head><body><header><h1>单进程任务控制台</h1><small>离线模拟</small></header><main>
+<aside><section><h2>任务设置</h2><fieldset id="settings"><label>合成数据 TXT<input id="file" type="file" accept=".txt,text/plain"></label>
+<div class="actions"><button id="upload">上传 TXT</button></div>
+<label>已准备的数据源 ID<input id="source" placeholder="上传后自动填写，也可粘贴数据源 ID" autocomplete="off" spellcheck="false"></label>
+<div class="pair"><label>并发数<input id="workers" type="number" min="1" max="256" value="3"></label>
+<label>超时（秒）<input id="timeout" type="number" min="1" max="6" value="5"></label>
+<label>最多重试<input id="retries" type="number" min="0" max="3" value="1"></label>
+<label>公共头次数<input id="headers" type="number" min="1" max="1000" value="5"></label>
+<label>设备次数<input id="uses" type="number" min="1" max="1000" value="29"></label>
+<label>时钟档位<select id="speed"><option value="0">×1</option><option value="1">×100</option><option value="2">×10000</option><option value="3">×100000</option><option value="4">不限速</option></select></label></div>
+<label><input id="prefetch" type="checkbox" checked> 自动预读</label></fieldset>
+<div class="actions"><button class="main" id="start">开始模拟</button><button id="pause" disabled>暂停</button><button id="cancel" disabled>终止</button></div>
+<p id="message" role="status" aria-live="polite"></p></section></aside>
+<div><section><h2>进度与结果</h2><dl><div><dt>状态</dt><dd id="phase">空闲</dd></div><div><dt>总数</dt><dd id="total">0</dd></div><div><dt>已交接</dt><dd id="handedOff">0</dd></div><div><dt>已提交</dt><dd id="committed">0</dd></div><div><dt>待提交</dt><dd id="pending">0</dd></div><div><dt>恢复位置</dt><dd id="checkpoint">0</dd></div></dl></section>
+<section><h2>当前任务结果</h2><div class="actions"><select id="filter" aria-label="结果分类"><option>全部</option><option>密码正确</option><option>密码错误</option><option>未激活</option><option>锁定</option><option>双重验证</option><option>不存在</option><option>超时</option><option>其他</option></select>
+<button id="back" disabled>上一页</button><span id="page">第 1 页</span><button id="next" disabled>下一页</button><a id="export" class="button" hidden>导出</a></div>
+<div class="scroll"><table><thead><tr><th>行号</th><th>账号</th><th>密码</th><th>结果分类</th><th>耗时(ms)</th><th>超时次数</th><th>入口切换次数</th><th>尝试次数</th><th>设备用量(used/max)</th><th>原因文案</th></tr></thead><tbody id="rows"></tbody></table></div>
+<footer class="muted">每页最多显示 100 条，只读取当前任务。</footer></section></div></main>
+<script>
+'use strict';
+const $=s=>document.getElementById(s), base='/offline', phases=['准备中','就绪','运行中','已暂停','收尾中','已完成','已终止','故障'];
+let task=null, snap=null, page=0, serial=0, busy=false, refreshing=false, requested=false, rowsTotal=0, pageKey='';
+const uuid=s=>typeof s==='string'&&/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(s);
+const nfmt=n=>Number(n).toLocaleString('zh-CN'), report=m=>{$('message').textContent=m};
+function buttons(){
+ const active=!!(task&&(!snap||!snap.isClosed));$('settings').disabled=busy||active;
+ $('start').disabled=busy||active||!uuid($('source').value.trim());$('upload').disabled=busy||active||!$('file').files.length;
+ $('pause').disabled=busy||!snap||![2,3].includes(snap.phase);$('pause').textContent=snap?.phase===3?'继续':'暂停';
+ $('cancel').disabled=busy||!active||snap?.phase===4;
+ $('back').disabled=!task||page<=0;$('next').disabled=!task||(page+1)*100>=rowsTotal;
+ $('export').hidden=!task||!snap?.isClosed;if(!$('export').hidden)$('export').href=base+'/tasks/'+task+'/export?category='+$('filter').selectedIndex;
+}
+async function http(path,opts){
+ const r=await fetch(base+path,{cache:'no-store',credentials:'same-origin',...opts});
+ if(!r.ok){const why={400:'参数或合成文件格式有误',401:'会话已过期，请在宿主重新登录',403:'来源未获授权',404:'找不到当前任务或数据源',409:'任务状态已变化',413:'文件过大',501:'本宿主未提供上传，请填写已准备的数据源 ID'};throw Error(why[r.status]||('请求失败（'+r.status+'）'))} return r.json()
+}
+const post=(path,body)=>http(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+async function action(fn){if(busy)return;busy=true;buttons();report('');try{await fn()}catch(e){report(e.message)}finally{busy=false;buttons()}}
+function resetRows(){pageKey='';rowsTotal=0;$('page').textContent='第 '+(page+1)+' 页';$('rows').replaceChildren();buttons()}
+function render(s){snap=s;$('phase').textContent=phases[s.phase]||'未知';for(const k of ['total','handedOff','committed','pending','checkpoint'])$(k).textContent=nfmt(s[k]);buttons()}
+async function refresh(knownSnapshot=null){
+ if(!task)return;if(refreshing){requested=true;return}refreshing=true;
+ const rev=serial,t=task,filter=$('filter').selectedIndex,p=page;
+ try{const s=knownSnapshot??await http('/tasks/'+t);if(rev!==serial||t!==task)return;render(s);
+ const key=[t,s.committed,filter,p].join('/');if(key===pageKey)return;
+ const r=await http('/tasks/'+t+'/rows?category='+filter+'&page='+p+'&size=100');
+ if(rev!==serial||t!==task||filter!==$('filter').selectedIndex||p!==page)return;
+ const body=document.createDocumentFragment();for(const x of r.items){const tr=document.createElement('tr');for(const val of [x.number,x.account,x.password,x.outcome,x.elapsedMs,x.timeoutCount,x.entrySwitchCount,x.attemptCount,x.deviceUsage.used+'/'+x.deviceUsage.max,x.reason]){const cell=document.createElement('td');cell.textContent=String(val);tr.append(cell)}body.append(tr)}
+ $('rows').replaceChildren(body);rowsTotal=r.total;$('page').textContent='第 '+(p+1)+' 页，共 '+nfmt(r.total)+' 条';pageKey=key;buttons()
+ }catch(e){if(rev===serial)report(e.message)}finally{refreshing=false;if(requested){requested=false;void refresh()}}}
+$('upload').onclick=()=>action(async()=>{const f=$('file').files[0];if(!f)return;if(f.size>384*1024*1024)throw Error('文件过大');
+ const src=await http('/sources',{method:'POST',headers:{'Content-Type':'text/plain; charset=utf-8'},body:f});$('source').value=src.sourceId;report('上传完成，点击开始模拟。')});
+$('start').onclick=()=>action(async()=>{const o={concurrency:+$('workers').value,timeoutSeconds:+$('timeout').value,retries:+$('retries').value,speed:+$('speed').value,autoPrefetch:$('prefetch').checked,headerUses:+$('headers').value,deviceUses:+$('uses').value};
+ const h=await post('/tasks',{sourceId:$('source').value.trim(),options:o});if(!uuid(h.id))throw Error('任务句柄无效');task=h.id;history.replaceState(null,'',location.pathname+'#task='+task);snap=null;serial++;page=0;$('filter').selectedIndex=0;resetRows();$('phase').textContent='已受理';void refresh()});
+$('pause').onclick=()=>action(async()=>{const s=await post('/tasks/'+task+'/pause',{paused:snap?.phase!==3});serial++;render(s);void refresh()});
+$('cancel').onclick=()=>action(async()=>{const s=await post('/tasks/'+task+'/cancel',{});serial++;render(s);void refresh()});
+function move(p){page=p;serial++;resetRows();void refresh()}$('back').onclick=()=>move(Math.max(0,page-1));$('next').onclick=()=>move(page+1);$('filter').onchange=()=>move(0);
+$('source').oninput=buttons;$('file').onchange=()=>{$('source').value='';buttons()};buttons();setInterval(()=>{if(!document.hidden&&(!snap?.isClosed||!pageKey))void refresh()},1000);
+async function attachFromLink(){
+ if(!location.hash)return;
+ const id=location.hash.startsWith('#task=')?location.hash.slice(6):'';
+ if(!uuid(id)){report('任务链接格式有误。');return}
+ await action(async()=>{
+  // The fragment grants no authority. Read the snapshot using the current host session.
+  const s=await http('/tasks/'+id);
+  if(!uuid(s.id)||s.id.toLowerCase()!==id.toLowerCase())throw Error('任务句柄不匹配。');
+  task=s.id;serial++;page=0;$('filter').selectedIndex=0;resetRows();await refresh(s);
+ })
+}
+window.addEventListener('hashchange',()=>location.reload());
+void attachFromLink();
+</script></body></html>

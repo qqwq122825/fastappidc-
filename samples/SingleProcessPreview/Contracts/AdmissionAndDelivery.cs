@@ -15,7 +15,7 @@ internal sealed record ClassifiedRow(RowClaim Claim, byte Category) : RowDeliver
 internal sealed record StoppedWithoutResult(RowClaim Claim) : RowDelivery(Claim);
 internal sealed record StopBoundary(long LastClaimedNumber, ImmutableArray<StoppedWithoutResult> Placeholders);
 internal readonly record struct OrderedAcknowledgement(Guid RunId, long ThroughNumber);
-internal sealed record AcceptedRow(long Number, Task<OrderedAcknowledgement> WhenOrdered);
+internal readonly record struct HandoffReceipt(Guid RunId, long Number);
 
 internal interface IAdmissionGate
 {
@@ -50,15 +50,15 @@ internal interface IAdmissionGate
 
 internal interface IOrderedResultSink
 {
-    // Submissions may arrive out of order. Receipt signals acceptance; WhenOrdered succeeds only
-    // after a durable contiguous prefix includes this row. Identical resubmission is idempotent;
-    // a conflicting payload for the same ordinal is an error. Release resources only after WhenOrdered.
-    // Reserve room for the next missing ordinal even while later rows are waiting.
-    ValueTask<AcceptedRow> SubmitAsync(RowDelivery row);
+    // A successful claim reserved one bounded slot, even for an unresolved or stopped row.
+    // HandOff transfers the immutable result into that slot; it never waits for earlier rows,
+    // disk, capacity, or a UI callback. An identical retransmission returns the same receipt.
+    // A conflicting payload is a fault. The worker may release its resources on receipt.
+    HandoffReceipt HandOff(RowDelivery row);
 
-    // Called after all producers have submitted their terminal rows, including stop placeholders.
-    // Enqueue out-of-order submissions before awaiting their acknowledgements; hold no gate or
-    // lease lock while waiting. LastClaimedNumber is zero for an empty run. A gap or write failure
-    // must fault completion and affected acknowledgements, without stalling or fabricating rows.
+    // The single writer commits contiguous batches and acknowledges the gate once per batch.
+    // Close after every producer has handed off its terminal row (including stop markers).
+    // A gap or failed write must fault completion, close admission and surface a faulted snapshot.
+    // No per-row Task or continuation is needed.
     ValueTask CompleteAsync(long lastClaimedNumber);
 }

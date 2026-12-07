@@ -1,10 +1,10 @@
 namespace SingleProcessPreview;
 
-internal sealed partial class DashboardForm : ITaskFacade
+internal sealed partial class DashboardForm : IPreviewWindowCommands
 {
     // These entry points run on the same WinForms thread as the desktop buttons.
     // Neither the HTTP listener nor JavaScript receives a path or supplies file names.
-    WebTaskState ITaskFacade.GetWebState(int category)
+    WebTaskState IPreviewWindowCommands.GetWebState(int category)
     {
         bool ready = !Busy && !exitPending && !IsDisposed && !Disposing;
         return new WebTaskState(samplePath == null ? "none" : ownedUpload == null ? "desktop" : "upload",
@@ -15,7 +15,7 @@ internal sealed partial class DashboardForm : ITaskFacade
             { HeaderUses = (int)headerUses.Value, DeviceUses = (int)deviceUses.Value, CanExport = this.CanExport };
     }
 
-    bool ITaskFacade.ApplyWebCommand(WebTaskCommand command)
+    bool IPreviewWindowCommands.ApplyWebCommand(WebTaskCommand command)
     {
         if (exitPending || Disposing || IsDisposed) return false;
         switch (command.Action)

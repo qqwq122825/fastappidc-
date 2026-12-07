@@ -24,13 +24,13 @@ internal interface IDeviceLease
     // Begins accounting for a row already claimed by its owner. Retries of
     // that row retain its use. There is at most one open use on this device.
     void BeginUse(RowClaim claim);
-    // Called once after AcceptedRow.WhenOrdered covers this delivery, using its
-    // acknowledgement. Receipt by SubmitAsync alone does not permit cleanup.
+    // Called after the sink takes ownership in memory. The receipt must match this run and row.
+    // The worker does not wait for a SQLite transaction before using or releasing its resources.
     // A business conclusion consumes one use. A stop placeholder closes the
     // open use without charging it. Reaching Limit retires the device.
-    void CompleteUse(RowDelivery delivery, OrderedAcknowledgement acknowledgement);
+    void CompleteUse(RowDelivery delivery, HandoffReceipt receipt);
     // Blocks new assignments immediately. Marking the exit and publishing its
-    // single count does not clean up an open use. Keep it until ordered handoff
+    // single count does not clean up an open use. Keep it until the in-memory handoff
     // succeeds. Repeated calls cannot change the first exit or increment totals.
     void Invalidate();
 }

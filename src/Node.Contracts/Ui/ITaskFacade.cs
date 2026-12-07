@@ -1,25 +1,37 @@
 namespace Node.Contracts.Ui;
 
-/// <summary>Read or control the current task through UI data contracts.</summary>
+/// <summary>Owner-scoped control and read access for local, synthetic tasks.</summary>
+/// <remarks>
+/// An owner is assigned by the trusted host, never taken from a browser parameter.
+/// A missing ID and a foreign ID must be indistinguishable. No method requires a window
+/// handle or dispatches task execution to a UI synchronization context.
+/// </remarks>
 public interface ITaskFacade
 {
-    WebTaskState GetWebState(int category);
-    bool ApplyWebCommand(WebTaskCommand command);
-}
+    // Allocate the handle before any file I/O. prepareOnly registers/prepares the source;
+    // otherwise run with default options. Only a trusted local picker or upload store may supply path.
+    TaskHandle StartLocal(Guid owner, string path, bool prepareOnly);
 
-// The contract has no server paths, file names, authentication protocols or remote targets.
-public sealed record WebTaskCommand(string Action, int Rows = 1, int Concurrency = 3,
-    int TimeoutSeconds = 5, int Retries = 1, int Speed = 0, bool AutoPrefetch = true)
-{
-    public int HeaderUses { get; init; } = 5;
-    public int DeviceUses { get; init; } = 29;
-}
+    // Accept an owner-bound prepared or preparing source. Return the run handle immediately;
+    // pending preparation, failure and cancellation become visible through Snapshot.
+    TaskHandle StartSimulation(Guid owner, Guid sourceId, SimulationOptions options);
 
-public sealed record WebTaskState(string Selection, int Rows, int Concurrency, int TimeoutSeconds, int Retries,
-    int Speed, bool AutoPrefetch, bool CanStart, bool CanPause, bool CanResume, bool CanStop, bool CanClear,
-    RowView[] Items)
-{
-    public bool CanExport { get; init; }
-    public int HeaderUses { get; init; } = 5;
-    public int DeviceUses { get; init; } = 29;
+    // Set the requested gate state idempotently. Paused owners may still have work in flight.
+    Snapshot Pause(Guid owner, Guid id, bool paused);
+
+    // Close admissions, hand off unresolved claimed rows as stopped, and drain accepted writes.
+    // Returning a Draining snapshot does not imply that the final transaction has completed.
+    Snapshot Cancel(Guid owner, Guid id);
+
+    // Zero-based page; size 1..100. Pages use ascending input line within the committed prefix;
+    // total counts the matching committed rows, not the in-memory preview capacity.
+    PagedRows Page(Guid owner, Guid id, ResultCategory category, int page, int size);
+
+    // Return logical rows written, report rows, respect cancellation and leave the caller's stream
+    // open on all paths. All exports ZIP, each individual outcome exports UTF-8 TXT.
+    Task<long> ExportAsync(Guid owner, Guid id, ResultCategory category, Stream stream,
+        CancellationToken ct, IProgress<long>? progress = null);
+
+    // One immutable, internally consistent in-memory read. No disk scan or UI dispatcher.
+    Snapshot Snapshot(Guid owner, Guid id);
 }

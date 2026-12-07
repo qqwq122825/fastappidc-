@@ -31,9 +31,8 @@ internal sealed class TaskRowPages
 
     private RowView Project(SimulatedResult row)
     {
-        string reason = row.Reason;
-        if (row.Unavailable503Count > 0) reason += $" · 本行模拟 503 共 {row.Unavailable503Count} 次";
-        if (row.IngressFaultCount > 0) reason += $" · 本行入口故障 {row.IngressFaultCount} 次";
+        string reason = row.Final503 ? "模拟 503 服务不可用"
+            : row.FinalIngressFault ? "模拟入口故障（无响应）" : "";
         // Attempts reuse the same slot/entry. An ingress fault does not count as a switch.
         return new RowView(row.Number, labels?.Account(row.Number) ?? $"demo{row.Number:D8}",
             labels?.Password(row.Number) ?? $"mock{row.Number:D8}", row.Outcome, row.ElapsedMs,

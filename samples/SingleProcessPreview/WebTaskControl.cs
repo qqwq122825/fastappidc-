@@ -14,7 +14,7 @@ internal sealed partial class PreviewServer
     private readonly CancellationTokenSource controlLifetime = new();
     // Only the composition root knows the form. Transport, file ownership and UI
     // dispatch stay local; result/state reads and task commands go through the contract.
-    private sealed record TaskHost(Control Dispatcher, ITaskFacade Tasks,
+    private sealed record TaskHost(Control Dispatcher, IPreviewWindowCommands Tasks,
         Func<WebUploadFile, bool> AcceptUpload, Func<int, DashboardExport?> CaptureExport);
     private readonly TaskHost? taskHost;
 
