@@ -13,6 +13,8 @@
     <Project Path="tests/RecoveryPolicy.Tests/RecoveryPolicy.Tests.csproj" />
     <Project Path="tests/DeferredPolicy.Tests/DeferredPolicy.Tests.csproj" />
     <Project Path="tests/IpQualityPolicy.Tests/IpQualityPolicy.Tests.csproj" />
+    <Project Path="tests/RotationPolicy.Tests/RotationPolicy.Tests.csproj" />
+    <Project Path="tests/RotationRuntime.Tests/RotationRuntime.Tests.csproj" />
     <Project Path="tests/TargetedDiagnostics.Tests/TargetedDiagnostics.Tests.csproj" />
     <Project Path="tests/PreparationPolicy.Tests/PreparationPolicy.Tests.csproj" />
   </Folder>

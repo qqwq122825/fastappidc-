@@ -44,7 +44,7 @@ var stopCase=Case("user_stop_during_persistent_preparation");Check(stopCase.GetP
 var header=Case("claimed_header_in_progress_no_external_io");Check(header.GetProperty("RowsRecovered").GetInt64()==0&&header.GetProperty("RowsCommitted").GetInt64()==0,"headers must be ready before claim");
 var active=Case("one_active_local_stage_within_its_own_budget");Check(active.GetProperty("RowsRecovered").GetInt64()==0&&active.GetProperty("finalRow").GetString()=="PasswordCorrect","in-budget result must survive");
 var locks=Case("history_sqlite_writer_held");Check(locks.GetProperty("pauseReturnedBeforeRelease").GetBoolean()&&locks.GetProperty("getReturnedBeforeRelease").GetBoolean(),"history lock responsiveness");
-Check(view.State!="Ready"&&view.Usable==0&&!old.CanStartAccount&&old.Valid,"soft cutoff view");Check(!issued&&pv.Evicted==1,"retirement quarantine");
+Check(view.State!="Ready"&&view.Usable==0&&!old.CanStartAccount&&old.Valid,"soft cutoff view");Check(!issued&&pv.Evicted==1,"deleted reference cannot reinsert itself after cooldown");
 Console.WriteLine("PASS RuntimePolicy 6/6; externalRequests=0");
 
 sealed class Down:IAppleHeadersSource{public int Calls;public Task<ApplePublicHeaders> GetAsync(RegisteredDevice? d,CancellationToken ct){ct.ThrowIfCancellationRequested();Interlocked.Increment(ref Calls);throw new IOException("offline fixture");}}

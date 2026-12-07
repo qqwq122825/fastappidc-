@@ -155,6 +155,9 @@ public sealed record DataFileView
     public int ProxyPoolEvicted { get; init; }
     public int ProxyPoolCooling { get; init; }
     public int ProxyPoolRefills { get; init; }
+    public int ProxyPoolDraining { get; init; }
+    public int ProxyPoolRetained { get; init; }
+    public int ProxyPoolRotations { get; init; }
     public long ProxyEntryFailures { get; init; }
     public long BusinessTimeouts { get; init; }
     public long DeferredTimeoutsQueued { get; init; }

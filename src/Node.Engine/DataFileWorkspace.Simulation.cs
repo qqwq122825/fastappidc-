@@ -66,14 +66,15 @@ public sealed partial class DataFileWorkspace
                 // Low-IP mode targets200. Multi-IP mode targets the task concurrency.
                 // Returned entries start work immediately; the one-second refiller fills the deficit.
                 var ids=history.RegisterProxies(owner,id,selectedProxyNodes);
-                livePool=new(proxyPoolTarget,options.ProxyTtlSeconds,refillFloor:options.LowIpMode?null:proxyPoolTarget);livePool.Merge(selectedProxyNodes.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),livePool.Timestamp-(long)(Math.Max(0,options.InitialProxyAgeMs)/1000d*TimeProvider.System.TimestampFrequency));
+                livePool=new(proxyPoolTarget,options.ProxyTtlSeconds,refillFloor:options.LowIpMode?null:proxyPoolTarget,rotateBatches:refill is not null);livePool.Merge(selectedProxyNodes.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),livePool.Timestamp-(long)(Math.Max(0,options.InitialProxyAgeMs)/1000d*TimeProvider.System.TimestampFrequency));
             }
+            var initialPool=livePool?.Snapshot();
             var stopGraceSeconds=options.RowDeadlineSeconds>0?Math.Clamp(options.RowDeadlineSeconds+5,5,300):Math.Clamp(options.ProxyTimeoutSeconds*(options.ProxyRetryCount+2)*2+options.DeviceCooldownSeconds+65,30,300);
             var job = new Job { RunOptions=options,PreflightSource=source,Owner = owner, Folder = folder, SourcePath = source.SourcePath, ModifiedTicks = source.ModifiedTicks,
                 Devices=options.UseDevicePool?DevicePoolFor(owner,options.Concurrency,options.DeviceCooldownSeconds):null,
                 Cancellation = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token),StopRequested=new(), LivePool=livePool,Refill=refill, ProxyNodes = selectedProxyNodes.Select(p => p with { }).ToList(),
                 View = new() { StartRow=options.StartRow,PublicHeadersThroughProxy=options.PublicHeadersThroughProxy,PublicHeaderReuse=options.PublicHeaderReuse,ResumeVersion=0,SqliteResultsVersion=1,WebReviewContractVersion=0,UseDevicePool=options.UseDevicePool,DeviceIndexVersion=options.UseDevicePool?1:0,SkipAfterAccountSuccess=options.SkipAfterAccountSuccess,VerificationEvidenceVersion=1,VerificationDurationVersion=1,SrpComputeDurationVersion=1,SrpBackend=SrpModularArithmetic.BackendName,DeviceMaxUses=options.UseDevicePool?options.DeviceMaxUses:0,Id = id, Name = source.View.Name, Source = source.View.Source, State = "Running",CreatedUtc=created.ToString("O"),ResultDirectory=relative, Mode = options.UseProxyFlow ? "ProxyGreetingMock_NoConnectTarget_NoGoogle" : "LocalMock_AccountPassword_NoNetwork", ProxyFlow = options.UseProxyFlow, ProxyNodeCount = selectedProxyNodes.Length,
-                    ProxyActiveNodeCount=plan?.ActiveNodes??0,ProxySlotsPerNodeMin=plan?.Minimum??0,ProxySlotsPerNodeMax=plan?.Maximum??0,ProxyAssignmentVersion=options.UseProxyFlow?2:0,DebugMode=options.DebugMode,ProxyTtlSeconds=options.ProxyTtlSeconds,ProxyMaxUses=options.ProxyMaxUses,LowIpMode=options.LowIpMode,ProxyPoolTarget=livePool?.Target??0,ProxyPoolRefillFloor=livePool?.RefillFloor??0,ProxyPoolAvailable=livePool?.Snapshot().Available??0,ProxyPoolUsable=livePool?.Snapshot().Usable??0,
+                    ProxyActiveNodeCount=plan?.ActiveNodes??0,ProxySlotsPerNodeMin=plan?.Minimum??0,ProxySlotsPerNodeMax=plan?.Maximum??0,ProxyAssignmentVersion=options.UseProxyFlow?2:0,DebugMode=options.DebugMode,ProxyTtlSeconds=options.ProxyTtlSeconds,ProxyMaxUses=options.ProxyMaxUses,LowIpMode=options.LowIpMode,ProxyPoolTarget=livePool?.Target??0,ProxyPoolRefillFloor=livePool?.RefillFloor??0,ProxyPoolAvailable=initialPool?.Available??0,ProxyPoolUsable=initialPool?.Usable??0,ProxyPoolRetained=initialPool?.Retained??0,ProxyPoolDraining=initialPool?.Draining??0,ProxyPoolRotations=initialPool?.Rotations??0,
                     TotalBytes = source.View.TotalBytes, TotalRows = source.View.TotalRows>0?SelectedRows(source.View.TotalRows):0, RowsRead=SelectedRows(source.View.RowsRead.GetValueOrDefault()), PreflightBytes=source.View.PreflightBytes, PreflightRows=source.View.PreflightRows,HeaderEncoding=source.View.HeaderEncoding,DetectedRecordFormat=source.View.DetectedRecordFormat,SpeedAverageSeconds=1, Counts = Categories.ToDictionary(c => c, _ => 0L), Concurrency = options.Concurrency,
                     MockDelayMs = options.DelayMs, MockMinDelayMs = options.DelayMs > 0 ? options.DelayMs : options.MinDelayMs, MockMaxDelayMs = options.DelayMs > 0 ? options.DelayMs : options.MaxDelayMs, MockSuccessPercent = options.SuccessPercent, MockSeed = options.Seed, RowFormatValidation=options.ValidateRowFormat, QueueCapacity = ReadAheadCapacity(options),
                     ProcessorCount = Environment.ProcessorCount,StopGraceSeconds=stopGraceSeconds } };
@@ -259,8 +260,8 @@ public sealed partial class DataFileWorkspace
         async Task RefillAsync()
         {
             if(job.LivePool is null)return;
-            try{while(true){await Task.Delay(1000,refillStop.Token);job.LivePool.RetireLowestQuality();if(job.Refill is null)continue;await WaitForResumeAsync(job,refillStop.Token);var requested=job.LivePool.RefillDemand;if(requested<=0)continue;job.LivePool.BeginRefill();var stamp=job.LivePool.Timestamp;providerAttempt++;
-                try{var batch=await job.Refill(requested,refillStop.Token);refillStop.Token.ThrowIfCancellationRequested();var selected=batch.Take(requested).ToArray();var ids=history.RegisterProxies(job.Owner,job.View.Id,selected);job.LivePool.Merge(selected.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),stamp);if(trace is not null)await trace.Writer.WriteAsync(new(0,providerAttempt,DateTimeOffset.UtcNow,"ProxyExtraction","",$"Requested:{requested};ImportedEntries:{selected.Length}",false,0),refillStop.Token);}
+            try{while(true){await Task.Delay(1000,refillStop.Token);job.LivePool.RetireLowestQuality();if(job.Refill is null)continue;await WaitForResumeAsync(job,refillStop.Token);if(!job.LivePool.TryBeginRefill(out var requested))continue;var stamp=job.LivePool.Timestamp;providerAttempt++;
+                try{var batch=await job.Refill(requested,refillStop.Token);refillStop.Token.ThrowIfCancellationRequested();var selected=batch.Take(requested).ToArray();var ids=history.RegisterProxies(job.Owner,job.View.Id,selected);await job.LivePool.MergeAsync(selected.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),stamp,refillStop.Token);if(trace is not null)await trace.Writer.WriteAsync(new(0,providerAttempt,DateTimeOffset.UtcNow,"ProxyExtraction","",$"Requested:{requested};ImportedEntries:{selected.Length}",false,0),refillStop.Token);}
                 catch(OperationCanceledException)when(refillStop.IsCancellationRequested){break;}
                 catch(Exception error){job.LivePool.RefillFailed("补池失败；保留未过期入口，缺口等待下一秒补充。");if(trace is not null)await trace.Writer.WriteAsync(new(0,providerAttempt,DateTimeOffset.UtcNow,"ProxyExtraction","","Failed:"+error.GetType().Name,true,0),refillStop.Token);}
             }}catch(OperationCanceledException)when(refillStop.IsCancellationRequested){}
@@ -303,7 +304,7 @@ public sealed partial class DataFileWorkspace
         void PublishPool()
         {
             PublishPreflightProgress();PublishDevices(job);using(workspaceLock.Observe(sync,"PublishPool.Counters"))job.View=job.View with{AccountsSkipped=Interlocked.Read(ref accountsSkipped),ActiveStages=ActiveStageSnapshot(),DebugAttemptsWritten=Interlocked.Read(ref tracesWritten),BusinessTimeouts=Interlocked.Read(ref businessTimeouts),DeferredTimeoutsQueued=Interlocked.Read(ref deferredQueued),DeferredRetriesCompleted=Interlocked.Read(ref deferredCompleted),DeferredRetriesResolved=Interlocked.Read(ref deferredResolved),DeferredRetryPhase=deferredPhase};if(accountSuccess is not null)using(workspaceLock.Observe(sync,"PublishPool.AccountIndex"))job.View=job.View with{AccountsSucceeded=accountSuccess.SucceededAccounts,AccountSuccessWriteMs=accountSuccess.WriteMilliseconds,AccountSuccessWritten=accountSuccess.WrittenAccounts,AccountSuccessPendingPeak=accountSuccess.PendingPeak};
-            if(job.LivePool is null)return;var pool=job.LivePool.Snapshot();using(workspaceLock.Observe(sync,"PublishPool.Proxy"))job.View=job.View with{ProxyNodeCount=pool.Available,ProxyPoolAvailable=pool.Available,ProxyPoolUsable=pool.Usable,ProxyPoolTarget=pool.Target,ProxyPoolRefillFloor=pool.RefillFloor,ProxyPoolExpired=pool.Expired,ProxyPoolEvicted=pool.Evicted,ProxyPoolCooling=pool.Cooling,ProxyPoolRefills=pool.Refills,ProxyPoolState=pool.State,ProxyPoolError=pool.Error,ProxyEntryFailures=Interlocked.Read(ref proxyEntryFailures),BusinessTimeouts=Interlocked.Read(ref businessTimeouts),DeferredTimeoutsQueued=Interlocked.Read(ref deferredQueued),DeferredRetriesCompleted=Interlocked.Read(ref deferredCompleted),DeferredRetriesResolved=Interlocked.Read(ref deferredResolved),DeferredRetryPhase=deferredPhase,DebugAttemptsWritten=Interlocked.Read(ref tracesWritten)};
+            if(job.LivePool is null)return;var pool=job.LivePool.Snapshot();using(workspaceLock.Observe(sync,"PublishPool.Proxy"))job.View=job.View with{ProxyNodeCount=pool.Available,ProxyPoolAvailable=pool.Available,ProxyPoolUsable=pool.Usable,ProxyPoolTarget=pool.Target,ProxyPoolRefillFloor=pool.RefillFloor,ProxyPoolExpired=pool.Expired,ProxyPoolEvicted=pool.Evicted,ProxyPoolCooling=pool.Cooling,ProxyPoolRefills=pool.Refills,ProxyPoolDraining=pool.Draining,ProxyPoolRetained=pool.Retained,ProxyPoolRotations=pool.Rotations,ProxyPoolState=pool.State,ProxyPoolError=pool.Error,ProxyEntryFailures=Interlocked.Read(ref proxyEntryFailures),BusinessTimeouts=Interlocked.Read(ref businessTimeouts),DeferredTimeoutsQueued=Interlocked.Read(ref deferredQueued),DeferredRetriesCompleted=Interlocked.Read(ref deferredCompleted),DeferredRetriesResolved=Interlocked.Read(ref deferredResolved),DeferredRetryPhase=deferredPhase,DebugAttemptsWritten=Interlocked.Read(ref tracesWritten)};
         }
         var input = Channel.CreateBounded<MockLine>(new BoundedChannelOptions(capacity) { SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
         using var preparationStop=CancellationTokenSource.CreateLinkedTokenSource(token,job.StopRequested.Token);
@@ -557,7 +558,7 @@ public sealed partial class DataFileWorkspace
                         catch (DecoderFallbackException) { status = 2; }
                     }
                     var physicalRow=++number;
-                    if(physicalRow<firstRow){offset=position;length=0;return;}
+                    if(physicalRow<firstRow){offset=position;length=0;if((physicalRow&1023)==0)await Task.Yield();return;}
                     await WaitForResumeAsync(job,dispatchToken);await window.WaitAsync(dispatchToken);
                     var accountKey=accountKeys is not null&&status==0?accountKeys.Read(line.AsSpan(0,(int)length),physicalRow==1):null;
                     await input.Writer.WriteAsync(new(physicalRow, offset, length, length + delimiter, status,AccountKey:accountKey), dispatchToken);
@@ -565,12 +566,13 @@ public sealed partial class DataFileWorkspace
                     if(produced-baseRows>=LoadChunkRows)initialBatchReady.TrySetResult();
                     if((produced-baseRows)%256==0||window.CurrentCount==0)PublishReadRows();
                     offset = position; length = 0;
+                    if((physicalRow&1023)==0)await Task.Yield(); // Bound long synchronous read-ahead slices; no pool/workspace lock held.
                 }
                 VerifySource(job);
                 using var source = new FileStream(job.SourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, block.Length, FileOptions.SequentialScan);
                 while (true)
                 {
-                    dispatchToken.ThrowIfCancellationRequested(); var stamp = Stopwatch.GetTimestamp(); var n = source.Read(block); Interlocked.Add(ref readTicks, Stopwatch.GetTimestamp() - stamp);
+                    dispatchToken.ThrowIfCancellationRequested(); await Task.Yield(); var stamp = Stopwatch.GetTimestamp(); var n = source.Read(block); Interlocked.Add(ref readTicks, Stopwatch.GetTimestamp() - stamp);
                     if (n == 0) break;
                     if (position == 0 && n >= 2 && (block[0] == 255 && block[1] == 254 || block[0] == 254 && block[1] == 255 || n >= 4 && block[0] == 0 && block[1] == 0 && block[2] == 254 && block[3] == 255)) throw new InvalidDataException("UTF8 only.");
                     if(baseBytes==0)hash.AppendData(block, 0, n); var index = 0;
@@ -1105,7 +1107,7 @@ public sealed partial class DataFileWorkspace
         {
             using var resultSource=new FileStream(job.SourcePath,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.SequentialScan);
             var credentialBytes=new byte[MaximumLineBytes];var credentialUtf8=new UTF8Encoding(false,true);
-            var waiting = new Dictionary<long, MockLine>(); var record = new byte[32]; var index = new byte[8];var deviceBytes=new byte[12];var nextPhysicalRow=firstRow;
+            var waiting = new Dictionary<long, MockLine>();long highestReturnedRow=0; var record = new byte[32]; var index = new byte[8];var deviceBytes=new byte[12];var nextPhysicalRow=firstRow;
             long lastOffset=0,lastSpan=0;
             // One committed row: ordered binary index plus the optional SQLite/evidence sidecars.
             void WriteRow(MockLine item)
@@ -1249,7 +1251,8 @@ public sealed partial class DataFileWorkspace
             {
                 using var observedResult=orderedObservation.Measure(1);
                 if(result.Row<nextPhysicalRow)return;                       // recovered row: its late result is redundant
-                if(!waiting.TryAdd(result.Row,result))return;                // exactly one result per physical row
+                if(!waiting.TryAdd(result.Row,result))return;
+                highestReturnedRow=Math.Max(highestReturnedRow,result.Row);                // exactly one result per physical row
                 reorderPeak=Math.Max(reorderPeak,waiting.Count);
                 Volatile.Write(ref orderedObservation.Waiting,waiting.Count);Volatile.Write(ref orderedObservation.HeadReturned,waiting.ContainsKey(nextPhysicalRow)?1:0);
                 PublishLive(result);
@@ -1258,12 +1261,13 @@ public sealed partial class DataFileWorkspace
             }
             // Terminal backfill: everything already returned is persisted, and rows the task claimed
             // but never answered get one explicit placeholder instead of blocking the whole tail.
-            void FlushWaiting()
+            async ValueTask FlushWaiting()
             {
                 if(waiting.Count==0)return;
-                var highest=waiting.Keys.Max();
+                var highest=highestReturnedRow;var flushed=0;
                 while(nextPhysicalRow<=highest)
                 {
+                    if((flushed++&255)==0)await Task.Yield();
                     if(waiting.Remove(nextPhysicalRow,out var given)){WriteRow(given);if(clock.ElapsedMilliseconds-lastCommit>=500)Commit("Running");continue;}
                     if(!PublishUnreturned(nextPhysicalRow,17,"第"+nextPhysicalRow+"行在任务结束前未返回结果，未获得业务结论；已按占位提交，可重跑该行。"))break;
                 }
@@ -1297,7 +1301,7 @@ public sealed partial class DataFileWorkspace
                     if(await Task.WhenAny(reading,Task.Delay((int)Math.Min(dueMs,1000),token))!=reading)continue;
                     if(!await reading)break;
                 }
-                FlushWaiting();
+                await FlushWaiting();
             }
             catch(OperationCanceledException)
             {
@@ -1305,7 +1309,7 @@ public sealed partial class DataFileWorkspace
                 try
                 {
                     while(output.Reader.TryRead(out var result))await ProcessAsync(result,true);
-                    FlushWaiting();
+                    await FlushWaiting();
                 }
                 catch(Exception drainError){AbortTask(drainError,"ResultWriterDrain");throw;}
                 throw;
