@@ -20,9 +20,21 @@
     $('phaseNumber').textContent=second?'二':'一';
     $('phaseTitle').textContent=second?'第二阶段 · 超时账号复检':'第一阶段 · 主任务验证';
     $('phaseState').textContent=stopped?'已停止':finished?'已完成':view.paused?'已暂停':view.stopping?'停止收尾中':phase.includes('准备')?'准备全新资源':'进行中';
-    $('phaseDescription').textContent=second?'使用全新IP和全新设备；公共头、设备均仅使用1次，超时累计到20次后保留超时。':'按原顺序验证；超时耗尽后立即归类，并加入第二阶段复检队列。';
+    if(second){
+      const n=x=>x.toLocaleString(),left=queued-completed,stillTimeout=completed-resolved;
+      const consistent=[queued,completed,resolved].every(x=>Number.isSafeInteger(x)&&x>=0)&&left>=0&&stillTimeout>=0;
+      const failed=view.state==='Failed';
+      const prefix=failed?'复核中断':stopped?'复核已停止':finished&&left===0?'复核完成':finished?'复核已结束':'复核中';
+      if(failed)$('phaseState').textContent='已中断';
+      $('phaseDescription').textContent=consistent
+        ?prefix+'：共 '+n(queued)+' 条，已复核 '+n(completed)+' 条（改归其他分类 '+n(resolved)+' 条，仍超时 '+n(stillTimeout)+' 条）'+(left?'，尚未复核 '+n(left)+' 条':'')+'。'
+        :'复核统计暂不一致，请以最新提交的结果为准。';
+    }else $('phaseDescription').textContent='按原顺序验证；超时耗尽后立即归类，并加入第二阶段复检队列。';
     $('phaseStatLabel1').textContent=second?'复检进度':'已归入第二阶段';$('phaseStatValue1').textContent=second?`${completed.toLocaleString()}/${queued.toLocaleString()}`:queued.toLocaleString();
-    $('phaseStatLabel2').textContent=second?'已解决':'业务超时';$('phaseStatValue2').textContent=(second?resolved:Number(view.businessTimeouts)||0).toLocaleString();
+    const secondaryLabel=$('phaseStatLabel2'),secondaryStat=secondaryLabel.parentElement;
+    secondaryStat.hidden=!second;
+    secondaryStat.parentElement.style.minWidth=second?'':'0';
+    if(second){secondaryLabel.textContent='已解决';$('phaseStatValue2').textContent=resolved.toLocaleString();}
     $('phaseProgress').hidden=!second||queued===0;$('phaseProgressFill').style.width=(queued?Math.min(100,completed/queued*100):0)+'%';
   }
   const shortDeviceId=value=>{const text=String(value||'');return !text?'—':text.length<=18?text:text.slice(0,8)+'…'+text.slice(-6);};

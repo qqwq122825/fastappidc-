@@ -13,7 +13,8 @@ internal static partial class RunLog
     private sealed record Entry(string Root,string Line,TaskCompletionSource? Barrier=null);
     private static readonly Channel<Entry> queue=Channel.CreateBounded<Entry>(new BoundedChannelOptions(1024){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
     private static readonly Task writer=Task.Run(WriteLoopAsync);
-    private static long dropped;
+    private static long dropped,writtenBatches;
+    internal static long WrittenBatches=>Interlocked.Read(ref writtenBatches);
     public static long DroppedEntries=>Interlocked.Read(ref dropped);
     private static string role="process";
     private static string? configuredRoot;
@@ -51,31 +52,48 @@ internal static partial class RunLog
     public static async Task<bool> FlushAsync(TimeSpan timeout)
     {
         using var stop=new CancellationTokenSource(timeout);var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        try{await queue.Writer.WriteAsync(new("","",done),stop.Token);await done.Task.WaitAsync(stop.Token);return true;}
+        try{string root;lock(Sync)root=configuredRoot??DefaultRoot();await queue.Writer.WriteAsync(new(root,"",done),stop.Token);await done.Task.WaitAsync(stop.Token);return true;}
         catch(OperationCanceledException){return false;}
     }
     private static async Task WriteLoopAsync()
     {
-        await foreach(var entry in queue.Reader.ReadAllAsync())
+        var batch=new List<Entry>(128);
+        while(await queue.Reader.WaitToReadAsync())
         {
-            if(entry.Barrier is not null){entry.Barrier.TrySetResult();continue;}
-            try
+            if(!queue.Reader.TryRead(out var first))continue;
+            batch.Clear();batch.Add(first);
+            // No timer/heartbeat writes when idle. A normal burst is one append;
+            // errors and explicit shutdown barriers skip this collection delay.
+            if(first.Barrier is null&&!IsError(first))await Task.Delay(1000);
+            while(batch.Count<128&&batch[^1].Barrier is null&&queue.Reader.TryRead(out var next))batch.Add(next);
+            foreach(var group in batch.GroupBy(entry=>entry.Root))
             {
-                Directory.CreateDirectory(entry.Root);var path=Path.Combine(entry.Root,"run.log");
-                using var crossProcess=new Mutex(false,"Local\\NodeController.RunLog");var entered=false;
+                var lines=group.Where(entry=>entry.Barrier is null).ToArray();
                 try
                 {
-                    try{entered=crossProcess.WaitOne(TimeSpan.FromSeconds(2));}catch(AbandonedMutexException){entered=true;}
-                    if(!entered){Interlocked.Increment(ref dropped);continue;}
-                    if(File.Exists(path)&&new FileInfo(path).Length>=RotateBytes)File.Move(path,Path.Combine(entry.Root,"run.previous.log"),true);
-                    using var stream=new FileStream(path,FileMode.Append,FileAccess.Write,FileShare.ReadWrite,4096,FileOptions.WriteThrough);
-                    var bytes=new UTF8Encoding(false).GetBytes(entry.Line+Environment.NewLine);stream.Write(bytes);stream.Flush(true);
+                    var path=Path.Combine(group.Key,"run.log");
+                    if(lines.Length==0&&!File.Exists(path))continue;
+                    Directory.CreateDirectory(group.Key);
+                    using var crossProcess=new Mutex(false,"Local\\NodeController.RunLog");var entered=false;
+                    try
+                    {
+                        try{entered=crossProcess.WaitOne(TimeSpan.FromSeconds(2));}catch(AbandonedMutexException){entered=true;}
+                        if(!entered){Interlocked.Add(ref dropped,lines.Length);continue;}
+                        if(File.Exists(path)&&new FileInfo(path).Length>=RotateBytes)File.Move(path,Path.Combine(group.Key,"run.previous.log"),true);
+                        using var stream=new FileStream(path,FileMode.Append,FileAccess.Write,FileShare.ReadWrite|FileShare.Delete,16384,FileOptions.None);
+                        foreach(var entry in lines){var bytes=new UTF8Encoding(false).GetBytes(entry.Line+Environment.NewLine);stream.Write(bytes);}
+                        stream.Flush(group.Any(entry=>entry.Barrier is not null||IsError(entry)));
+                        if(lines.Length>0)Interlocked.Increment(ref writtenBatches);
+                    }
+                    finally{if(entered)crossProcess.ReleaseMutex();}
                 }
-                finally{if(entered)crossProcess.ReleaseMutex();}
+                catch{Interlocked.Add(ref dropped,lines.Length);}
             }
-            catch{Interlocked.Increment(ref dropped);}
+            // A barrier observes all preceding entries, including other roots.
+            foreach(var entry in batch)entry.Barrier?.TrySetResult();
         }
     }
+    private static bool IsError(Entry entry)=>entry.Line.Contains("\tERROR\t",StringComparison.Ordinal);
 
     private static string Clean(string value,int limit)
     {

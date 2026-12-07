@@ -55,8 +55,8 @@ evidence.Add(new{check="web_poll_and_backend_subphase_timings",passed=true});awa
 using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=lab.HistoryDatabasePath,Pooling=false}.ToString()))
 {
  db.Open();using var tx=db.BeginTransaction();
- try{await Until(()=>lab.CaptureSidebandSnapshot(job.Id).OrderedCommit?.Phase=="CheckpointSave");var blocked=lab.CaptureSidebandSnapshot(job.Id);Check(blocked.OrderedCommit is {NextPhysicalRow:1,ActualRowsWritten:0}&&blocked.RowsFinished==3,"checkpoint wait changed business result counts");evidence.Add(new{check="history_checkpoint_wait_identified",phase=blocked.OrderedCommit!.Phase,passed=true});}
- finally{tx.Rollback();}
+ try{lab.Pause("self",job.Id,true);await Until(()=>lab.CaptureSidebandSnapshot(job.Id).OrderedCommit?.CheckpointPersistence is {HistoryActive:true});var blocked=lab.CaptureSidebandSnapshot(job.Id);Check(blocked.OrderedCommit is {NextPhysicalRow:1,ActualRowsWritten:0}&&blocked.RowsFinished==3,"checkpoint wait changed business result counts");evidence.Add(new{check="history_checkpoint_wait_identified",phase=blocked.OrderedCommit!.Phase,passed=true});}
+ finally{tx.Rollback();lab.Pause("self",job.Id,false);}
 }
 verifier.Release.TrySetResult();await Until(()=>lab.Get("self",job.Id).State!="Running");var final=lab.Get("self",job.Id);Check(final.State=="Completed"&&final.RowsCommitted==4&&final.Counts["PasswordCorrect"]==4&&final.RowsRecovered==0,"diagnostics changed verification outcomes");
 evidence.Add(new{check="original_verification_outcomes_preserved",final.RowsCommitted,final.RowsRecovered,passed=true});

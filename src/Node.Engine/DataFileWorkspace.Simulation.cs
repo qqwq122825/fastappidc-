@@ -528,7 +528,7 @@ public sealed partial class DataFileWorkspace
                 // newest durable prefix before clearing live rows/releasing admission.
                 if(state=="Running")
                 {
-                    if(runningCheckpoint.IsCompleted)runningCheckpoint=QueueSave(job);
+                    if(runningCheckpoint.IsCompleted)runningCheckpoint=QueueSave(job,periodic:true);
                 }
                 else Save(job);
             }

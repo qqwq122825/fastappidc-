@@ -44,10 +44,9 @@ public sealed partial class DataFileWorkspace : IDisposable
     }
     private static void Store<T>(string path, T value)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var tmp = path + ".tmp"; File.WriteAllText(tmp, JsonSerializer.Serialize(value, Json), new UTF8Encoding(false)); File.Move(tmp, path, true);
+        AtomicJsonFile.Write(path,value,Json);
     }
-    private static T Load<T>(string path) => JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json) ?? throw new InvalidDataException("Invalid manifest.");
+    private static T Load<T>(string path) => AtomicJsonFile.Read<T>(path,Json);
     private static string SafeName(string name)
     {
         name = Path.GetFileName(name);
@@ -159,10 +158,14 @@ public sealed partial class DataFileWorkspace : IDisposable
         }
         catch { scanGate.Release(); throw; }
     }
-    private Task QueueSave(Job job)
+    private Task QueueSave(Job job,bool periodic=false)
     {
         lock(sync)
         {
+            // Progress remains live in memory. Only periodic metadata/history
+            // snapshots are throttled; start/control/terminal saves bypass this.
+            if(periodic&&job.LastCheckpointTimestamp!=0&&Stopwatch.GetElapsedTime(job.LastCheckpointTimestamp)<TimeSpan.FromSeconds(30))return Task.CompletedTask;
+            job.LastCheckpointTimestamp=Stopwatch.GetTimestamp();
             job.DurableCounts??=new(job.View.Counts);
             var snapshot=new Persisted{Options=job.RunOptions,Owner=job.Owner,View=job.View with{Counts=new(job.DurableCounts),ActiveStages=new(job.View.ActiveStages)},SourcePath=job.SourcePath,ModifiedTicks=job.ModifiedTicks,ProxyNodes=[..job.ProxyNodes]};
             void Failed(Exception error){lock(sync){job.PersistenceFailure=error;if(job.View.State=="Running")job.View=job.View with{Error="任务检查点保存失败："+error.GetType().Name};}}
@@ -366,7 +369,7 @@ public sealed partial class DataFileWorkspace : IDisposable
                     CurrentRowsPerSecond = clock.ElapsedMilliseconds > lastCommit ? (rows-lastRows)*1000d/(clock.ElapsedMilliseconds-lastCommit) : 0, PeakManagedBytes = peakManaged, WorkingSetBytes = Environment.WorkingSet, ResultIndexBytes = rows * 40 };
                 job.DurableCounts=new(job.View.Counts);
             }
-            Save(job);
+            if(state=="Running")QueueSave(job,periodic:true).GetAwaiter().GetResult();else Save(job);
             if(state!="Running"){lock(sync){scanGate.Release();gateReleased=true;job.Finalizing=false;}}
             lastRows = rows; lastCommit = clock.ElapsedMilliseconds;
             if (state == "Running" && new DriveInfo(Path.GetPathRoot(job.Folder)!).AvailableFreeSpace < 1024L * 1024 * 1024) throw new IOException("Result disk low-water stop.");
@@ -587,7 +590,7 @@ public sealed partial class DataFileWorkspace : IDisposable
     }
     private sealed class Job
     {
-        public int SimulationGateReleased;public bool Finalizing;public double FinalizingSpeed;public Dictionary<string,long>? DurableCounts;public OrderedCheckpointWriter<Persisted>? Checkpoints,MetadataCheckpoints;public long CheckpointVersion;public Exception? PersistenceFailure;public readonly CheckpointPersistenceObservation CheckpointObservation=new();
+        public int SimulationGateReleased;public bool Finalizing;public double FinalizingSpeed;public Dictionary<string,long>? DurableCounts;public OrderedCheckpointWriter<Persisted>? Checkpoints,MetadataCheckpoints;public long CheckpointVersion,LastCheckpointTimestamp;public Exception? PersistenceFailure;public readonly CheckpointPersistenceObservation CheckpointObservation=new();
         public FileSimulationRequest? RunOptions;public Task? Runner;public RequestStageRunner? RequestStages;public Func<(long Read,long Finished,int InFlight)>? StallCounters;public Func<OrderedCommitSample>? StallOrderedCounters;public Func<int?>? StallResultQueueCount;public System.Collections.Concurrent.ConcurrentDictionary<string,int>? LiveStages;
         public string Owner = "", Folder = "", SourcePath = ""; public long ModifiedTicks;public TaskCompletionSource? PauseSignal;
         public DevicePool? Devices;public DevicePoolSnapshot? DeviceBaseline;public long DeviceUses;

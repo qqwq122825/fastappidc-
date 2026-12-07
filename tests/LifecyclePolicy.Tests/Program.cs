@@ -29,8 +29,8 @@ string GetID(string manifest){using var doc=JsonDocument.Parse(File.ReadAllText(
 int CountResults(string folder){using var c=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(folder,"results.sqlite"),Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());c.Open();using var cmd=c.CreateCommand();cmd.CommandText="select count(*) from results";return Convert.ToInt32(cmd.ExecuteScalar());}
 {
  var dir=Path.Combine(root,"startup");var data=Path.Combine(dir,"data");var v=new Hold("return");using var ws=new DataFileWorkspace(data,accountVerifier:v);
- var input=ws.StartLocal("self",Source(dir),true);var current=Directory.GetFiles(data,"current.json",SearchOption.AllDirectories).Single();var blocked=current+".tmp";Directory.CreateDirectory(blocked);
- string? exception=null;try{ws.StartSimulation("self",input.Id,opts);}catch(Exception e){exception=e.GetType().Name;}finally{Directory.Delete(blocked);}
+ var input=ws.StartLocal("self",Source(dir),true);var current=Directory.GetFiles(data,"current.json",SearchOption.AllDirectories).Single();var blocked=current;var pointerBackup=current+".fixture-backup";File.Move(current,pointerBackup);Directory.CreateDirectory(blocked);
+ string? exception=null;try{ws.StartSimulation("self",input.Id,opts);}catch(Exception e){exception=e.GetType().Name;}finally{Directory.Delete(blocked);File.Move(pointerBackup,current);}
  var manifest=FindSimulation(data);var folder=Path.GetDirectoryName(manifest)!;var id=GetID(manifest);
  var read=ws.Get("self",id);var list=ws.History("self").Items.Single(i=>i.Id==id).State;var cancel=ws.Cancel("self",id);await Task.Delay(200);
  Emit(new{test="current_pointer_write_failure_during_start",exception,live=read.State,history=list,metadata=ManifestState(folder),busy=ws.IsBusy,verifierCalls=v.Calls,afterCancel=ws.Get("self",id).State,cancel.Stopping,stillPointsToInput=ws.Current("self")?.Id==input.Id});
@@ -42,12 +42,12 @@ foreach(var mode in new[]{"fatal","manifest","late","good"}){
  var dir=Path.Combine(root,mode);var data=Path.Combine(dir,"data");var v=new Hold(mode);string folder,id;
  using(var ws=new DataFileWorkspace(data,accountVerifier:v)){
  var input=ws.StartLocal("self",Source(dir),true);var j=ws.StartSimulation("self",input.Id,opts);folder=Path.Combine(data,j.ResultDirectory);id=j.Id;await v.Started.Task.WaitAsync(TimeSpan.FromSeconds(8));
- var block=Path.Combine(folder,"job.json.tmp");if(mode=="manifest")Directory.CreateDirectory(block);
+ var block=Path.Combine(folder,"job.json");var manifestBackup=block+".fixture-backup";if(mode=="manifest"){File.Move(block,manifestBackup);Directory.CreateDirectory(block);}
  ws.Cancel("self",id);
  if(mode=="late")await Until(()=>ws.Get("self",id).RowsRecovered>0);
  var before=ws.Get("self",id);v.Release.TrySetResult();
  await Until(()=>!ws.IsBusy&&ws.Get("self",id).State!="Running");var live=ws.Get("self",id);
- if(mode=="manifest")Directory.Delete(block);
+ if(mode=="manifest"){Directory.Delete(block);File.Move(manifestBackup,block);}
  var hist=ws.History("self").Items.Single(i=>i.Id==id);var row=ws.Page("self",id,"all",1,10).Rows.FirstOrDefault();using var cold=new DataFileWorkspace(data);var reopened=cold.Get("self",id);
  Emit(new{test="stop_"+mode,before.State,before.Stopping,recoveredWhileHeld=before.RowsRecovered,final=live.State,live.Error,live.RowsCommitted,live.RowsRecovered,businessCode=row?.BusinessCode,resultStatus=row?.Status,diskRows=CountResults(folder),metadata=ManifestState(folder),history=hist.State,coldState=reopened.State,coldRowsCommitted=reopened.RowsCommitted,live.Paused,finalStopping=live.Stopping,logged=File.Exists(Path.Combine(folder,"errors.txt"))});
  }
