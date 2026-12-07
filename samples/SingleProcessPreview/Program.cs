@@ -84,7 +84,7 @@ internal static class Program
 // Each screen is a fixed, synthetic example. Selecting a screen only changes the view.
 internal sealed class PreviewForm : Form
 {
-    private enum Screen { Idle, Progress, Stale, History }
+    private enum Screen { Idle, Progress, Stale }
     private static readonly Color Ink = Color.FromArgb(25, 48, 67);
     private static readonly Color Muted = Color.FromArgb(74, 96, 114);
     private static readonly Color Teal = Color.FromArgb(0, 103, 97);
@@ -92,7 +92,7 @@ internal sealed class PreviewForm : Form
     private readonly Font body = new("Microsoft YaHei UI", 10);
     private readonly Font title = new("Microsoft YaHei UI", 17, FontStyle.Bold);
     private readonly Font number = new("Segoe UI", 22, FontStyle.Bold);
-    private readonly Button[] tabs = new Button[4];
+    private readonly Button[] tabs = new Button[3];
     private readonly Label context = TextLabel(Muted);
     private readonly Label heading = TextLabel(Ink);
     private readonly Label description = TextLabel(Muted);
@@ -148,8 +148,8 @@ internal sealed class PreviewForm : Form
         banner.Controls.Add(web, 2, 0);
         layout.Controls.Add(banner, 0, 0);
 
-        var menu = Columns(4);
-        string[] captions = ["空闲", "示例进度", "状态过期", "历史记录"];
+        var menu = Columns(tabs.Length);
+        string[] captions = ["空闲", "示例进度", "状态过期"];
         for (var i = 0; i < tabs.Length; ++i)
         {
             var screen = (Screen)i;
@@ -199,13 +199,12 @@ internal sealed class PreviewForm : Form
 
     private void SelectLocalScreen(Screen screen)
     {
-        // Only an explicit desktop click publishes a mode. History counts stay here.
+        // Only an explicit desktop click publishes a mode.
         string mode = screen switch
         {
             Screen.Idle => "idle",
             Screen.Progress => "sample",
             Screen.Stale => "stale",
-            Screen.History => "history",
             _ => throw new ArgumentOutOfRangeException(nameof(screen))
         };
         if (PreviewState.Current.State != mode) PreviewState.Set(mode);
@@ -220,7 +219,6 @@ internal sealed class PreviewForm : Form
             "idle" => Screen.Idle,
             "sample" => Screen.Progress,
             "stale" => Screen.Stale,
-            "history" => Screen.History,
             _ => null
         };
         if (latest is not Screen screen) return;
@@ -236,9 +234,6 @@ internal sealed class PreviewForm : Form
             Screen.Stale => ("本次会话   /   数据已过期", "当前进度未知",
                 "状态已失效，当前计数已隐藏。无法确认文档整理是否仍在进行。",
                 "—", "—", "—", "状态过期时，旧数字不能代表当前进度。", Amber),
-            Screen.History => ("历史记录   /   只读", "已归档的文档示例",
-                "这组文档来自上一次示例会话。切回“空闲”即可返回空白首页。",
-                "86", "86", "0", "历史记录仅供查看，不会带入本次会话。", Muted),
             _ => throw new ArgumentOutOfRangeException(nameof(screen))
         };
         (context.Text, heading.Text, description.Text, values[0].Text, values[1].Text,

@@ -26,7 +26,7 @@ internal static class PreviewState
     private static PreviewSnapshot NewSnapshot(string state) => state switch
     {
         "sample" => new(state, 42, 120, DateTimeOffset.UtcNow, Session),
-        "idle" or "history" or "stale" => new(state, null, null, DateTimeOffset.UtcNow, Session),
+        "idle" or "stale" => new(state, null, null, DateTimeOffset.UtcNow, Session),
         _ => throw new ArgumentOutOfRangeException(nameof(state))
     };
 

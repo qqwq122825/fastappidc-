@@ -8,6 +8,7 @@ namespace SingleProcessPreview;
 
 internal sealed partial class DashboardWebTest
 {
+    // Matches the active and historical table headers in main/src/Node.Host/wwwroot/index.html.
     private static readonly string[] ResultColumns =
     [
         "#", "账号", "密码", "状态", "验证耗时", "SRP计算耗时", "超时次数", "设备ID（缩略）", "设备型号",
@@ -32,8 +33,14 @@ internal sealed partial class DashboardWebTest
         Check((I(root,"target"), I(root,"limit"), I(root,"ttlSeconds"), I(root,"leadSeconds")) == (200,300,60,30), 714);
         var points = root.GetProperty("points").EnumerateArray().ToArray();
         var expected = new[] { (0,200,200,0,0), (30,200,200,0,0), (32,300,200,100,0), (60,100,100,0,100), (62,200,200,0,0) };
-        var capacity = (Button)form.Controls.Find("scaleCapacity", true).Single();
-        capacity.PerformClick();
+        var settings = form.Controls.Find("scaleSettings", true).OfType<Button>().Single();
+        var menu = settings.ContextMenuStrip ?? throw new Failure(906);
+        settings.PerformClick();
+        Check(menu.Visible && menu.Items.Count == 2 &&
+            menu.Items[0] is ToolStripMenuItem { Name: "scaleWeb", Text: "网页访问" } &&
+            menu.Items[1] is ToolStripMenuItem { Name: "scaleCapacity", Text: "容量演示" }, 906);
+        try { menu.Items[1].PerformClick(); }
+        finally { menu.Close(); }
         var window = form.OwnedForms.Single(f => f.Name == "CapacityDialog");
         try
         {

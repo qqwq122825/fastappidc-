@@ -17,7 +17,6 @@ internal sealed partial class DashboardForm
     private int previewCount = -1;
     private VirtualSimulation? previewSource;
     private static readonly int[] Factors = [1, 100, 10_000, 100_000, 0];
-    private readonly Queue<string> finished = new();
     private readonly SimulatedResult[][] pages = Enumerable.Range(0, 9)
         .Select(_ => Array.Empty<SimulatedResult>()).ToArray();
     private readonly WebTaskRow[]?[] formattedPages = new WebTaskRow[9][];
@@ -75,11 +74,6 @@ internal sealed partial class DashboardForm
             }
         };
         web.Click += (_, _) => WebAccessDialog.ShowFor(this);
-        history.Click += (_, _) => MessageBox.Show(this,
-            (finished.Count == 0 ? "本次还没有结束的模拟。" : string.Join(Environment.NewLine, finished.Reverse())) +
-            Environment.NewLine + Environment.NewLine + "匿名 SQLite 结果保存在" + Environment.NewLine + ResultDirectory +
-            Environment.NewLine + "清空界面不会删除数据库。",
-            "本次历史 · 最近 10 次模拟", MessageBoxButtons.OK, MessageBoxIcon.Information);
         FormClosing += (_, e) =>
         {
             DebugTrace.Mark("ui.close.request");
@@ -146,14 +140,18 @@ internal sealed partial class DashboardForm
         var enabled = DebugTrace.Enabled;
         if (!enabled) debugPulse.Stop();
         lostTrace = DebugTrace.HasLoss;
-        debugToggle.Text = enabled ? "关闭调试日志" : "开启调试日志";
+        debugToggle.Text = enabled ? "关闭调试模式" : "开启调试模式";
         debugToggle.AccessibleDescription = enabled ? "正在记录，点击结束当前日志" : "点击开始新的调试日志";
-        if (DebugTrace.CurrentFile is { Length: > 0 } path) displayedTracePath = path;
+        // Remember only sessions this window has observed. Reopening an idle
+        // dashboard must not surface a trace from an earlier window or self-test.
+        if (enabled && DebugTrace.CurrentFile is { Length: > 0 } path) displayedTracePath = path;
         debugStatus.Text = operationError ?? (enabled ? (lostTrace ? "调试记录中 · 部分日志未写入" : "调试记录中") :
             displayedTracePath == null ? (lostTrace ? "调试日志未能开启，请检查目录权限" : "调试日志已关闭") :
             lostTrace ? "调试已关闭 · 上次日志不完整" : "调试已关闭 · 上次文件");
         if (debugPath.Text != displayedTracePath) debugPath.Text = displayedTracePath ?? "";
-        debugCopy.Enabled = !string.IsNullOrEmpty(displayedTracePath);
+        bool hasPath = !string.IsNullOrEmpty(displayedTracePath);
+        debugCopy.Enabled = hasPath;
+        debugLocation.Visible = hasPath;
     }
 
     // Creating/flushing diagnostic files may block on disk. Keep the message loop
@@ -216,7 +214,6 @@ internal sealed partial class DashboardForm
     private void Reset()
     {
         DebugTrace.Mark("ui.clear");
-        finished.Clear();
         filter.SelectedIndex = 0;
         ForgetSelection();
         info.Text = "选择或拖入合成 TXT，点“开始任务”后才解析。";
@@ -337,11 +334,9 @@ internal sealed partial class DashboardForm
             clock.Stop();
             ShowState(message);
             DebugTrace.Mark(model.Finished ? "ui.run.finished" : "ui.run.stopped", model.Completed);
-            if (finished.Count == 10) finished.Dequeue();
-            finished.Enqueue($"{DateTime.Now:HH:mm:ss}  {message}    {model.Completed:N0} / {model.Total:N0}    {Path.GetFileName(store.FilePath)}");
             PreviewLog.App.Record(model.Finished ? PreviewEvent.Completed : PreviewEvent.Stopped, model.Total, model.Completed);
             info.Text = $"{message}。实际用时 {clock.Elapsed.TotalSeconds:F2} 秒（不含暂停）。";
-            ioInfo.Text = $"SQLite 已提交 {store.Committed:N0} 行。点“本次历史”查看保存路径。";
+            ioInfo.Text = $"SQLite 已提交 {store.Committed:N0} 行。可在当前任务结果旁导出。";
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not AccessViolationException)
         {
@@ -374,7 +369,7 @@ internal sealed partial class DashboardForm
     {
         using var elapsed = DebugTrace.Measure("ui.render");
         var s = SimulationView.Current;
-        state.Text = $"单进程  ·  离线模拟 0.7.0    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
+        state.Text = $"单进程  ·  离线模拟 0.7.1    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
         int[] counts = [s.Total, s.Completed, s.Remaining, 0, s.Correct, s.Incorrect, s.Locked, s.Inactive,
             s.TwoFactor, s.Missing, s.TimedOut, s.Other];
         for (int i = 0; i < metrics.Length; i++)
@@ -436,6 +431,7 @@ internal sealed partial class DashboardForm
             disposed = true;
             ReleaseUpload();
             activeLabels = null;
+            settingsMenu.Dispose();
             tips.Dispose();
             debugPulse.Dispose();
             closeWait?.Dispose();

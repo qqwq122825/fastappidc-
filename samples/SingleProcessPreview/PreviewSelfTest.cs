@@ -76,12 +76,13 @@ internal static class PreviewSelfTest
                     step++;
                 }
 
-                // 28-30: rejected writes never change state, history remains desktop-only.
+                // 28-30: a retired view is rejected without changing the current session.
                 step = 28;
                 if (PreviewState.Current.State != "idle") return step;
                 step = 29;
-                PreviewState.Set("history");
-                if (!Matches(await SendAsync(client, read, key), "history")) return step;
+                try { PreviewState.Set("history"); return step; }
+                catch (ArgumentOutOfRangeException) { }
+                if (!Matches(await SendAsync(client, read, key), "idle")) return step;
                 step = 30;
                 PreviewState.Set("idle");
                 if (!Matches(await SendAsync(client, read, key), "idle")) return step;

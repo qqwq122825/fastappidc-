@@ -23,19 +23,23 @@ internal sealed partial class DashboardForm : Form
     private readonly Button start = Action("scaleStart", "开始任务", true);
     private readonly Button pause = Action("scalePause", "暂停");
     private readonly Button stop = Action("scaleStop", "终止任务");
-    private readonly Button capacity = Action("scaleCapacity", "容量演示");
-    private readonly Button web = Action("scaleWeb", "网页访问");
+    private readonly Button settingsButton = Action("scaleSettings", "设置");
+    private readonly ContextMenuStrip settingsMenu = new() { Name = "scaleSettingsMenu", ShowImageMargin = false };
+    private readonly ToolStripMenuItem web = new("网页访问") { Name = "scaleWeb" };
+    private readonly ToolStripMenuItem capacity = new("容量演示") { Name = "scaleCapacity" };
     private readonly Button export = Action("scaleExport", "导出");
     private readonly Button clear = Action("scaleClear", "清空界面");
-    private readonly Button debugToggle = Action("scaleDebug", "开启调试日志");
+    private readonly Button debugToggle = Action("scaleDebug", "开启调试模式");
     private readonly Button debugCopy = new() { Name = "scaleDebugCopy", Text = "复制路径", AutoSize = true,
         Dock = DockStyle.Fill, Margin = new Padding(6, 0, 0, 0), Padding = Padding.Empty,
         FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Accent, Enabled = false };
     private readonly Label debugStatus = Line("调试日志已关闭");
     private readonly TextBox debugPath = new() { Name = "scaleDebugPath", Dock = DockStyle.Fill,
         ReadOnly = true, AccessibleName = "调试日志文件路径", BorderStyle = BorderStyle.FixedSingle,
-        BackColor = Color.White, Margin = new Padding(6, 2, 0, 0), PlaceholderText = "开启后显示日志文件路径，可选中复制" };
-    private readonly Button history = Action("scaleHistory", "本次历史");
+        BackColor = Color.White, Margin = new Padding(0, 4, 0, 4) };
+    private readonly TableLayoutPanel debugLocation = new() { Name = "scaleDebugLocation", ColumnCount = 2,
+        RowCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill,
+        Margin = Padding.Empty, Visible = false };
     private readonly ComboBox filter = new() { Name = "scaleFilter", DropDownStyle = ComboBoxStyle.DropDownList,
         Width = 140, Anchor = AnchorStyles.Right, AccessibleName = "结果分类" };
     private readonly Label resources = Line();
@@ -66,7 +70,7 @@ internal sealed partial class DashboardForm : Form
 
     private void LayoutDashboard()
     {
-        Text = "数据校验 · 离线模拟 0.7.0";
+        Text = "数据校验 · 离线模拟 0.7.1";
         Name = nameof(DashboardForm);
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -85,34 +89,37 @@ internal sealed partial class DashboardForm : Form
                 Bounds = new Rectangle(area.Left, area.Top, Math.Min(Width, area.Width), Math.Min(Height, area.Height));
         };
 
-        var frame = Stack(83, 0);
+        var frame = Stack(49, 0);
         frame.MinimumSize = new Size(874, 542);
         frame.Padding = new Padding(12);
         Controls.Add(frame);
-        var top = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 2, BackColor = Color.White,
+        var top = new TableLayoutPanel { Name = "scaleHeader", Dock = DockStyle.Fill,
+            RowCount = 1, ColumnCount = 2, BackColor = Color.White,
             Margin = Padding.Empty, Padding = new Padding(14, 3, 10, 3) };
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        top.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
         top.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         state.Font = bold;
         state.ForeColor = Accent;
         top.Controls.Add(state, 0, 0);
-        var toolbar = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-        toolbar.Controls.AddRange([history, clear, capacity, web, debugToggle]);
-        top.Controls.Add(toolbar, 1, 0);
-        var logStrip = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
-            Margin = new Padding(0, 1, 0, 2), BackColor = Color.White };
-        logStrip.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        logStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        logStrip.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        debugStatus.AutoSize = true;
-        debugStatus.Name = "scaleDebugState";
-        logStrip.Controls.Add(debugStatus, 0, 0);
-        logStrip.Controls.Add(debugPath, 1, 0);
-        logStrip.Controls.Add(debugCopy, 2, 0);
-        top.Controls.Add(logStrip, 0, 1);
-        top.SetColumnSpan(logStrip, 2);
+        settingsMenu.Font = ui;
+        settingsMenu.Items.AddRange(new ToolStripItem[] { web, capacity });
+        settingsButton.ContextMenuStrip = settingsMenu;
+        settingsButton.AccessibleDescription = "打开网页访问和容量演示设置";
+        void ShowSettings()
+        {
+            settingsMenu.Show(settingsButton, new Point(settingsButton.Width, settingsButton.Height),
+                ToolStripDropDownDirection.BelowLeft);
+            web.Select();
+        }
+        settingsButton.Click += (_, _) => ShowSettings();
+        settingsButton.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Down) return;
+            e.Handled = e.SuppressKeyPress = true;
+            ShowSettings();
+        };
+        top.Controls.Add(settingsButton, 1, 0);
         frame.Controls.Add(top, 0, 0);
         var content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
             Margin = new Padding(0, 12, 0, 0) };
@@ -120,10 +127,13 @@ internal sealed partial class DashboardForm : Form
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         frame.Controls.Add(content, 0, 1);
-        var settings = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.White, Margin = Padding.Empty };
-        var side = Stack(35, 43, 43, 6, 34, 34, 34, 34, 34, 34, 32, 44, 58, 46, 62);
+        var settings = new Panel { Name = "scaleTaskPane", Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.White, Margin = Padding.Empty };
+        var side = Stack(35, 43, 43, 6, 34, 34, 34, 34, 34, 34, 32, 44, 40, 1, 58, 46, 40);
+        // A hidden path row takes no space; small windows scroll only this sidebar.
+        side.RowStyles[13].SizeType = SizeType.AutoSize;
+        side.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        side.AutoSize = true;
         side.Dock = DockStyle.Top;
-        side.Height = 598;
         side.Padding = new Padding(14, 10, 14, 10);
         settings.Controls.Add(side);
         content.Controls.Add(settings, 0, 0);
@@ -164,9 +174,31 @@ internal sealed partial class DashboardForm : Form
         side.Controls.Add(actions, 0, 11);
         info.Name = "scaleInfo";
         ioInfo.Name = "scaleFileProgress";
-        side.Controls.Add(info, 0, 12);
-        side.Controls.Add(ioInfo, 0, 13);
-        side.Controls.Add(Line("仅使用模拟数据。每次尝试等待 3–5 个虚拟秒。重试沿用原设备，达到设备使用次数后退役。"), 0, 14);
+        var diagnosticActions = new TableLayoutPanel { ColumnCount = 2, RowCount = 1,
+            Dock = DockStyle.Fill, Margin = Padding.Empty };
+        diagnosticActions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        diagnosticActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        diagnosticActions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        debugToggle.MinimumSize = Size.Empty;
+        debugToggle.Dock = DockStyle.Fill;
+        debugToggle.Margin = new Padding(0, 3, 6, 4);
+        debugStatus.Name = "scaleDebugState";
+        diagnosticActions.Controls.Add(debugToggle, 0, 0);
+        diagnosticActions.Controls.Add(debugStatus, 1, 0);
+        side.Controls.Add(diagnosticActions, 0, 12);
+        debugLocation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        debugLocation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        debugLocation.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        debugLocation.Controls.Add(debugPath, 0, 0);
+        debugLocation.Controls.Add(debugCopy, 1, 0);
+        side.Controls.Add(debugLocation, 0, 13);
+        side.Controls.Add(info, 0, 14);
+        side.Controls.Add(ioInfo, 0, 15);
+        clear.Dock = DockStyle.Fill;
+        clear.MinimumSize = Size.Empty;
+        clear.Margin = new Padding(0, 3, 0, 3);
+        tips.SetToolTip(clear, "仅清空当前任务的界面，不删除文件。");
+        side.Controls.Add(clear, 0, 16);
 
         var right = Stack(310, 0);
         right.Margin = new Padding(12, 0, 0, 0);

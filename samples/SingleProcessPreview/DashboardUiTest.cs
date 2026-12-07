@@ -115,6 +115,38 @@ internal static class DashboardUiTest
         return true;
     }
 
+    private static IEnumerable<Control> Descendants(Control parent)
+    {
+        foreach (Control child in parent.Controls)
+        {
+            yield return child;
+            foreach (var next in Descendants(child)) yield return next;
+        }
+    }
+
+    // Verify the visible hierarchy on a shown window, including the right edge of
+    // the header. No clipboard reads or writes are necessary to check copy state.
+    private static bool HasCurrentTaskLayout(DashboardForm form)
+    {
+        Control Get(string name) => form.Controls.Find(name, true).Single();
+        var header = Get("scaleHeader");
+        var sidebar = Get("scaleTaskPane");
+        var settings = (Button)Get("scaleSettings");
+        var headerChildren = Descendants(header).ToArray();
+        var location = Get("scaleDebugLocation");
+        var headerRect = header.RectangleToScreen(header.ClientRectangle);
+        var settingsRect = settings.RectangleToScreen(settings.ClientRectangle);
+        return Descendants(form).All(c => c.Name != "scaleHistory" && !c.Text.Contains("本次历史", StringComparison.Ordinal))
+            && settings.Text == "设置" && settings.Visible && settings.Enabled
+            && headerChildren.OfType<ButtonBase>().SequenceEqual(new ButtonBase[] { settings })
+            && !headerChildren.OfType<TextBoxBase>().Any() && !headerChildren.OfType<LinkLabel>().Any()
+            && headerRect.Contains(settingsRect) && settingsRect.Left >= headerRect.Left + headerRect.Width / 2
+            && sidebar.Contains(Get("scaleStart")) && sidebar.Contains(Get("scaleClear"))
+            && sidebar.Contains(Get("scaleDebug")) && sidebar.Contains(Get("scaleDebugState"))
+            && sidebar.Contains(location) && location.Contains(Get("scaleDebugPath")) && location.Contains(Get("scaleDebugCopy"))
+            && !sidebar.Contains(settings);
+    }
+
     internal static int Run()
     {
         Summary = "";
@@ -134,7 +166,20 @@ internal static class DashboardUiTest
                 form.DebugDirectory = traceDir;
                 var traceToggle = Find<Button>("scaleDebug");
                 var tracePathBox = Find<TextBox>("scaleDebugPath");
+                var traceLocation = Find<Control>("scaleDebugLocation");
+                var traceCopy = Find<Button>("scaleDebugCopy");
                 if (DebugTrace.Enabled || Directory.Exists(traceDir)) return;
+                result = 901;
+                if (!HasCurrentTaskLayout(form) || !traceToggle.Visible || traceLocation.Visible ||
+                    tracePathBox.Visible || traceCopy.Visible || traceCopy.Enabled || tracePathBox.TextLength != 0) return;
+                result = 904;
+                var originalSize = form.Size;
+                try
+                {
+                    form.Size = form.MinimumSize;
+                    if (!HasCurrentTaskLayout(form)) return;
+                }
+                finally { form.Size = originalSize; }
                 result = 250;
                 var concurrency = Find<NumericUpDown>("scaleConcurrency");
                 var timeout = Find<NumericUpDown>("scaleTimeout");
@@ -175,9 +220,12 @@ internal static class DashboardUiTest
                     tracePathBox.Text == DebugTrace.CurrentFile)) return;
                 var liveTrace = DebugTrace.CurrentFile;
                 if (liveTrace is null || !File.Exists(liveTrace)) return;
+                result = 902;
+                if (!traceLocation.Visible || !tracePathBox.Visible || !tracePathBox.ReadOnly ||
+                    !traceCopy.Visible || !traceCopy.Enabled || !HasCurrentTaskLayout(form)) return;
                 traceToggle.PerformClick();
                 if (!await UntilAsync(() => !DebugTrace.Enabled && traceToggle.Enabled) ||
-                    tracePathBox.Text != liveTrace) return;
+                    tracePathBox.Text != liveTrace || !traceLocation.Visible || !traceCopy.Enabled) return;
                 result = 254;
                 // Pause after output exists, so draining a writer at pause is testable.
                 if (!await UntilAsync(() => SimulationView.Current is { Active: > 0, Completed: > 0 } &&
@@ -411,7 +459,7 @@ internal static class DashboardUiTest
                 filter.SelectedIndex = 0;
                 clear.PerformClick();
                 if (!await UntilAsync(() => grid.Rows.Count == 0 && SimulationView.Current.Total == 0) ||
-                    !File.Exists(path)) return;
+                    !File.Exists(path) || !File.Exists(fullFile) || form.LastDatabase != null || form.CaptureExport(0) != null) return;
                 await web.Logout();
                 // Reopen against the just-completed SQLite history while that old DB is held exclusively.
                 // Leave the result folder and the ten-million-row input in place during one full UI refresh.
@@ -424,6 +472,9 @@ internal static class DashboardUiTest
                     if (SimulationView.Current is not { Total: 0, Completed: 0, Committed: 0, Active: 0 } ||
                         reopened.Controls.Find("scaleGrid", true).OfType<DataGridView>().Single().RowCount != 0 ||
                         reopened.Controls.Find("scaleStart", true).OfType<Button>().Single().Enabled) return;
+                    result = 903;
+                    if (!HasCurrentTaskLayout(reopened) || reopened.LastDatabase != null ||
+                        reopened.CaptureExport(0) != null || reopened.Controls.Find("scaleDebugLocation", true).Single().Visible) return;
                     reopened.Close();
                 }
                 result = 275;
@@ -434,6 +485,7 @@ internal static class DashboardUiTest
                 Summary += FormattableString.Invariant($" debug_gui_enabled=1 debug_gui_samples={evidence.Samples} debug_gui_commit_rows={evidence.SqlRows} debug_gui_bytes={evidence.Bytes}");
                 Summary += FormattableString.Invariant($" zip_verified_rows={bigZip.Rows} zip_bytes={bigZip.Bytes} zip_wall_ms={bigZip.WallMs} web_upload_rows={300} web_gui_filtered_rows={sharedRows} web_export_rows={exportedRows} web_shared_control=1 web_bad_upload_preserved=1 web_upload_exclusive=1 web_cookie_login=1 web_port_conflict_rejected=1 gui_idle_reopen_with_history=1");
                 Summary += FormattableString.Invariant($" grid_columns={columnCount} web_capacity_points=5 visible_final_503={faultRows.Unavailable} visible_final_ingress={faultRows.Ingress} sqlite_detail_rows={detail.Rows} sqlite_503_events={detail.Unavailable503Events} sqlite_final_503={detail.Final503s} sqlite_ingress_events={detail.IngressFaultEvents} sqlite_final_ingress={detail.FinalIngressFaults}");
+                Summary += " header_actions=1 left_debug=1 history_ui=0";
                 result = 0;
             }
             catch (DashboardWebTest.Failure issue) { result = issue.Code; }
