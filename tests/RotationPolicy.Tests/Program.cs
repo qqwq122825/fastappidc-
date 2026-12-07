@@ -40,5 +40,11 @@ async Task<(ExpiringProxyPool Pool,ManualClock Clock,List<ExpiringProxyPool.Leas
 {
  var c=new ManualClock();var p=new ExpiringProxyPool(1024,60,c);p.Merge(Batch("scan",1024),0);using var a=await p.AcquireAsync();var excluded=Batch("scan",1023,2).Select(x=>x.Address).ToHashSet();var second=await p.AcquireAsync(excludeAddresses:excluded);var others=new List<ExpiringProxyPool.Lease>();for(var i=0;i<1023;i++)others.Add(await p.AcquireAsync(excludeAddress:a.Value.Address));var selecting=p.AcquireAsync(excludeAddresses:excluded).AsTask();second.Dispose();using var chosen=await selecting.WaitAsync(TimeSpan.FromSeconds(3));Check(chosen.Value.Address==a.Value.Address,"eligible entry moved before scan cursor and was lost");foreach(var l in others)l.Dispose();Pass("concurrent_release_moving_before_scan_cursor_cannot_hang");
 }
+{
+ var graph=RemovedGraph();GC.Collect(2,GCCollectionMode.Forced,true,true);GC.WaitForPendingFinalizers();GC.Collect(2,GCCollectionMode.Forced,true,true);Check(!graph.Weak.IsAlive,"healthy removed lease retained future expired pool records");GC.KeepAlive(graph.Pool);GC.KeepAlive(graph.Peer);graph.Peer.Dispose();Pass("removed_peer_reference_does_not_retain_future_expired_entries");
+}
 Console.WriteLine(JsonSerializer.Serialize(new{allPassed=true,cases,externalRequests=0,clock="fake monotonic; not Windows performance acceptance"}));
+[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+static (ExpiringProxyPool Pool,ExpiringProxyPool.Lease Peer,WeakReference Weak) RemovedGraph(){var c=new ManualClock();var p=new ExpiringProxyPool(2,60,c);p.Merge([new("first",1),new("removed",2)],0);var a=p.AcquireAsync(excludeAddress:"first").GetAwaiter().GetResult();var b=p.AcquireAsync(excludeAddress:"first").GetAwaiter().GetResult();p.Evict(a);a.Dispose();p.Merge([new("future",3)],0);var map=(System.Collections.IDictionary)typeof(ExpiringProxyPool).GetField("entries",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(p)!;var weak=new WeakReference(map["future"]);c.Advance(120);p.Snapshot();return(p,b,weak);}
+
 sealed class ManualClock:TimeProvider{long t;public override long TimestampFrequency=>1000;public override long GetTimestamp()=>t;public void Advance(int s)=>t+=s*1000L;}

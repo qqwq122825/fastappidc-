@@ -16,8 +16,10 @@ public sealed class ExpiringProxyPool
     internal sealed class Entry
     {
         public required LiveProxyEntry Value;public long Id,Expires,Order,RetryAfter;public int InUse,PreparationFailures,QualityScore;
-        public bool Fresh,Cooling,NormalDraining;public Entry? Next;public LinkedListNode<Entry>? CoolLink;
+        public bool Fresh,Cooling,NormalDraining;public LinkedListNode<Entry>? CoolLink;
     }
+    // Pool-only links: an old healthy Lease must not retain all subsequently inserted entries.
+    private sealed class Link(Entry node){public readonly Entry Node=node;public Link? Next;}
     private readonly object sync=new();private readonly TimeProvider clock;private readonly long ttl,lead,retryDelay,refreshDelay;private readonly int refillFloor;private readonly bool rotateBatches;
     private readonly Dictionary<string,Entry> entries=new(StringComparer.Ordinal);
     // Only the existing final-recheck fresh-IP requirement uses exclusions. Fault deletion adds NONE.
@@ -27,7 +29,7 @@ public sealed class ExpiringProxyPool
     private static readonly IComparer<Entry> ScoreOrder=Comparer<Entry>.Create((a,b)=>{var c=a.QualityScore.CompareTo(b.QualityScore);return c!=0?c:a.Id.CompareTo(b.Id);});
     private readonly SortedSet<Entry> scored=new(ScoreOrder),stale=new(Comparer<Entry>.Create((a,b)=>a.Id.CompareTo(b.Id)));
     private SortedSet<Entry> ready=new(ReadyOrder);private SortedSet<Entry>? incomingReady;private HashSet<Entry>? incoming;
-    private readonly LinkedList<Entry> cooling=new();private Entry? head,tail,retireCursor;
+    private readonly LinkedList<Entry> cooling=new();private Link? head,tail,retireCursor;
     private long readyVersion,sequence,retiredThrough,rotationBoundary,nextRefresh=long.MaxValue,incomingOrigin=long.MaxValue;
     private int activeCount,coolingCount,incomingCooling,expired,evicted,refills,rotations,maxEventChunk,maxMergeChunk,maxAcquireChunk;private long eventSteps;
     private bool filledTarget,extracting;private string state="Ready",error="";private TaskCompletionSource changed=Signal();
@@ -62,17 +64,18 @@ public sealed class ExpiringProxyPool
         if(deferredExcludedUntil.TryGetValue(address,out var previous)){if(until>previous)deferredExcludedUntil[address]=until;return;}
         deferredExcludedUntil[address]=until;deadlines.Enqueue((null,address,4),until);
     }
-    private bool Due(long now)=>retireCursor is not null||head is not null&&!Mapped(head)||deadlines.TryPeek(out _,out var at)&&at<=now;
+    private bool Due(long now)=>retireCursor is not null||head is not null&&!Mapped(head.Node)||deadlines.TryPeek(out _,out var at)&&at<=now;
     private bool Step(long now)
     {
         var count=0;
         while(count<Slice)
         {
-            if(head is not null&&!Mapped(head)){head=head.Next;if(head is null)tail=null;count++;continue;}
-            if(retireCursor is {} old)
+            if(head is not null&&!Mapped(head.Node)){head=head.Next;if(head is null)tail=null;count++;continue;}
+            if(retireCursor is {} link)
             {
+                var old=link.Node;
                 if(old.Id>retiredThrough){retireCursor=null;continue;}
-                retireCursor=old.Next;scored.Remove(old);stale.Remove(old);
+                retireCursor=link.Next;scored.Remove(old);stale.Remove(old);
                 if(Mapped(old)){EndCooling(old);if(old.InUse==0)RemoveEntry(old);}count++;continue;
             }
             if(!deadlines.TryPeek(out _,out var at)||at>now)break;
@@ -138,7 +141,7 @@ public sealed class ExpiringProxyPool
                 if(incoming is not null){if(incoming.Count>=Target)continue;}
                 else if(activeCount>=Target){var victim=Replacement();if(victim is null)continue;RemoveEntry(victim);evicted++;}
                 var n=new Entry{Value=item,Id=++sequence,Order=sequence,Expires=expires,Fresh=expires>now+lead};entries.Add(item.Address,n);activeCount++;
-                if(tail is null)head=n;else tail.Next=n;tail=n;
+                var link=new Link(n);if(tail is null)head=link;else tail.Next=link;tail=link;
                 if(incoming is not null){incoming.Add(n);incomingOrigin=Math.Min(incomingOrigin,requestedAt);}else if(rotateBatches&&nextRefresh==long.MaxValue)nextRefresh=requestedAt+refreshDelay;
                 deadlines.Enqueue((n,null,1),expires);deadlines.Enqueue((n,null,2),expires-lead);AddReady(n,now);
             }
@@ -232,10 +235,10 @@ public sealed class ExpiringProxyPool
     }
     public int ResetForFreshBatch()
     {
-        Maintain();int removed;Entry? cursor;long boundary,until;
+        Maintain();int removed;Link? cursor;long boundary,until;
         lock(sync){removed=entries.Count;boundary=sequence;until=Timestamp+ttl;retiredThrough=boundary;retireCursor??=head;cursor=head;ready=new(ReadyOrder);readyVersion++;incoming=null;incomingReady=null;incomingCooling=0;activeCount=coolingCount=0;filledTarget=false;nextRefresh=long.MaxValue;extracting=false;}
         // Existing final-recheck identity rule only; not a fault blacklist.
-        while(cursor is not null&&cursor.Id<=boundary){lock(sync){for(var i=0;i<Slice&&cursor is not null&&cursor.Id<=boundary;i++,cursor=cursor.Next)ExcludeForFinalRecheck(cursor.Value.Address,until);}Thread.Yield();}
+        while(cursor is not null&&cursor.Node.Id<=boundary){lock(sync){for(var i=0;i<Slice&&cursor is not null&&cursor.Node.Id<=boundary;i++,cursor=cursor.Next)ExcludeForFinalRecheck(cursor.Node.Value.Address,until);}Thread.Yield();}
         Maintain();lock(sync){state="WaitingRefill";error="普通队列完成，正在提取末尾重试专用的新入口。";Pulse();}return removed;
     }
     public LiveProxyPoolView Snapshot()
