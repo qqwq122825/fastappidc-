@@ -24,7 +24,28 @@ const wait=async(fn,msg,timeout=18000)=>{
 let ws,stage='Edge startup';
 const errors=[],responses=[],pending=new Map(),observers=new Map();
 const capacityRequests=[],cookieAttached=new Set();
-const headers17=['#','账号','密码','状态','验证耗时','SRP计算耗时','超时次数','设备ID（缩略）','设备型号','OS版本','使用','HTTP','业务码','阶段','原因','苹果原始原因','超时详情'];
+const rowHeaders=['行号','账号','密码','结果分类','耗时(ms)','超时次数','入口切换次数','尝试次数','设备用量(used/max)','原因文案'];
+const rowKeys=['number','account','password','outcome','elapsedMs','timeoutCount','entrySwitchCount','attemptCount','deviceUsage','reason'].sort();
+const forbiddenKeys=new Set(['ec','hsc','au','applerawreason','spd','spddiagnostic','devicemodel','deviceosversion','deviceid','proxyaddress','srp','businesscode','stage']);
+const displayInt=new Intl.NumberFormat('zh-CN').format;
+function assertSafeKeys(value,path='$'){
+    if(!value||typeof value!=='object')return;
+    for(const [key,child] of Object.entries(value)){
+        assert.ok(!forbiddenKeys.has(key.toLowerCase()),'Forbidden response key at '+path+'.'+key);
+        assertSafeKeys(child,path+'.'+key);
+    }
+}
+function expectedCells(row) {
+    assert.deepEqual(Object.keys(row).sort(),rowKeys,'Unexpected RowView fields');
+    assert.deepEqual(Object.keys(row.deviceUsage).sort(),['max','used'],'Unexpected deviceUsage fields');
+    const {used,max}=row.deviceUsage;
+    for(const n of [row.number,row.elapsedMs,row.timeoutCount,row.entrySwitchCount,row.attemptCount,used,max])
+        assert.ok(Number.isSafeInteger(n)&&n>=0,'Expected a nonnegative integer in RowView');
+    assert.ok(row.number>0 && row.elapsedMs>0 && row.attemptCount>=1 && used>=1 && used<=max);
+    assert.ok(typeof row.reason==='string' && row.reason.length>0,'Missing result reason');
+    return [displayInt(row.number),row.account,row.password,row.outcome,displayInt(row.elapsedMs),displayInt(row.timeoutCount),
+        displayInt(row.entrySwitchCount),displayInt(row.attemptCount),used+'/'+max,row.reason];
+}
 let id=0;
 function request(method,params={}) {
     const pid=++id;
@@ -118,8 +139,14 @@ try {
     await wait(()=>evaluate('document.querySelector("#sim-completed")?.innerText.trim()==="3" && document.querySelector("#sim-remaining")?.innerText.trim()==="0"'),'completed counters');
     assert.ok(await evaluate('document.querySelector("#sim-rate")?.parentElement.querySelector("dt")?.innerText.includes("验证速度")'),'Missing verification-speed caption');
     const headings=await evaluate('Array.from(document.querySelector("#results").closest("table").tHead.rows[0].cells,c=>c.innerText.trim())');
-    assert.deepEqual(headings,headers17,'Result headers differ from the desktop reference');
-    assert.ok(await evaluate('Array.from(document.querySelector("#results").rows).every(r=>r.cells.length===17 && r.cells[15].innerText.trim()==="—")'),'All result rows must have 17 correctly aligned cells');
+    assert.deepEqual(headings,rowHeaders,'Result headers differ from the desktop reference');
+    stage='authenticated result JSON contract';
+    const state=await evaluate(`(async()=>{const r=await fetch('./task/state/0',{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error('state');return await r.json()})()`);
+    assertSafeKeys(state);
+    assert.equal(state.items.length,3,'Row contract check must exercise populated results');
+    const expected=state.items.map(expectedCells);
+    const cells=await evaluate('Array.from(document.querySelector("#results").rows,r=>Array.from(r.cells,c=>c.textContent))');
+    assert.deepEqual(cells,expected,'All ten displayed columns must match the authenticated RowView payload in order');
     stage='capacity timeline with browser session';
     assert.equal(capacityRequests.length,0,'Opening the dashboard should not eagerly read the capacity timeline');
     await click('#capacity > summary');
@@ -162,7 +189,7 @@ try {
     await viewport(390,844); await screenshot('browser-mobile.png');
     await viewport(320,690);
     assert.deepEqual(errors,[],'Uncaught browser errors');
-    console.log('edge_e2e=passed login=plain_url upload=3 completed=3 result_columns=17 verification_speed=present capacity_get_cookie=1 capacity_peak_total=300 capacity_peak_available=200 capacity_expiry_shortfall=100 desktop=1440 mobile=390,320 overflow=none');
+    console.log('edge_e2e=passed login=plain_url upload=3 completed=3 result_columns=10 wire_row_allowlist=passed forbidden_api_keys=absent verification_speed=present capacity_get_cookie=1 capacity_peak_total=300 capacity_peak_available=200 capacity_expiry_shortfall=100 desktop=1440 mobile=390,320 overflow=none');
 } catch (e) {
     console.error('Browser smoke failure at '+stage+': '+e.message);
     try{if(ws?.readyState===WebSocket.OPEN)await screenshot('browser-failure.png')}catch{}

@@ -5,40 +5,6 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace SingleProcessPreview;
 
-// The contract has no server paths, file names, authentication protocols or remote targets.
-internal sealed record WebTaskCommand(string Action, int Rows = 1, int Concurrency = 3,
-    int TimeoutSeconds = 5, int Retries = 1, int Speed = 0, bool AutoPrefetch = true)
-{
-    public int HeaderUses { get; init; } = 5;
-    public int DeviceUses { get; init; } = 29;
-}
-
-internal sealed record WebTaskRow(int Number, string Account, string Password, string Outcome,
-    string Reason, int Retries, long Milliseconds, int DeviceLabel, int RouteLabel)
-{
-    public int TimeoutCount { get; init; }
-    public int UseCount { get; init; }
-    public int Unavailable503Count { get; init; }
-    public bool Final503 { get; init; }
-    public int IngressFaultCount { get; init; }
-    public bool FinalIngressFault { get; init; }
-    public string BusinessCode { get; init; } = "";
-    public string Stage { get; init; } = "";
-    public string TimeoutDetail { get; init; } = "";
-    public string DeviceModel { get; init; } = "";
-    public string OsVersion { get; init; } = "";
-    public string DeviceId { get; init; } = "";
-}
-
-internal sealed record WebTaskState(string Selection, int Rows, int Concurrency, int TimeoutSeconds, int Retries,
-    int Speed, bool AutoPrefetch, bool CanStart, bool CanPause, bool CanResume, bool CanStop, bool CanClear,
-    WebTaskRow[] Items)
-{
-    public bool CanExport { get; init; }
-    public int HeaderUses { get; init; } = 5;
-    public int DeviceUses { get; init; } = 29;
-}
-
 internal sealed partial class PreviewServer
 {
     private const int MaxCommand = 512;
@@ -46,7 +12,11 @@ internal sealed partial class PreviewServer
     private readonly SemaphoreSlim uploadGate = new(1, 1);
     private readonly SemaphoreSlim controlGate = new(1, 1);
     private readonly CancellationTokenSource controlLifetime = new();
-    private readonly DashboardForm? dashboard;
+    // Only the composition root knows the form. Transport, file ownership and UI
+    // dispatch stay local; result/state reads and task commands go through the contract.
+    private sealed record TaskHost(Control Dispatcher, ITaskFacade Tasks,
+        Func<WebUploadFile, bool> AcceptUpload, Func<int, DashboardExport?> CaptureExport);
+    private readonly TaskHost? taskHost;
 
     // All routes first pass the host, peer and session checks. No request supplies a local path.
     private async Task TaskApiAsync(HttpContext context)
@@ -87,14 +57,14 @@ internal sealed partial class PreviewServer
                 if (limit == null || limit.IsReadOnly) { response.StatusCode = 503; return; }
                 limit.MaxRequestBodySize = maximum;
             }
-            if (dashboard is null) { response.StatusCode = 503; return; }
+            if (taskHost is not {} host) { response.StatusCode = 503; return; }
 
             if (export)
             {
                 if (!exportGate.Wait(0)) { response.StatusCode = 429; return; }
                 acquired = exportGate;
                 int category = path[^1] - '0';
-                var source = await OnUiAsync(() => dashboard.CaptureExport(category), token).ConfigureAwait(false);
+                var source = await OnUiAsync(() => host.CaptureExport(category), token).ConfigureAwait(false);
                 if (source == null) { response.StatusCode = 409; return; }
                 string tmp = Path.Combine(PortableStorage.Current.TempPath, $"preview-export-{Guid.NewGuid():N}.part");
                 try
@@ -121,14 +91,14 @@ internal sealed partial class PreviewServer
             {
                 if (!uploadGate.Wait(0)) { response.StatusCode = 429; return; }
                 acquired = uploadGate;
-                bool ready = await OnUiAsync(() => dashboard.GetWebState(0).CanClear, token).ConfigureAwait(false);
+                bool ready = await OnUiAsync(() => host.Tasks.GetWebState(0).CanClear, token).ConfigureAwait(false);
                 if (!ready) { response.StatusCode = 409; return; }
                 WebUploadFile? draft = await WebUploadFile.ReceiveAsync(request.Body, request.ContentLength!.Value, token).ConfigureAwait(false);
                 int rows = draft.Rows;
                 try
                 {
                     var selected = draft;
-                    if (!await OnUiAsync(() => dashboard.AcceptWebUpload(selected), token).ConfigureAwait(false))
+                    if (!await OnUiAsync(() => host.AcceptUpload(selected), token).ConfigureAwait(false))
                     { response.StatusCode = 409; return; }
                     draft = null; // Accepted by the desktop. Lifetime now follows its selection.
                 }
@@ -144,12 +114,12 @@ internal sealed partial class PreviewServer
                 await request.Body.ReadExactlyAsync(body, token).ConfigureAwait(false);
                 var action = ParseCommand(body);
                 if (action is null) { response.StatusCode = 400; return; }
-                if (!await OnUiAsync(() => dashboard.ApplyWebCommand(action), token).ConfigureAwait(false))
+                if (!await OnUiAsync(() => host.Tasks.ApplyWebCommand(action), token).ConfigureAwait(false))
                 { response.StatusCode = 409; return; }
                 await ReplyAsync(context, new { ok = true }, token).ConfigureAwait(false);
                 return;
             }
-            var state = await OnUiAsync(() => dashboard.GetWebState(path[^1] - '0'), token).ConfigureAwait(false);
+            var state = await OnUiAsync(() => host.Tasks.GetWebState(path[^1] - '0'), token).ConfigureAwait(false);
             await ReplyAsync(context, state, token).ConfigureAwait(false);
         }
         catch (JsonException) { if (!response.HasStarted) response.StatusCode = 400; }
@@ -211,7 +181,7 @@ internal sealed partial class PreviewServer
     private async Task<T> OnUiAsync<T>(Func<T> action, CancellationToken token)
     {
         using var span = DebugTrace.Measure("web.ui.dispatch");
-        var window = dashboard ?? throw new InvalidOperationException();
+        var window = taskHost?.Dispatcher ?? throw new InvalidOperationException();
         var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         int phase = 0;
         using var registration = token.Register(() =>

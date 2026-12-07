@@ -69,6 +69,7 @@ internal sealed partial class DashboardWebTest : IAsyncDisposable
         Check((int)response.StatusCode == 200 && response.Headers.TryGetValues("Set-Cookie", out var values) &&
             values.Any(value => value.Contains("httponly", StringComparison.OrdinalIgnoreCase) &&
                 value.Contains("samesite=strict", StringComparison.OrdinalIgnoreCase)), 627);
+        await RowViewContractTests.ReadBodyAsync(response);
         status = await Send("/auth");
         Check(status.Code == 200 && IsLoggedIn(status.Body), 628);
     }
@@ -104,7 +105,7 @@ internal sealed partial class DashboardWebTest : IAsyncDisposable
         if (content != null) content.Headers.ContentType = MediaTypeHeaderValue.Parse(type);
         using var request = Request(path, content, sameOrigin);
         using var response = await (authenticated ? client : anonymous).SendAsync(request);
-        return ((int)response.StatusCode, await response.Content.ReadAsStringAsync());
+        return ((int)response.StatusCode, await RowViewContractTests.ReadBodyAsync(response));
     }
 
     private async Task<JsonElement> State(int category)
@@ -166,7 +167,7 @@ internal sealed partial class DashboardWebTest : IAsyncDisposable
         finally { slow.Release.TrySetResult(); }
         using var firstReply = await sending;
         Check(exclusive && (int)firstReply.StatusCode == 200, 605);
-        using var json = JsonDocument.Parse(await firstReply.Content.ReadAsStringAsync());
+        using var json = JsonDocument.Parse(await RowViewContractTests.ReadBodyAsync(firstReply));
         Check(json.RootElement.GetProperty("rows").GetInt32() == rows, 606);
 
         foreach (string invalid in new[] { "label----mock1", SmallPair + "demo2----invalid",

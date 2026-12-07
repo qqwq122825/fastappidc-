@@ -8,11 +8,10 @@ namespace SingleProcessPreview;
 
 internal sealed partial class DashboardWebTest
 {
-    // Matches the active and historical table headers in main/src/Node.Host/wwwroot/index.html.
+    // Both clients must display exactly the public RowView columns in the same order.
     private static readonly string[] ResultColumns =
     [
-        "#", "账号", "密码", "状态", "验证耗时", "SRP计算耗时", "超时次数", "设备ID（缩略）", "设备型号",
-        "OS版本", "使用", "HTTP", "业务码", "阶段", "原因", "苹果原始原因", "超时详情"
+        "行号", "账号", "密码", "结果分类", "耗时(ms)", "超时次数", "入口切换次数", "尝试次数", "设备用量(used/max)", "原因文案"
     ];
 
     internal async Task<int> ValidateColumnsAndCapacity(DashboardForm form, DataGridView grid)
@@ -62,37 +61,45 @@ internal sealed partial class DashboardWebTest
     private static int I(JsonElement row, string field) => row.GetProperty(field).GetInt32();
     private static string? S(JsonElement row, string field) => row.GetProperty(field).GetString();
 
-    // Inspect the HTTP model and actual DataGridView cells after the same real run. With six
-    // seconds and no retries, a final ingress failure had no preceding simulated HTTP status.
-    internal async Task<(int Unavailable, int Ingress)> VerifyFaultRows(DataGridView grid)
+    // The projected HTTP row, the grid and the independently committed result must agree.
+    // Read the backing values in the test only, without adding protocol details to the UI.
+    internal async Task<(int Unavailable, int Ingress)> VerifyFaultRows(DataGridView grid, string database, int quota)
     {
         var state = await State(8);
         var items = state.GetProperty("items").EnumerateArray().ToArray();
-        Check(items.Length == 100 && grid.RowCount == items.Length, 719);
+        Check(items.Length == 100 && grid.RowCount == items.Length && I(state, "deviceUses") != quota, 719);
+        var stored = await Task.Run(() => items.Select(r => SimulationStore.InspectRow(database, I(r, "number"))).ToArray());
         int seen503 = 0, seenIngress = 0;
         for (int i = 0; i < items.Length; i++)
         {
             var r = items[i];
             var cells = grid.Rows[i].Cells;
-            var final503 = r.GetProperty("final503").GetBoolean();
-            var finalIngress = r.GetProperty("finalIngressFault").GetBoolean();
-            int httpCount = I(r,"unavailable503Count"), ingressCount = I(r,"ingressFaultCount"), useCount = I(r,"useCount");
-            string? text(int n) => Convert.ToString(cells[n].Value, CultureInfo.CurrentCulture);
-            Check(Convert.ToInt32(cells[0].Value) == I(r, "number") && text(1) == S(r,"account") &&
-                text(2) == S(r,"password") && text(3) == "其他" && S(r,"outcome") == "其他" &&
-                text(4) == $"{r.GetProperty("milliseconds").GetInt64() / 1000d:F2} 秒" && text(5) == "未执行" &&
-                Convert.ToInt32(cells[6].Value) == 0 && I(r,"timeoutCount") == 0 && I(r,"retries") == 0 &&
-                text(7) == S(r,"deviceId") && text(8) == S(r,"deviceModel") && text(9) == S(r,"osVersion") &&
-                Convert.ToInt32(cells[10].Value) == useCount && useCount >= 1 && useCount <= I(state, "deviceUses"), 720);
-            Check(!(final503 && finalIngress) && httpCount == (final503 ? 1 : 0) && ingressCount == (finalIngress ? 1 : 0) &&
-                text(11) == (final503 ? "503（模拟，最终）" : "—") && text(12) == "SIM-08" && S(r,"businessCode") == text(12) &&
-                text(13) == "模拟完成" && S(r,"stage") == text(13) && text(14) == S(r,"reason") && text(15) == "—" &&
-                text(16) == "—" && S(r, "timeoutDetail") == text(16), 721);
-            if (final503) { Check(text(14)!.Contains("503") && text(14)!.Contains("模拟"), 722); seen503++; }
-            if (finalIngress) { Check(text(14)!.Contains("入口故障") && !text(14)!.Contains("503"), 723); seenIngress++; }
+            var sql = stored[i];
+            var usage = r.GetProperty("deviceUsage");
+            string reason = S(r, "reason")!;
+            Check(sql.Category == 8 && sql.Milliseconds == r.GetProperty("elapsedMs").GetInt64() &&
+                I(r,"timeoutCount") == sql.TimeoutCount && I(r,"attemptCount") == sql.Retries + 1 &&
+                I(r,"entrySwitchCount") == 0 && I(usage,"used") == sql.DeviceUseCount && I(usage,"max") == quota &&
+                S(r,"outcome") == "其他", 720);
+            CheckCells(r, cells);
+            Check(!(sql.Final503 && sql.FinalIngressFault) && sql.Unavailable503Count == (sql.Final503 ? 1 : 0) &&
+                sql.IngressFaultCount == (sql.FinalIngressFault ? 1 : 0), 721);
+            if (sql.Final503) { Check(reason.Contains("503") && reason.Contains("模拟"), 722); seen503++; }
+            if (sql.FinalIngressFault) { Check(reason.Contains("入口故障") && !reason.Contains("503"), 723); seenIngress++; }
         }
         Check(seen503 > 0 && seenIngress > 0, 724);
         return (seen503, seenIngress);
+    }
+
+    private static void CheckCells(JsonElement row, DataGridViewCellCollection cells)
+    {
+        var usage = row.GetProperty("deviceUsage");
+        Check(cells.Count == ResultColumns.Length && Convert.ToInt32(cells[0].Value) == I(row,"number") &&
+            Equals(cells[1].Value, S(row,"account")) && Equals(cells[2].Value, S(row,"password")) &&
+            Equals(cells[3].Value, S(row,"outcome")) && Convert.ToInt64(cells[4].Value) == row.GetProperty("elapsedMs").GetInt64() &&
+            Convert.ToInt32(cells[5].Value) == I(row,"timeoutCount") && Convert.ToInt32(cells[6].Value) == I(row,"entrySwitchCount") &&
+            Convert.ToInt32(cells[7].Value) == I(row,"attemptCount") && Equals(cells[8].Value, $"{I(usage,"used")}/{I(usage,"max")}") &&
+            Equals(cells[9].Value, S(row,"reason")), 742);
     }
 
     internal async Task VerifyFaultSummary(SimulationView desktop)
@@ -110,11 +117,9 @@ internal sealed partial class DashboardWebTest
 
     internal static void CheckTimeoutDetails(JsonElement row, DataGridViewCellCollection cells)
     {
-        Check(I(row,"unavailable503Count") == 0 && I(row,"ingressFaultCount") == 0 &&
-            !row.GetProperty("final503").GetBoolean() && !row.GetProperty("finalIngressFault").GetBoolean() &&
-            I(row,"timeoutCount") == 2 && I(row,"retries") == 1 && S(row,"businessCode") == "SIM-07" &&
-            S(row,"stage") == "模拟完成" && S(row,"timeoutDetail") is {} detail &&
-            detail.Contains("2 次") && detail.Contains("超时") && Equals(cells[16].Value, detail) &&
-            Equals(cells[11].Value,"—") && Equals(cells[15].Value,"—"), 725);
+        CheckCells(row, cells);
+        Check(I(row,"timeoutCount") == 2 && I(row,"attemptCount") == 2 && I(row,"entrySwitchCount") == 0 &&
+            I(row.GetProperty("deviceUsage"), "max") == 4 && S(row,"outcome") == "超时" &&
+            S(row,"reason")!.Contains("超时"), 725);
     }
 }

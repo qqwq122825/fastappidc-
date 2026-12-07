@@ -71,7 +71,7 @@ internal sealed partial class PreviewServer : IAsyncDisposable
 
     private PreviewServer(IPAddress ip, DashboardForm? dashboard, int port, string password)
     {
-        this.dashboard = dashboard;
+        taskHost = dashboard is null ? null : new TaskHost(dashboard, dashboard, dashboard.AcceptWebUpload, dashboard.CaptureExport);
         address = ip;
         allowExternalPeer = !IPAddress.IsLoopback(ip) && password != "mtx123";
         passwordHash = SHA256.HashData(Encoding.UTF8.GetBytes(password));

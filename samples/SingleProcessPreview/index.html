@@ -44,7 +44,7 @@ progress::-webkit-progress-bar{background:#e6e9ef}progress::-webkit-progress-val
 #fileProgress{margin-top:10px;height:5px}.stats{display:grid;gap:5px;color:var(--muted);margin-top:11px;font-size:13px;font-variant-numeric:tabular-nums}.stats p:empty{display:none}#simSummary{color:#203859}
 #filter{width:auto;min-width:118px}#tableInfo{margin:3px 0 12px;font-size:12px}
 .scroll{overflow:auto;overscroll-behavior-x:contain;max-width:100%;max-height:445px;border:1px solid var(--line);border-radius:7px}
-table{border-collapse:separate;border-spacing:0;width:100%;min-width:1530px;font-size:13px;text-align:left;font-variant-numeric:tabular-nums}
+table{border-collapse:separate;border-spacing:0;width:100%;min-width:900px;font-size:13px;text-align:left;font-variant-numeric:tabular-nums}
 th,td{padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 th{background:#f5f6f8;position:sticky;top:0;font-weight:600;color:#475467;font-size:12px}tr:last-child td{border-bottom:0}tbody tr:nth-child(even){background:#fafbfd}
 .empty{text-align:center;color:var(--muted);padding:30px;white-space:normal}
@@ -64,7 +64,7 @@ th{background:#f5f6f8;position:sticky;top:0;font-weight:600;color:#475467;font-s
 </style>
 </head>
 <body>
-<header><div class="shell bar"><div class="brand"><h1>ID 校验</h1><span class="tech">C# · .NET 10</span><span class="badge">离线模拟 0.7.2</span></div><div class="tools"><span id="connection" class="badge" role="status">等待连接</span><button id="refresh" type="button" hidden disabled>刷新状态</button><button type="button" id="logout" hidden>退出登录</button></div></div></header>
+<header><div class="shell bar"><div class="brand"><h1>ID 校验</h1><span class="tech">C# · .NET 10</span><span class="badge">离线模拟 0.7.3</span></div><div class="tools"><span id="connection" class="badge" role="status">等待连接</span><button id="refresh" type="button" hidden disabled>刷新状态</button><button type="button" id="logout" hidden>退出登录</button></div></div></header>
 <section class="card login-panel" id="loginPanel" aria-labelledby="loginTitle"><h2 id="loginTitle">登录本地模拟台</h2><p class="muted">使用桌面端设置的访问密码。仅在本机或可信局域网使用，HTTP 连接不会加密传输。</p><form id="loginForm"><label for="accessPassword">访问密码</label><input id="accessPassword" type="password" autocomplete="current-password" maxlength="128" required><button type="submit" class="primary" id="login">登录</button><p class="feedback" role="status" id="loginMessage">正在确认登录状态…</p></form></section>
 <main class="shell grid" id="panel" hidden>
 <aside class="card" aria-labelledby="settingsTitle">
@@ -86,7 +86,7 @@ th{background:#f5f6f8;position:sticky;top:0;font-weight:600;color:#475467;font-s
 <hr>
 <div class="actions"><button id="start" type="button" class="primary" disabled>开始验证</button><button id="pause" type="button" disabled>暂停</button><button id="stop" type="button" class="danger" disabled>终止任务</button></div>
 <p id="notice" class="feedback" role="status"></p>
-<p class="note">设备、公共头及验证结果均为本机模拟。不会执行 SRP 计算，也不会连接登录服务。</p>
+<p class="note">设备、公共头及验证结果均为本机模拟。不会连接登录服务。</p>
 </aside>
 <div class="right">
 <section class="card" aria-labelledby="simTitle"><div class="bar"><h2 id="simTitle">进度与结果</h2><span class="badge" id="simStatus">等待连接</span></div>
@@ -96,8 +96,8 @@ th{background:#f5f6f8;position:sticky;top:0;font-weight:600;color:#475467;font-s
 </dl><progress id="simProgress" aria-label="已返回行数占总数的比例" value="0" max="1" hidden></progress>
 <div class="stats"><p id="simSummary">正在确认本次会话状态。</p><p id="simStages"></p><p id="simResources"></p><p id="simEvents"></p></div>
 </section>
-<section class="card" aria-labelledby="tableTitle"><div class="bar"><h2 id="tableTitle">当前任务结果</h2><div class="tools"><select id="filter" aria-label="结果分类" disabled><option>全部行</option><option>密码正确</option><option>密码错误</option><option>未激活</option><option>锁定</option><option>双重验证</option><option>不存在</option><option>超时</option><option>其他</option></select><a id="export" class="download" role="link" aria-disabled="true" download>导出</a><button id="clear" type="button" disabled>清空本次</button></div></div><p class="muted" id="tableInfo">每类显示最近 100 条。左右滚动查看全部 17 列。任务完成或终止后，可导出全部已提交的合成结果。</p>
-<div class="scroll" tabindex="0" role="region" aria-label="模拟结果表格"><table><thead><tr><th>#</th><th>账号</th><th>密码</th><th>状态</th><th>验证耗时</th><th>SRP计算耗时</th><th>超时次数</th><th>设备ID（缩略）</th><th>设备型号</th><th>OS版本</th><th>使用</th><th>HTTP</th><th>业务码</th><th>阶段</th><th>原因</th><th>苹果原始原因</th><th>超时详情</th></tr></thead><tbody id="results"><tr><td colspan="17" class="empty">等待连接</td></tr></tbody></table></div>
+<section class="card" aria-labelledby="tableTitle"><div class="bar"><h2 id="tableTitle">当前任务结果</h2><div class="tools"><select id="filter" aria-label="结果分类" disabled><option>全部行</option><option>密码正确</option><option>密码错误</option><option>未激活</option><option>锁定</option><option>双重验证</option><option>不存在</option><option>超时</option><option>其他</option></select><a id="export" class="download" role="link" aria-disabled="true" download>导出</a><button id="clear" type="button" disabled>清空本次</button></div></div><p class="muted" id="tableInfo">每类显示最近 100 条。任务完成或终止后，可导出全部已提交的合成结果。</p>
+<div class="scroll" tabindex="0" role="region" aria-label="模拟结果表格"><table><thead><tr><th>行号</th><th>账号</th><th>密码</th><th>结果分类</th><th>耗时(ms)</th><th>超时次数</th><th>入口切换次数</th><th>尝试次数</th><th>设备用量(used/max)</th><th>原因文案</th></tr></thead><tbody id="results"><tr><td colspan="10" class="empty">等待连接</td></tr></tbody></table></div>
 <div class="bar muted" id="meta"><span>本次会话 · 合成数据</span><span id="last">尚未刷新</span></div></section>
 <details class="card capacity" id="capacity">
 <summary>容量演示</summary>
@@ -161,7 +161,7 @@ $('capacity').addEventListener('toggle',()=>{if($('capacity').open)loadCapacity(
 $('capTime').addEventListener('change',drawCapacity);
 function notify(msg='',bad=false){text('notice',msg);$('notice').dataset.error=String(bad)}
 function badge(id,msg,kind){text(id,msg);$(id).dataset.state=kind}
-function rowMessage(msg){lastSignature='';const td=document.createElement('td');td.colSpan=17;td.className='empty';td.textContent=msg;
+function rowMessage(msg){lastSignature='';const td=document.createElement('td');td.colSpan=$('results').closest('table').tHead.rows[0].cells.length;td.className='empty';td.textContent=msg;
  const tr=document.createElement('tr');tr.append(td);$('results').replaceChildren(tr)}
 function reset(reason='等待确认'){
  live=null;handshaken=false;for(const n of metricNames)text('sim-'+n,'—');
@@ -205,27 +205,26 @@ function showStats(v) {
  text('simEvents','累计超时 '+count(v.timeoutEvents)+' 次'+(whole(v.unavailable503Events)?' · 模拟 503 '+count(v.unavailable503Events)+' 次':'')+(whole(v.ingressFaultEvents)?' · 模拟入口故障 '+count(v.ingressFaultEvents)+' 次':'')+' · 重试 '+count(v.retries)+' 次 · 虚拟用时 '+one.format(v.elapsedMs/1000)+' 秒 · 验证速度取最近约 1 秒实际时间的返回行数'+(v.rate>0&&v.status==='模拟中'?' · 预计剩余 '+duration(v.remaining/v.rate):''));
 }
 const outcomes=['密码正确','密码错误','未激活','锁定','双重验证','不存在','超时','其他'];
+const rowFields=new Set(['number','account','password','outcome','elapsedMs','timeoutCount','entrySwitchCount','attemptCount','deviceUsage','reason']);
 function showRows(items) {
  if(!Array.isArray(items)||items.length>100)throw Error('rows');
  const sig=JSON.stringify(items);if(sig===lastSignature)return;
  if(!items.length){rowMessage('该分类暂无模拟结果');lastSignature=sig;return}
  const frag=document.createDocumentFragment();
  for(const r of items){
-  if(!whole(r.number)||!whole(r.milliseconds)||!outcomes.includes(r.outcome)||
-    (r.account&&!/^demo[0-9]{1,8}$/i.test(r.account))||(r.password&&!/^mock[0-9]{1,8}$/i.test(r.password)))throw Error('row');
-  const id=String(r.deviceId||'');const shortId=id.length>14?id.slice(0,7)+'…'+id.slice(-4):id;
-  const count503=whole(r.unavailable503Count)?r.unavailable503Count:0;
-  const ingress=whole(r.ingressFaultCount)?r.ingressFaultCount:0;
-  const http=r.finalIngressFault===true?'—':r.final503===true?'503（模拟，最终）':count503>0?'503（模拟，已重试）':'—';
-  const reason=[r.reason,count503?'模拟 503 共 '+count503+' 次':'',ingress?'入口故障 '+ingress+' 次':'',r.finalIngressFault?'最终无 HTTP 响应':''].filter(Boolean).join(' · ')||'—';
-  const data=[count(r.number),r.account||'—',r.password||'—',r.outcome,one.format(r.milliseconds/1000)+' 秒','未执行',
-    whole(r.timeoutCount)?count(r.timeoutCount):'—',shortId||(whole(r.deviceLabel)?'模拟-'+r.deviceLabel:'—'),r.deviceModel||'—',r.osVersion||'—',
-    whole(r.useCount)?count(r.useCount):'—',http,r.businessCode||'—',r.stage||'—',reason,'—',r.timeoutDetail||'—'];
+  if(!r||Object.keys(r).some(k=>!rowFields.has(k))||!whole(r.number)||!outcomes.includes(r.outcome)||!whole(r.elapsedMs)||!whole(r.timeoutCount)||
+     !whole(r.entrySwitchCount)||!whole(r.attemptCount)||r.attemptCount<1||typeof r.reason!=='string'||
+     !whole(r.deviceUsage?.used)||!whole(r.deviceUsage.max)||r.deviceUsage.used>r.deviceUsage.max||
+     Object.keys(r.deviceUsage).some(k=>k!=='used'&&k!=='max')||
+     typeof r.account!=='string'||!/^demo[0-9]{1,8}$/i.test(r.account)||
+     typeof r.password!=='string'||!/^mock[0-9]{1,8}$/i.test(r.password))throw Error('row');
+  const data=[count(r.number),r.account,r.password,r.outcome,count(r.elapsedMs),count(r.timeoutCount),
+    count(r.entrySwitchCount),count(r.attemptCount),r.deviceUsage.used+'/'+r.deviceUsage.max,r.reason];
   const tr=document.createElement('tr');
   for(const [i,value] of data.entries()){
    const td=document.createElement('td');td.textContent=value;
-   if(i===3){td.className=r.outcome==='密码正确'?'good':r.outcome==='密码错误'?'bad':r.outcome==='超时'?'warm':'';if(r.reason)td.title=r.reason}
-   if(i===7&&id)td.title=id;tr.append(td);
+   if(i===3){td.className=r.outcome==='密码正确'?'good':r.outcome==='密码错误'?'bad':r.outcome==='超时'?'warm':'';td.title=r.reason}
+   tr.append(td);
   }frag.append(tr);
  }
  $('results').replaceChildren(frag);lastSignature=sig;

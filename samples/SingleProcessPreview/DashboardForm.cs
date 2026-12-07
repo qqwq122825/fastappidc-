@@ -17,10 +17,8 @@ internal sealed partial class DashboardForm
     private int previewCount = -1;
     private VirtualSimulation? previewSource;
     private static readonly int[] Factors = [1, 100, 10_000, 100_000, 0];
-    private readonly SimulatedResult[][] pages = Enumerable.Range(0, 9)
-        .Select(_ => Array.Empty<SimulatedResult>()).ToArray();
-    private readonly WebTaskRow[]?[] formattedPages = new WebTaskRow[9][];
-    private WebTaskRow[] rows = [];
+    private readonly TaskRowPages resultPages = new();
+    private RowView[] rows = [];
     private CapacityDialog? capacityWindow;
     private CancellationTokenSource? disk;
     private bool simulating, paused, stopping, exitPending, disposed;
@@ -52,10 +50,8 @@ internal sealed partial class DashboardForm
             e.Value = e.ColumnIndex switch
             {
                 0 => r.Number, 1 => r.Account, 2 => r.Password, 3 => r.Outcome,
-                4 => $"{r.Milliseconds / 1000d:F2} 秒", 5 => "未执行", 6 => r.TimeoutCount,
-                7 => r.DeviceId, 8 => r.DeviceModel, 9 => r.OsVersion, 10 => r.UseCount,
-                11 => r.FinalIngressFault ? "—" : r.Final503 ? "503（模拟，最终）" : r.Unavailable503Count > 0 ? "503（模拟，已重试）" : "—",
-                12 => r.BusinessCode, 13 => r.Stage, 14 => r.Reason, 15 => "—", 16 => r.TimeoutDetail, _ => ""
+                4 => r.ElapsedMs, 5 => r.TimeoutCount, 6 => r.EntrySwitchCount, 7 => r.AttemptCount,
+                8 => $"{r.DeviceUsage.Used}/{r.DeviceUsage.Max}", 9 => r.Reason, _ => null
             };
         };
         grid.CellToolTipTextNeeded += (_, e) =>
@@ -378,7 +374,7 @@ internal sealed partial class DashboardForm
     {
         using var elapsed = DebugTrace.Measure("ui.render");
         var s = SimulationView.Current;
-        state.Text = $"单进程  ·  离线模拟 0.7.2    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
+        state.Text = $"单进程  ·  离线模拟 0.7.3    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
         int[] counts = [s.Total, s.Completed, s.Remaining, 0, s.Correct, s.Incorrect, s.Locked, s.Inactive,
             s.TwoFactor, s.Missing, s.TimedOut, s.Other];
         for (int i = 0; i < metrics.Length; i++)
@@ -406,8 +402,7 @@ internal sealed partial class DashboardForm
         if (previewSource != model || previewCount != s.Completed)
         {
             using var copy = DebugTrace.Measure("ui.copy.previews");
-            for (int i = 0; i < pages.Length; i++) pages[i] = model?.Recent(i) ?? [];
-            Array.Clear(formattedPages);
+            resultPages.Capture(model, activeLabels);
             previewSource = model;
             previewCount = s.Completed;
             ShowPage();
@@ -417,7 +412,7 @@ internal sealed partial class DashboardForm
     private void ShowPage()
     {
         using var elapsed = DebugTrace.Measure("ui.grid");
-        rows = PreviewRows(Math.Max(filter.SelectedIndex, 0));
+        rows = resultPages.Get(Math.Max(filter.SelectedIndex, 0));
         results.Text = $"当前任务结果  ·  最近 {rows.Length} 行  ·  设备资料为模拟值";
         if (grid.RowCount != rows.Length) grid.RowCount = rows.Length;
         grid.Invalidate();
@@ -440,6 +435,7 @@ internal sealed partial class DashboardForm
             disposed = true;
             ReleaseUpload();
             activeLabels = null;
+            resultPages.Capture(null, null);
             settingsMenu.Dispose();
             tips.Dispose();
             debugPulse.Dispose();

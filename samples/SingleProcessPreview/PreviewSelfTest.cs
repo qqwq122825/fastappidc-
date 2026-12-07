@@ -37,7 +37,7 @@ internal static class PreviewSelfTest
                 var page = await SendAsync(client, origin + "/");
                 if (page.Status != 200 || string.IsNullOrWhiteSpace(page.Csp) ||
                     !page.Body.Contains("本次会话", StringComparison.Ordinal) ||
-                    new[] { "./snapshot", "./task/state/", "./task/upload", "./task/control", "./login", "访问密码", "账号", "密码", "验证耗时" }
+                    new[] { "./snapshot", "./task/state/", "./task/upload", "./task/control", "./login", "访问密码", "账号", "密码", "耗时(ms)" }
                         .Any(item => !page.Body.Contains(item, StringComparison.Ordinal)) ||
                     page.Body.Contains(key, StringComparison.Ordinal)) return step;
 
@@ -202,6 +202,6 @@ internal static class PreviewSelfTest
         using var response = await client.SendAsync(request);
         string csp = response.Headers.TryGetValues("Content-Security-Policy", out var values)
             ? string.Join(" ", values) : "";
-        return new((int)response.StatusCode, await response.Content.ReadAsStringAsync(), csp);
+        return new((int)response.StatusCode, await RowViewContractTests.ReadBodyAsync(response), csp);
     }
 }
