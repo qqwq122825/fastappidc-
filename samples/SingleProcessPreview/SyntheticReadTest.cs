@@ -205,8 +205,21 @@ internal static class SyntheticReadTest
             path[1] != ':' || (path[2] != '\\' && path[2] != '/') || path.AsSpan(2).Contains(':') ||
             !string.Equals(Path.GetExtension(path), ".txt", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(message);
-        string full = Path.GetFullPath(path);
-        var drive = new DriveInfo(Path.GetPathRoot(full)!);
+        // Windows can translate a DOS device name into a namespace path during
+        // canonicalization. Check the original components before asking the OS
+        // about either the drive or the file.
+        foreach (var part in path[3..].Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
+            if (Reserved(part)) throw new InvalidDataException(message);
+
+        string full;
+        try { full = Path.GetFullPath(path); }
+        catch (ArgumentException) { throw new InvalidDataException(message); }
+        catch (NotSupportedException) { throw new InvalidDataException(message); }
+        string? root = Path.GetPathRoot(full);
+        if (root is not { Length: 3 } || !char.IsAsciiLetter(root[0]) ||
+            root[1] != ':' || (root[2] != '\\' && root[2] != '/'))
+            throw new InvalidDataException(message);
+        var drive = new DriveInfo(root);
         if (drive.DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
             throw new InvalidDataException(message);
 

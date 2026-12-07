@@ -72,7 +72,7 @@ internal sealed partial class DashboardForm : Form
         state.ForeColor = Accent;
         top.Controls.Add(state, 0, 0);
         var toolbar = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-        toolbar.Controls.AddRange([sample, web, scenes, clear, history]);
+        toolbar.Controls.AddRange([sample, cpu, web, scenes, clear, history]);
         top.Controls.Add(toolbar, 1, 0);
         frame.Controls.Add(top, 0, 0);
         var content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
@@ -142,7 +142,7 @@ internal sealed partial class DashboardForm : Form
         counters.RowCount = 3;
         counters.RowStyles.Clear();
         for (int i = 0; i < 3; i++) counters.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 3));
-        string[] titles = ["总数", "完成", "剩余", "落盘速度（条/秒）", "密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"];
+        string[] titles = ["总数", "已返回", "剩余", "落盘速度（条/秒）", "密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"];
         for (int i = 0; i < titles.Length; i++)
         {
             var pair = Stack(24, 0);

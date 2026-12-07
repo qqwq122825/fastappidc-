@@ -21,6 +21,8 @@ internal static class Program
             if (logs != 0) return logs;
             int memory = Task.Run(MemoryReadTestChecks.Run).GetAwaiter().GetResult();
             if (memory != 0) return memory;
+            int cpu = CpuSample.SelfTest(out string cpuReport);
+            if (cpu != 0) return cpu;
             int sql = Task.Run(StoreChecks.Run).GetAwaiter().GetResult();
             if (sql != 0) return sql;
             int ui = LocalDemoUiTest.Run();
@@ -36,6 +38,7 @@ internal static class Program
                 using var report = new StreamWriter(stream);
                 report.WriteLine(SimulationTests.Summary);
                 report.WriteLine(DashboardUiTest.Summary);
+                report.WriteLine(cpuReport);
             }
             int local = Task.Run(LocalDemoTests.RunAsync).GetAwaiter().GetResult();
             return local != 0 ? local : Task.Run(PreviewSelfTest.RunAsync).GetAwaiter().GetResult();

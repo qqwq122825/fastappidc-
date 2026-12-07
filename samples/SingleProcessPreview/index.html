@@ -76,6 +76,10 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
 .totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px 14px;margin:25px 0 23px}
 .totals dd{color:#0d2537;font:700 clamp(21px,2.5vw,29px)/1.25 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
 .totals dt{font-size:14px}
+.write-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--field);padding:12px 14px;border-radius:8px;margin:0 0 16px;gap:8px}
+.write-counts>div+div{border-left:1px solid var(--line);padding-left:12px}
+.write-counts dt{font-size:13px}.write-counts dd{font-size:clamp(17px,2vw,23px);font-variant-numeric:tabular-nums}
+.write-counts>div:nth-child(2) dd{color:#086b63}.write-counts .outstanding{color:#955008}
 .dashboard progress{display:block;width:100%;height:8px;border:0;background:#e5ebf0;border-radius:6px;overflow:hidden;accent-color:#087268}
 .dashboard progress::-webkit-progress-bar{background:#e5ebf0}
 .dashboard progress::-webkit-progress-value{background:#087268}
@@ -149,8 +153,8 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
     </div>
     <dl class="totals">
       <div><dt>总数</dt><dd id="sim-total">—</dd></div>
-      <div><dt>完成</dt><dd id="sim-completed">—</dd></div>
-      <div><dt>剩余</dt><dd id="sim-remaining">—</dd></div>
+      <div><dt>模拟已返回</dt><dd id="sim-completed">—</dd></div>
+      <div><dt>待返回</dt><dd id="sim-remaining">—</dd></div>
       <div><dt>落盘速度（条 / 秒）</dt><dd id="sim-rate">—</dd></div>
       <div><dt>密码正确</dt><dd id="sim-correct">—</dd></div>
       <div><dt>密码错误</dt><dd id="sim-incorrect">—</dd></div>
@@ -161,7 +165,12 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
       <div><dt>超时</dt><dd id="sim-timedOut">—</dd></div>
       <div><dt>其他</dt><dd id="sim-other">—</dd></div>
     </dl>
-    <progress id="simProgress" hidden value="0" max="1" aria-label="离线模拟进度"></progress>
+    <dl id="simWrites" class="write-counts" aria-label="模拟与持久化" hidden>
+      <div><dt>已返回</dt><dd id="sim-returned">—</dd></div>
+      <div><dt>SQLite 已提交</dt><dd id="sim-committed">—</dd></div>
+      <div><dt>未提交</dt><dd id="sim-pending">—</dd></div>
+    </dl>
+    <progress id="simProgress" hidden value="0" max="1" aria-label="SQLite 已提交占总行数的比例"></progress>
     <div class="sim-info">
       <p id="simSummary">等待桌面端提供模拟统计。</p>
       <p id="simStages"></p>
@@ -263,7 +272,8 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
   const rateFormat = new Intl.NumberFormat('zh-CN',{minimumFractionDigits:1,maximumFractionDigits:1});
   function resetSimulation(status,description) {
     el('dashboard').setAttribute('data-missing','');
-    for (const name of [...counters,'rate']) text('sim-'+name,'—');
+    for (const name of [...counters,'rate','returned','committed','pending']) text('sim-'+name,'—');
+    el('simWrites').hidden = true;
     el('simProgress').value = 0;
     el('simProgress').hidden = true;
     text('simStatus',status);
@@ -272,28 +282,35 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
     text('simEvents','');
   }
   function showSimulation(data) {
-    const fields = [...counters,...stages,'concurrency','active','retries','timeoutEvents','elapsedMs'];
+    const fields = [...counters,...stages,'committed','pending','concurrency','active','retries','timeoutEvents','elapsedMs'];
     const sum = names => names.reduce((value,name) => value + data[name],0);
     if (!data || typeof data.status !== 'string' || !data.status.trim() ||
         !Number.isFinite(data.rate) || data.rate < 0 ||
         fields.some(name => !Number.isSafeInteger(data[name]) || data[name] < 0) ||
         data.total !== data.completed + data.remaining || data.completed !== sum(categories) ||
+        data.committed > data.completed || data.pending !== data.completed - data.committed ||
+        (data.status === '已完成' && (data.total !== data.committed || data.active !== 0)) ||
         data.active > data.concurrency || data.active !== sum(stages)) throw Error('simulation');
     el('dashboard').removeAttribute('data-missing');
     for (const name of counters) text('sim-'+name,number.format(data[name]));
+    text('sim-returned',number.format(data.completed));
+    text('sim-committed',number.format(data.committed));
+    text('sim-pending',number.format(data.pending));
+    el('sim-pending').classList.toggle('outstanding',data.pending > 0);
+    el('simWrites').hidden = false;
     text('sim-rate',rateFormat.format(data.rate));
     text('simStatus',data.status);
     const bar = el('simProgress');
     bar.max = data.total || 1;
-    bar.value = data.completed;
+    bar.value = data.committed;
     bar.hidden = false;
-    const pct = data.total ? Math.floor(data.completed*1000/data.total)/10 : 0;
-    text('simSummary','完成 '+rateFormat.format(pct)+'% · 模拟并发 '+data.active+' / '+data.concurrency+
+    const pct = data.total ? Math.floor(data.committed*1000/data.total)/10 : 0;
+    text('simSummary','SQLite 已提交 '+rateFormat.format(pct)+'% · 模拟并发 '+data.active+' / '+data.concurrency+
       ' · 虚拟用时 '+rateFormat.format(data.elapsedMs/1000)+' 秒');
     text('simStages','模拟阶段　设备准备 '+data.preparing+' · 领取公共头 '+data.headers+
       ' · 等待结果 '+data.waiting+' · 等待重试 '+data.backoff);
     text('simEvents','累计超时 '+number.format(data.timeoutEvents)+' 次 · 已重试 '+
-      number.format(data.retries)+' 次 · 更新于 '+clock.format(new Date()));
+      number.format(data.retries)+' 次 · 速度按已提交行数和实际运行时间计算 · 更新于 '+clock.format(new Date()));
   }
   function lock(locked) {
     const busy = locked || denied;

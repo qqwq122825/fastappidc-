@@ -9,6 +9,12 @@ internal static class DashboardUiTest
     private const int FullSize = 10_000_000;
     internal static string Summary { get; private set; } = "";
 
+    private static bool CountsAgree(SimulationView view) =>
+        view.Committed >= 0 && view.Committed <= view.Completed && view.Completed <= view.Total &&
+        view.Pending == view.Completed - view.Committed && view.Remaining == view.Total - view.Completed &&
+        view.Completed == view.Correct + view.Incorrect + view.Inactive + view.Locked + view.TwoFactor +
+            view.Missing + view.TimedOut + view.Other;
+
     private static bool Filtered(DataGridView grid, string outcome) =>
         grid.Rows.Count == 100 && grid.Rows.Cast<DataGridViewRow>().All(row =>
             Equals(row.Cells[1].Value, outcome));
@@ -94,30 +100,36 @@ internal static class DashboardUiTest
                     { Total: 12, Active: 3, Concurrency: 3, Completed: 0 })) return;
 
                 result = 254;
+                // Pause after output exists, so draining a writer at pause is testable.
+                if (!await UntilAsync(() => SimulationView.Current is { Active: > 0, Completed: > 0 } &&
+                    pause.Enabled)) return;
                 pause.PerformClick();
-                if (!await UntilAsync(() => SimulationView.Current.Status.Contains("暂停") && pause.Enabled)) return;
+                if (!await UntilAsync(() => SimulationView.Current.Status == "已暂停" && pause.Enabled)) return;
                 result = 255;
                 var paused = SimulationView.Current;
+                if (!CountsAgree(paused) || paused.Pending != 0 || paused.Committed != paused.Completed) return;
                 // A full attempt would time out during this interval if the clock kept advancing.
                 await Task.Delay(3000);
                 var held = SimulationView.Current;
-                if (!held.Status.Contains("暂停") || held.Completed != paused.Completed ||
+                if (!CountsAgree(held) || held.Pending != 0 || held.Committed != paused.Committed ||
+                    held.Status != "已暂停" || held.Completed != paused.Completed ||
                     held.Active != paused.Active || held.TimeoutEvents != paused.TimeoutEvents ||
                     held.Retries != paused.Retries || !stop.Enabled) return;
 
                 result = 256;
                 pause.PerformClick();
                 if (!await UntilAsync(() => !SimulationView.Current.Status.Contains("暂停") &&
-                    SimulationView.Current is { Active: > 0, Completed: > 0 } && stop.Enabled)) return;
+                    SimulationView.Current is { Active: > 0 } nowRunning && nowRunning.Completed > paused.Completed && stop.Enabled)) return;
                 result = 257;
                 stop.PerformClick();
                 if (!await UntilAsync(() => start.Enabled && !stop.Enabled && SimulationView.Current.Active == 0)) return;
                 result = 258;
-                if (SimulationView.Current.Total != 12 || SimulationView.Current.Completed >= 12 || !clear.Enabled) return;
+                if (SimulationView.Current is not { Total: 12, Pending: 0 } || !CountsAgree(SimulationView.Current) ||
+                    SimulationView.Current.Completed >= 12 || !clear.Enabled) return;
                 result = 321;
                 var stoppedFile = DatabasePath(form);
                 var stopped = await Task.Run(() => SimulationStore.Inspect(stoppedFile));
-                if (stopped.State != 2 || stopped.Count != SimulationView.Current.Completed ||
+                if (stopped.State != 2 || stopped.Count != SimulationView.Current.Committed ||
                     stopped.Count == 0 || stopped.DistinctNumbers != stopped.Count) return;
                 result = 258;
                 clear.PerformClick();
@@ -132,7 +144,7 @@ internal static class DashboardUiTest
                 start.PerformClick();
                 if (!await UntilAsync(() => start.Enabled && !stop.Enabled && SimulationView.Current.Completed == 300)) return;
                 result = 260;
-                if (SimulationView.Current is not { Total: 300, Active: 0, Remaining: 0, Concurrency: 16,
+                if (SimulationView.Current is not { Total: 300, Committed: 300, Pending: 0, Active: 0, Remaining: 0, Concurrency: 16,
                     TimedOut: 300, TimeoutEvents: 600, Retries: 300 }) return;
                 result = 261;
                 if (!await UntilAsync(() => grid.Rows.Count == 100) || filter.Items.Count != 9) return;
@@ -144,7 +156,7 @@ internal static class DashboardUiTest
                 clear.PerformClick();
                 result = 262;
                 if (!await UntilAsync(() => grid.Rows.Count == 0 && SimulationView.Current is
-                    { Total: 0, Active: 0, Completed: 0, TimedOut: 0, TimeoutEvents: 0, Retries: 0 })) return;
+                    { Total: 0, Active: 0, Completed: 0, Committed: 0, Pending: 0, TimedOut: 0, TimeoutEvents: 0, Retries: 0 })) return;
                 result = 263;
                 preset.PerformClick();
                 if (rows.Value != FullSize || !start.Enabled || SimulationView.Current.Total != 0) return;
@@ -160,7 +172,7 @@ internal static class DashboardUiTest
                 result = 265;
                 start.PerformClick();
                 if (!await UntilAsync(() => start.Enabled && !stop.Enabled &&
-                    SimulationView.Current is { Total: 17, Completed: 17, Active: 0 }) || grid.Rows.Count != 17) return;
+                    SimulationView.Current is { Total: 17, Completed: 17, Committed: 17, Pending: 0, Active: 0 }) || grid.Rows.Count != 17) return;
 
                 // Keep the selection valid at drop time, then break the contents before
                 // Start. Stale in-memory counts and a cached parse must not survive.
@@ -188,7 +200,7 @@ internal static class DashboardUiTest
                 speed.SelectedIndex = speed.Items.Count - 1;
                 start.PerformClick();
                 if (!await UntilAsync(() => start.Enabled && !stop.Enabled &&
-                    SimulationView.Current is { Total: 2, Completed: 2, Active: 0 }) || grid.Rows.Count != 2) return;
+                    SimulationView.Current is { Total: 2, Completed: 2, Committed: 2, Pending: 0, Active: 0 }) || grid.Rows.Count != 2) return;
                 result = 323;
                 var demoFile = DatabasePath(form);
                 var small = await Task.Run(() => SimulationStore.Inspect(demoFile));
@@ -214,14 +226,14 @@ internal static class DashboardUiTest
                 if (start.Enabled || !stop.Enabled || SimulationView.Current.Status != "解析中") return;
                 stop.PerformClick();
                 if (!await UntilAsync(() => start.Enabled && !stop.Enabled) ||
-                    SimulationView.Current is not { Completed: 0, Active: 0 } || grid.Rows.Count != 0) return;
+                    SimulationView.Current is not { Completed: 0, Committed: 0, Pending: 0, Active: 0 } || grid.Rows.Count != 0) return;
 
                 // Run the full desktop path with the actual generated file. Delays post
                 // back to the same WinForms synchronization context as the buttons.
                 result = 270;
                 form.SelectSample(path);
                 int thread = Environment.CurrentManagedThreadId;
-                int heartbeats = 0, lastCount = 0, observedUpdates = 0;
+                int heartbeats = 0, lastCount = 0, lastCommitted = 0, peakPending = 0, observedUpdates = 0;
                 SimulationView? lastRunView = null;
                 long lastBeat = 0, maxGap = 0;
                 var elapsed = Stopwatch.StartNew();
@@ -237,8 +249,12 @@ internal static class DashboardUiTest
                     if (start.Enabled) break;
                     heartbeats++;
                     var tick = SimulationView.Current;
-                    if (tick.Completed < lastCount || tick.Completed > FullSize || !stop.Enabled) return;
+                    if (!CountsAgree(tick) || tick.Completed < lastCount || tick.Completed > FullSize ||
+                        tick.Committed < lastCommitted ||
+                        ((tick.Status is "解析中" or "模拟中") && !stop.Enabled)) return;
                     lastCount = tick.Completed;
+                    lastCommitted = tick.Committed;
+                    peakPending = Math.Max(peakPending, tick.Pending);
                     if (tick.Status == "模拟中" && !ReferenceEquals(tick, lastRunView))
                     {
                         lastRunView = tick;
@@ -249,14 +265,14 @@ internal static class DashboardUiTest
                 result = 271;
                 if (heartbeats < 3 || observedUpdates < 1 || observedUpdates > 1 + elapsed.ElapsedMilliseconds / 1000 ||
                     maxGap > 8500 || stop.Enabled ||
-                    SimulationView.Current is not { Total: FullSize, Completed: FullSize, Remaining: 0,
+                    SimulationView.Current is not { Total: FullSize, Completed: FullSize, Committed: FullSize, Pending: 0, Remaining: 0,
                         Active: 0, Concurrency: 256 } || grid.Rows.Count != 100) return;
 
                 result = 272;
                 var done = SimulationView.Current;
                 int[] counts = [done.Correct, done.Incorrect, done.Inactive, done.Locked, done.TwoFactor,
                     done.Missing, done.TimedOut, done.Other];
-                if (counts.Sum() != FullSize || counts.Any(n => n < 100)) return;
+                if (!CountsAgree(done) || done.Committed < lastCommitted || counts.Sum() != FullSize || counts.Any(n => n < 100)) return;
                 result = 324;
                 var fullFile = DatabasePath(form);
                 var persisted = await Task.Run(() => SimulationStore.Inspect(fullFile));
@@ -281,7 +297,7 @@ internal static class DashboardUiTest
                 result = 275;
                 temp.Delete(true);
                 temp = null;
-                Summary = FormattableString.Invariant($"synthetic_gui_rows={done.Completed} gui_input_bytes={inputBytes} gui_wall_ms={elapsed.ElapsedMilliseconds} gui_progress_snapshots={observedUpdates} gui_heartbeat_count={heartbeats} gui_max_heartbeat_gap_ms={maxGap} gui_categories={outcomes.Length} gui_rows_per_category=100")
+                Summary = FormattableString.Invariant($"synthetic_gui_rows={done.Completed} gui_input_bytes={inputBytes} gui_wall_ms={elapsed.ElapsedMilliseconds} sampled_peak_pending={peakPending} final_pending={done.Pending} gui_progress_snapshots={observedUpdates} gui_heartbeat_count={heartbeats} gui_max_heartbeat_gap_ms={maxGap} gui_categories={outcomes.Length} gui_rows_per_category=100")
                     + FormattableString.Invariant($" sqlite_categories_match=8 sqlite_rows={persisted.Count} sqlite_unique={persisted.DistinctNumbers} sqlite_state={persisted.State} sqlite_bytes={databaseBytes}");
                 result = 0;
             }

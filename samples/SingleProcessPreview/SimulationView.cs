@@ -8,6 +8,9 @@ internal sealed record SimulationView(
     int Other, int Active, int Concurrency, int Preparing, int Headers, int Waiting,
     int Backoff, int Retries, int TimeoutEvents, long ElapsedMs)
 {
+    public int Committed { get; init; }
+    public int Pending => Completed - Committed;
+
     private static readonly SimulationView Empty = new("空闲", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     private static SimulationView current = Empty;
@@ -21,10 +24,10 @@ internal sealed record SimulationView(
 
     internal static SimulationView Capture(VirtualSimulation run, string status, long committed, long activeMs)
     {
-        if (committed != run.Completed) throw new InvalidDataException("已提交数与完成数不符。");
-        return new SimulationView(status, run.Total, (int)committed, run.Remaining,
+        if (committed < 0 || committed > run.Completed || ((status is "已完成" or "已终止" or "已暂停") && committed != run.Completed)) throw new InvalidDataException("已提交数与完成数不符。");
+        return new SimulationView(status, run.Total, run.Completed, run.Remaining,
             activeMs > 0 ? committed * 1000d / activeMs : 0, run.Correct, run.Incorrect, run.Inactive,
             run.Locked, run.TwoFactor, run.Missing, run.TimedOut, run.Other, run.Active, run.Concurrency,
-            run.Preparing, run.Headers, run.Waiting, run.Backoff, run.Retries, run.TimeoutEvents, run.NowMs);
+            run.Preparing, run.Headers, run.Waiting, run.Backoff, run.Retries, run.TimeoutEvents, run.NowMs) { Committed = (int)committed };
     }
 }

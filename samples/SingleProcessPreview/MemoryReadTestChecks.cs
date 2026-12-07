@@ -104,13 +104,17 @@ internal static class MemoryReadTestChecks
                 try { SyntheticReadTest.CheckSample(sample, null, CancellationToken.None, true); return step; }
                 catch (InvalidDataException) { }
             }
-            step = 314;
+            // A different checkpoint for each case. Do not catch IOException or
+            // ArgumentException here. Rejection must report the expected validation failure.
+            step = 401;
             foreach (var path in new[] { "relative.txt", @"\\server\share\sample.txt", @"\\.\pipe\sample.txt",
                 @"\\?\C:\sample.txt", Path.Combine(folder.FullName, "NUL.txt"), sample + ":data.txt",
-                Path.ChangeExtension(sample, ".csv") })
+                Path.ChangeExtension(sample, ".csv"), Path.Combine(folder.FullName, "LPT1.txt"),
+                Path.Combine(folder.FullName, "AUX", "demo.txt") })
             {
                 try { SyntheticReadTest.CheckSample(path, null, CancellationToken.None, false); return step; }
                 catch (InvalidDataException) { }
+                step++;
             }
             step = 316;
             File.WriteAllText(sample, "\uFEFF \t\r\nDeMo1----mOcK12345678\n\n" +
