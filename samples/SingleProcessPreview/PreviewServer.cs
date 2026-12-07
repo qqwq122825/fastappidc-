@@ -33,16 +33,19 @@ internal static class PreviewState
     internal static void Set(string state) => Interlocked.Exchange(ref current, NewSnapshot(state));
 }
 
-internal sealed class PreviewServer : IAsyncDisposable
+internal sealed partial class PreviewServer : IAsyncDisposable
 {
     private readonly WebApplication app;
     private readonly byte[] secret = Encoding.ASCII.GetBytes(WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32)));
     private readonly IPAddress address;
+    private readonly bool allowExternalPeer;
     private readonly byte[] html;
     private readonly string policy;
     private int stopping;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private string origin = "";
+    private string? loopbackOrigin;
+    internal string Address => origin + "/";
     internal string Link => origin + "/#" + Encoding.ASCII.GetString(secret);
 
     internal static bool IsPrivateV4(IPAddress ip)
@@ -52,15 +55,25 @@ internal sealed class PreviewServer : IAsyncDisposable
         return a[0] == 10 || (a[0] == 172 && a[1] >= 16 && a[1] <= 31) || (a[0] == 192 && a[1] == 168);
     }
 
+    internal static bool IsShareableV4(IPAddress ip)
+    {
+        if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
+        var a = ip.GetAddressBytes();
+        return a[0] != 0 && a[0] != 127 && a[0] < 224 && !(a[0] == 169 && a[1] == 254);
+    }
+
     internal static IEnumerable<IPAddress> LocalAddresses() =>
         NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
             .SelectMany(n => n.GetIPProperties().UnicastAddresses)
-            .Select(a => a.Address).Where(IsPrivateV4).Distinct();
+            .Select(a => a.Address).Where(IsShareableV4).Distinct();
 
-    private PreviewServer(IPAddress ip)
+    private PreviewServer(IPAddress ip, DashboardForm? dashboard, int port, string password)
     {
+        this.dashboard = dashboard;
         address = ip;
+        allowExternalPeer = !IPAddress.IsLoopback(ip) && password != "mtx123";
+        passwordHash = SHA256.HashData(Encoding.UTF8.GetBytes(password));
         using var resource = typeof(PreviewServer).Assembly.GetManifestResourceStream("Preview.index.html")
             ?? throw new InvalidOperationException("Missing embedded page.");
         using var reader = new StreamReader(resource, Encoding.UTF8);
@@ -85,28 +98,35 @@ internal sealed class PreviewServer : IAsyncDisposable
             options.Limits.MaxConcurrentConnections = 24;
             options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(8);
             options.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(15);
-            options.Listen(ip, 0, listen => listen.Protocols = HttpProtocols.Http1);
+            options.Listen(ip, port, listen => listen.Protocols = HttpProtocols.Http1);
+            if (port != 0 && !IPAddress.IsLoopback(ip))
+                options.Listen(IPAddress.Loopback, port, listen => listen.Protocols = HttpProtocols.Http1);
         });
         app = builder.Build();
         app.Run(HandleAsync);
     }
 
-    internal static async Task<PreviewServer> StartAsync(IPAddress address)
+    internal static async Task<PreviewServer> StartAsync(IPAddress address, DashboardForm? dashboard = null, int port = 0, string password = "mtx123")
     {
         using var span = DebugTrace.Measure("web.start");
         try
         {
-            if (!address.Equals(IPAddress.Loopback) && (!IsPrivateV4(address) || !LocalAddresses().Contains(address)))
-                throw new ArgumentException("请选择本机的局域网地址。", nameof(address));
-            var server = new PreviewServer(address);
+            if (!address.Equals(IPAddress.Loopback) && (!IsShareableV4(address) || !LocalAddresses().Contains(address)))
+                throw new ArgumentException("请选择本机已配置的 IPv4 地址。", nameof(address));
+            if ((uint)port > 65535 || !ValidPassword(password)) throw new ArgumentException("端口或访问密码无效。");
+            if (!IPAddress.IsLoopback(address) && !IsPrivateV4(address) && password == "mtx123")
+                throw new ArgumentException("公网接口必须修改默认访问密码。", nameof(password));
+            var server = new PreviewServer(address, dashboard, port, password);
             try
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
                 await server.app.StartAsync(deadline.Token).ConfigureAwait(false);
-                var endpoint = new Uri(server.app.Urls.Single());
+                var endpoint = server.app.Urls.Select(value => new Uri(value)).Single(uri => uri.Host == address.ToString());
                 if (!string.Equals(endpoint.Host, address.ToString(), StringComparison.Ordinal) || endpoint.Port <= 0)
                     throw new InvalidOperationException("Unexpected binding.");
                 server.origin = endpoint.GetLeftPart(UriPartial.Authority);
+                if (port != 0 && !IPAddress.IsLoopback(address))
+                    server.loopbackOrigin = $"http://127.0.0.1:{port}";
                 return server;
             }
             catch
@@ -129,8 +149,10 @@ internal sealed class PreviewServer : IAsyncDisposable
         response.Headers["Content-Security-Policy"] = policy;
         response.Headers["X-Frame-Options"] = "DENY";
         if (Volatile.Read(ref stopping) != 0 || remote is null ||
-            !(IPAddress.IsLoopback(remote) || (IsPrivateV4(address) && IsPrivateV4(remote))) ||
-            !String.Equals("http://" + r.Host.Value, origin, StringComparison.Ordinal) || r.QueryString.HasValue)
+            !(IPAddress.IsLoopback(remote) || (!IPAddress.IsLoopback(address) && (IsPrivateV4(remote) || (allowExternalPeer && IsShareableV4(remote))))) ||
+            !(string.Equals(RequestOrigin(r), origin, StringComparison.Ordinal) ||
+              (IPAddress.IsLoopback(remote) && string.Equals(RequestOrigin(r), loopbackOrigin, StringComparison.Ordinal))) ||
+            r.QueryString.HasValue)
         { response.StatusCode = 403; return; }
 
         if (r.Path == "/" && HttpMethods.IsGet(r.Method))
@@ -141,14 +163,15 @@ internal sealed class PreviewServer : IAsyncDisposable
             catch { span.Fail(); throw; }
             return;
         }
+        if (r.Path == "/auth" || r.Path == "/login" || r.Path == "/logout")
+        { await SessionApiAsync(context); return; }
         bool change = r.Path == "/view" && HttpMethods.IsPost(r.Method);
-        if (!change && !((r.Path == "/snapshot" || r.Path == "/simulation") && HttpMethods.IsGet(r.Method)))
+        bool task = r.Path.StartsWithSegments("/task");
+        if (!change && !task && !((r.Path == "/snapshot" || r.Path == "/simulation") && HttpMethods.IsGet(r.Method)))
         { response.StatusCode = 404; return; }
-        var supplied = r.Headers["X-Preview-Key"].ToString();
-        if (supplied.Length != secret.Length ||
-            !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(supplied), secret))
-        { response.StatusCode = 401; return; }
+        if (!Authenticated(r)) { response.StatusCode = 401; return; }
 
+        if (task) { await TaskApiAsync(context); return; }
         if (r.Path == "/simulation")
         {
             response.ContentType = "application/json; charset=utf-8";
@@ -159,7 +182,7 @@ internal sealed class PreviewServer : IAsyncDisposable
         }
         if (change)
         {
-            if (!string.Equals(r.Headers["Origin"].ToString(), origin, StringComparison.Ordinal))
+            if (!SameOrigin(r))
             { response.StatusCode = 403; return; }
             if (!string.Equals(r.ContentType, "application/json", StringComparison.OrdinalIgnoreCase))
             { response.StatusCode = 415; return; }
@@ -200,6 +223,8 @@ internal sealed class PreviewServer : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref stopping, 1) != 0) return;
+        controlLifetime.Cancel();
+        lock (sessionLock) sessions.Clear();
         using var span = DebugTrace.Measure("web.stop");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
         try

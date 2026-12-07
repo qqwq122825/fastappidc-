@@ -124,7 +124,7 @@ internal static class StoreChecks
             }
 
             step = 370;
-            var timed = new VirtualSimulation(17, 1, 1000, 3, 27);
+            var timed = new VirtualSimulation(17, 1, 1000, 3, 27, deviceUses: 8);
             var single = new StoredOutcome[1];
             // Inspect each animation frame, including retries before rows 8 and 16 settle.
             for (int i = 0; i < 300 && !timed.Finished; ++i)

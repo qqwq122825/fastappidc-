@@ -5,7 +5,6 @@ namespace SingleProcessPreview;
 internal sealed partial class DashboardForm
 {
     private readonly Button chooseFile = Action("scaleChoose", "选择 TXT");
-    private readonly Button makeFile = Action("scaleMake", "生成样例");
     private readonly CheckBox prefetch = new()
     {
         Name = "scaleAuto", Text = "按可用内存自动预读", Checked = true,
@@ -13,6 +12,11 @@ internal sealed partial class DashboardForm
     };
     private readonly Label selectedName = Line();
     private string? samplePath;
+    private int parsedRows;
+    // Current task only. The packed index also supports full export after the
+    // database closes, without rereading a source file that may have changed.
+    private SyntheticLabels? activeLabels;
+    private WebUploadFile? ownedUpload;
 
     private void BindFiles()
     {
@@ -21,21 +25,10 @@ internal sealed partial class DashboardForm
             if (Busy) return;
             using var dialog = new OpenFileDialog
             {
-                Title = "选择合成 TXT 或连续序号样例", Filter = "匿名序号文件 (*.txt)|*.txt",
+                Title = "选择合成 TXT 或连续序号样例", Filter = "离线模拟文件 (*.txt)|*.txt",
                 RestoreDirectory = true, Multiselect = false, CheckFileExists = true
             };
             if (dialog.ShowDialog(this) == DialogResult.OK) SelectSample(dialog.FileName);
-        };
-        makeFile.Click += async (_, _) =>
-        {
-            if (Busy) return;
-            using var dialog = new SaveFileDialog
-            {
-                Title = "另存匿名序号样例（不会覆盖同名文件）", FileName = $"sample-{(int)amount.Value}.txt",
-                Filter = "匿名序号文件 (*.txt)|*.txt", DefaultExt = "txt", AddExtension = true,
-                RestoreDirectory = true, OverwritePrompt = false
-            };
-            if (dialog.ShowDialog(this) == DialogResult.OK && !Busy) await SaveAsync(dialog.FileName);
         };
         EnableDrop(this);
     }
@@ -61,8 +54,13 @@ internal sealed partial class DashboardForm
 
     private void ForgetSelection()
     {
+        ReleaseUpload();
         samplePath = null;
-        selectedName.Text = "拖入 demo001----mock001 格式的 TXT 或生成的样例。";
+        LastDatabase = null;
+        parsedRows = 0;
+        activeLabels = null;
+        ioInfo.Text = "";
+        selectedName.Text = "可将 demo001----mock001 格式的 TXT 拖到窗口。";
         SimulationView.Clear();
         TrackProgress(0, 0);
         Render(null);
@@ -83,8 +81,8 @@ internal sealed partial class DashboardForm
         }
         samplePath = path;
         selectedName.Text = "已选  ·  " + Path.GetFileName(path);
-        info.Text = "尚未读取。点“开始模拟”后解析文件，成功后自动运行。";
-        ioInfo.Text = "行数以文件解析结果为准。点“千万行预设”可切回内置模拟。";
+        info.Text = "尚未读取。点“开始任务”后解析文件，成功后自动运行。";
+        ioInfo.Text = "行数以文件解析结果为准。";
         Buttons();
     }
 
@@ -95,46 +93,13 @@ internal sealed partial class DashboardForm
             ioInfo.Text = $"{(p.Reading ? "正在解析" : "正在生成")}  {p.Rows:N0} 行  ·  {p.Bytes / 1048576d:F1} MiB";
         });
 
-    private async Task SaveAsync(string path)
-    {
-        using var job = new CancellationTokenSource();
-        disk = job;
-        Buttons();
-        int count = (int)amount.Value;
-        var observer = ObserveFile(job);
-        SetPhase("ui.phase.generating");
-        using var elapsed = DebugTrace.Measure("ui.file.generate", count);
-        info.Text = "正在生成匿名样例，不会读取其他文件。";
-        PreviewLog.App.Record(PreviewEvent.FileTestStarted, count);
-        bool saved = false;
-        try
-        {
-            await Task.Run(() => SyntheticReadTest.SaveSample(path, count, observer, job.Token));
-            PreviewLog.App.Record(PreviewEvent.FileTestFinished, count, count);
-            saved = true;
-        }
-        catch (OperationCanceledException) when (job.IsCancellationRequested)
-        {
-            DebugTrace.Mark("ui.generate.cancel");
-            info.Text = "已取消生成样例。";
-            ioInfo.Text = "";
-            PreviewLog.App.Record(PreviewEvent.FileTestCancelled);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException and not AccessViolationException)
-        {
-            elapsed.Fail();
-            info.Text = "生成失败，请选用本地目录中的新文件名，并检查可用空间。";
-            ioInfo.Text = "已有文件不会被覆盖。";
-            PreviewLog.App.Record(PreviewEvent.FileTestError, error: ex);
-        }
-        finally { EndOperation(); }
-        if (saved && !exitPending) SelectSample(path);
-    }
-
     private async Task BeginAsync()
     {
         if (Busy || exitPending) return;
-        if (samplePath is not string path) { await SimulateAsync(); return; }
+        if (samplePath is not string path) return;
+        parsedRows = 0;
+        activeLabels = null;
+        LastDatabase = null;
         using var job = new CancellationTokenSource();
         disk = job;
         Buttons();
@@ -143,6 +108,7 @@ internal sealed partial class DashboardForm
         SimulationView.Parsing();
         Render(null);
         info.Text = "正在解析所选样例，成功后开始模拟。";
+        ioInfo.Text = "正在读取所选文件…";
         bool automatic = prefetch.Checked;
         var observer = ObserveFile(job);
         bool valid = false;
@@ -152,7 +118,8 @@ internal sealed partial class DashboardForm
         {
             var report = await Task.Run(() => SyntheticReadTest.CheckSample(path, observer, job.Token, automatic));
             job.Token.ThrowIfCancellationRequested();
-            amount.Value = report.Rows;
+            parsedRows = report.Rows;
+            activeLabels = report.Labels;
             ioInfo.Text = $"{report.Rows:N0} 行已校验  ·  {(report.WholeFile ? "整块预读" : "分块读取")}  ·  {report.ReadMs:N0} ms";
             PreviewLog.App.Record(PreviewEvent.FileTestFinished, report.Rows, report.Rows);
             valid = true;
@@ -174,7 +141,7 @@ internal sealed partial class DashboardForm
         finally
         {
             parsing.Dispose();
-            if (!valid) { SimulationView.Clear(); Render(null); }
+            if (!valid) { parsedRows = 0; activeLabels = null; SimulationView.Clear(); Render(null); }
             EndOperation();
         }
         if (valid && !exitPending) await SimulateAsync();

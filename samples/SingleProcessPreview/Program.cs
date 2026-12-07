@@ -22,6 +22,7 @@ internal static class Program
         if (args is ["--self-test"] or ["--self-test", "--report"])
         {
             PreviewLog.Testing = true;
+            if (!VerificationSpeed.Check()) return 620;
             using var preview = new PreviewForm();
             preview.CreateControl();
             if (PreviewState.Current.State != "idle") return 9;
@@ -34,6 +35,8 @@ internal static class Program
             if (memory != 0) return memory;
             int cpu = CpuSample.SelfTest(out string cpuReport);
             if (cpu != 0) return cpu;
+            int export = Task.Run(ResultExportTests.Run).GetAwaiter().GetResult();
+            if (export != 0) return export;
             int sql = Task.Run(StoreChecks.Run).GetAwaiter().GetResult();
             if (sql != 0) return sql;
             int ui = LocalDemoUiTest.Run();
@@ -51,6 +54,7 @@ internal static class Program
                 report.WriteLine(DashboardUiTest.Summary);
                 report.WriteLine(cpuReport);
                 report.WriteLine(traceReport);
+                report.WriteLine("full_export_checks=1 returned_speed_checks=1");
             }
             int local = Task.Run(LocalDemoTests.RunAsync).GetAwaiter().GetResult();
             return local != 0 ? local : Task.Run(PreviewSelfTest.RunAsync).GetAwaiter().GetResult();

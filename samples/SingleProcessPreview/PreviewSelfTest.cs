@@ -36,7 +36,8 @@ internal static class PreviewSelfTest
                 var page = await SendAsync(client, origin + "/");
                 if (page.Status != 200 || string.IsNullOrWhiteSpace(page.Csp) ||
                     !page.Body.Contains("本次会话", StringComparison.Ordinal) ||
-                    !page.Body.Contains("./snapshot", StringComparison.Ordinal) ||
+                    new[] { "./snapshot", "./task/state/", "./task/upload", "./task/control", "./login", "访问密码", "账号", "密码", "验证耗时" }
+                        .Any(item => !page.Body.Contains(item, StringComparison.Ordinal)) ||
                     page.Body.Contains(key, StringComparison.Ordinal)) return step;
 
                 string read = origin + "/snapshot", write = origin + "/view";
@@ -118,7 +119,9 @@ internal static class PreviewSelfTest
                 using (var body = JsonDocument.Parse(summary.Body))
                 {
                     var view = body.RootElement;
-                    if (view.GetProperty("rate").GetDouble() != 1.5 || view.EnumerateObject().Count() != 24 || view.GetProperty("pending").GetInt32() != 0 || view.GetProperty("committed").GetInt32() != 3 || view.GetProperty("completed").GetInt32() != 3 ||
+                    if (view.GetProperty("rate").GetDouble() != 0 ||
+                        view.GetProperty("headersRenewed").GetInt32() < 0 || view.GetProperty("devicesRetired").GetInt32() < 0 ||
+                        view.EnumerateObject().Any(field => field.Name != "status" && field.Value.ValueKind != JsonValueKind.Number) || view.GetProperty("pending").GetInt32() != 0 || view.GetProperty("committed").GetInt32() != 3 || view.GetProperty("completed").GetInt32() != 3 ||
                         view.GetProperty("retries").GetInt32() != 3 || view.GetProperty("timeoutEvents").GetInt32() != 6 ||
                         view.GetProperty("timedOut").GetInt32() != 3 || view.GetProperty("active").GetInt32() != 0) return step;
                 }

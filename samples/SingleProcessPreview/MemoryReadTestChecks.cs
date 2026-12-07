@@ -71,7 +71,7 @@ internal static class MemoryReadTestChecks
             foreach (bool useAuto in new[] { false, true })
             {
                 var check = SyntheticReadTest.CheckSample(sample, null, CancellationToken.None, useAuto);
-                if (check.Rows != count || check.Bytes != bytes || (!useAuto && check.WholeFile)) return step;
+                if (check.Rows != count || check.Bytes != bytes || check.Labels != null || (!useAuto && check.WholeFile)) return step;
             }
             step = 310;
             try { SyntheticReadTest.SaveSample(sample, 2, null, CancellationToken.None); return step; }
@@ -123,6 +123,13 @@ internal static class MemoryReadTestChecks
             {
                 var r = SyntheticReadTest.CheckSample(sample, null, CancellationToken.None, useAuto);
                 if (r.Rows != 3 || r.Bytes != new FileInfo(sample).Length || (!useAuto && r.WholeFile)) return step;
+                var labels = r.Labels;
+                if (labels is not { Count: 3 } || labels.Account(1) != "demo1" ||
+                    labels.Password(1) != "mock12345678" || labels.Account(2) != "demo00000001" ||
+                    labels.Password(2) != "mock1" || labels.Account(3) != labels.Account(2) ||
+                    labels.Password(3) != labels.Password(2)) return step;
+                try { labels.Account(0); return step; } catch (ArgumentOutOfRangeException) { }
+                try { labels.Password(4); return step; } catch (ArgumentOutOfRangeException) { }
             }
             step = 317;
             const string valid = "demo1----mock2";
@@ -161,6 +168,21 @@ internal static class MemoryReadTestChecks
                 return step;
             }
             catch (OperationCanceledException) when (stopDemo.IsCancellationRequested) { }
+            // Random access on both sides of a label page, even if the source file is gone.
+            step = 446;
+            using (var text = new StreamWriter(sample, false, new System.Text.UTF8Encoding(false)))
+            {
+                for (int i = 0; i < 4095; ++i) text.WriteLine("demo99999999----mock00000000");
+                text.WriteLine("dEmO012----MOCK0067");
+                text.WriteLine();
+                text.Write("demo0----mock1");
+            }
+            var indexed = SyntheticReadTest.CheckSample(sample, null, CancellationToken.None, false).Labels;
+            File.Delete(sample);
+            if (indexed is not { Count: 4097 } || indexed.Account(4095) != "demo99999999" ||
+                indexed.Password(4095) != "mock00000000" || indexed.Account(4096) != "demo012" ||
+                indexed.Password(4096) != "mock0067" || indexed.Account(4097) != "demo0" ||
+                indexed.Password(4097) != "mock1") return step;
             step = 315;
             folder.Delete(true);
             folder = null;

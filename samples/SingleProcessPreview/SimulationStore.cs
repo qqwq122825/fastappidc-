@@ -136,6 +136,71 @@ internal sealed class SimulationStore : IDisposable
         if (finished || poisoned) throw new InvalidOperationException("模拟数据库不可继续写入。");
     }
 
+    // A read-only snapshot of one explicitly selected terminal run. The INTEGER PRIMARY KEY
+    // supplies input order directly. A single scan also keeps cancellation responsive when
+    // the requested category has no matches (there is no category index).
+    internal static int VisitExportRows(string path, int? labelCount, int category, Action<int, int> visit,
+        CancellationToken token, IProgress<int>? scanned = null)
+    {
+        ArgumentNullException.ThrowIfNull(visit);
+        if ((uint)category > 8) throw new ArgumentOutOfRangeException(nameof(category));
+        token.ThrowIfCancellationRequested();
+        using var timing = DebugTrace.Measure("export.scan");
+        nint reader = Open(Path.GetFullPath(path), ReadOnly);
+        try
+        {
+            Exec(reader, "BEGIN");
+            int total, state;
+            var meta = Prepare(reader, "SELECT Total,State FROM SimulationMeta WHERE Id=1");
+            try
+            {
+                Expect(Native.sqlite3_step(meta), Row);
+                total = checked((int)Native.sqlite3_column_int64(meta, 0));
+                state = checked((int)Native.sqlite3_column_int64(meta, 1));
+                Expect(Native.sqlite3_step(meta), Done);
+            }
+            finally { Check(Native.sqlite3_finalize(meta)); }
+            if (state == 0) throw new InvalidOperationException("请在当前模拟任务完成或终止后导出。");
+            if (state is not (1 or 2) || total is < 1 or > SyntheticLabels.Limit ||
+                (labelCount.HasValue && labelCount.Value != total))
+                throw new InvalidDataException("当前任务与导出索引不匹配。");
+
+            int seen = 0, selected = 0, last = 0;
+            var query = Prepare(reader, "SELECT Number,Category FROM Results ORDER BY Number");
+            try
+            {
+                int rc;
+                while ((rc = Native.sqlite3_step(query)) == Row)
+                {
+                    int number = checked((int)Native.sqlite3_column_int64(query, 0));
+                    int group = checked((int)Native.sqlite3_column_int64(query, 1));
+                    if (group is < 1 or > 8 || number <= last || number > total)
+                        throw new InvalidDataException("模拟结果编号或分类无效。");
+                    last = number;
+                    if (category == 0 || group == category)
+                    {
+                        visit(number, group);
+                        selected++;
+                    }
+                    if ((++seen & 4095) == 0)
+                    {
+                        scanned?.Report(seen);
+                        token.ThrowIfCancellationRequested();
+                    }
+                }
+                Expect(rc, Done);
+            }
+            finally { Check(Native.sqlite3_finalize(query)); }
+            if (state == 1 && seen != total) throw new InvalidDataException("已完成任务的记录数量不一致。");
+            token.ThrowIfCancellationRequested();
+            Exec(reader, "COMMIT");
+            return selected;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { timing.Fail(); throw; }
+        finally { Check(Native.sqlite3_close_v2(reader)); } // Also ends any unfinished read transaction.
+    }
+
     // Self-test only. No schema discovery, migration, recovery or automatic history scanning.
     internal static (long Count, long DistinctNumbers, int State) Inspect(string path)
     {

@@ -33,6 +33,8 @@ internal static class SimulationTests
         Summary = "";
         try
         {
+            int quotaCheck = VirtualQuotaTests.Run();
+            if (quotaCheck != 0) return quotaCheck;
             foreach (int size in new[] { 0, FullSize + 1 })
             {
                 try { SyntheticReadTest.Run(size, null, CancellationToken.None); return step; }

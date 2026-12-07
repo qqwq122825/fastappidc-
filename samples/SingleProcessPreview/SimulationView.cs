@@ -9,6 +9,8 @@ internal sealed record SimulationView(
     int Backoff, int Retries, int TimeoutEvents, long ElapsedMs)
 {
     public int Committed { get; init; }
+    public int HeadersRenewed { get; init; }
+    public int DevicesRetired { get; init; }
     public int Pending => Completed - Committed;
 
     private static readonly SimulationView Empty = new("空闲", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -26,8 +28,8 @@ internal sealed record SimulationView(
     {
         if (committed < 0 || committed > run.Completed || ((status is "已完成" or "已终止" or "已暂停") && committed != run.Completed)) throw new InvalidDataException("已提交数与完成数不符。");
         return new SimulationView(status, run.Total, run.Completed, run.Remaining,
-            activeMs > 0 ? committed * 1000d / activeMs : 0, run.Correct, run.Incorrect, run.Inactive,
+            status == "模拟中" ? run.ReturnedSpeed.Read() : 0, run.Correct, run.Incorrect, run.Inactive,
             run.Locked, run.TwoFactor, run.Missing, run.TimedOut, run.Other, run.Active, run.Concurrency,
-            run.Preparing, run.Headers, run.Waiting, run.Backoff, run.Retries, run.TimeoutEvents, run.NowMs) { Committed = (int)committed };
+            run.Preparing, run.Headers, run.Waiting, run.Backoff, run.Retries, run.TimeoutEvents, run.NowMs) { Committed = (int)committed, HeadersRenewed = run.HeadersRenewed, DevicesRetired = run.DevicesRetired };
     }
 }

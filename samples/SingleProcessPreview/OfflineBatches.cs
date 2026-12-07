@@ -34,6 +34,7 @@ internal sealed class OfflineBatches(VirtualSimulation model, SimulationStore st
             try
             {
                 int produced = model.AdvanceBatch(until, 100_000, first);
+                model.ReturnedSpeed.Add(produced);
                 Volatile.Write(ref returnedForWatchdog, model.Completed);
                 return produced;
             }

@@ -12,18 +12,19 @@ internal sealed partial class DashboardForm : Form
     private readonly Font ui = new("Microsoft YaHei UI", 9.5F);
     private readonly Font bold = new("Microsoft YaHei UI", 10.5F, FontStyle.Bold);
     private readonly Font number = new("Segoe UI", 18F, FontStyle.Bold);
-    private readonly NumericUpDown amount = Numeric("scaleRows", 1, 10_000_000, 120);
     private readonly NumericUpDown parallel = Numeric("scaleConcurrency", 1, 256, 3);
     private readonly NumericUpDown timeout = Numeric("scaleTimeout", 1, 6, 5);
     private readonly NumericUpDown retry = Numeric("scaleRetries", 0, 3, 1);
+    private readonly NumericUpDown headerUses = Numeric("scaleHeaderUses", 1, 1000, 5);
+    private readonly NumericUpDown deviceUses = Numeric("scaleDeviceUses", 1, 1000, 29);
+    private readonly ToolTip tips = new();
     private readonly ComboBox speed = new() { Name = "scaleSpeed", DropDownStyle = ComboBoxStyle.DropDownList,
         Dock = DockStyle.Fill, AccessibleName = "虚拟时钟倍率" };
-    private readonly Button start = Action("scaleStart", "开始模拟", true);
+    private readonly Button start = Action("scaleStart", "开始任务", true);
     private readonly Button pause = Action("scalePause", "暂停");
     private readonly Button stop = Action("scaleStop", "终止任务");
     private readonly Button web = Action("scaleWeb", "网页访问");
-    private readonly Button sample = Action("scaleSample", "小样例演示");
-    private readonly Button scenes = Action("scaleScenes", "示例视图");
+    private readonly Button export = Action("scaleExport", "导出");
     private readonly Button clear = Action("scaleClear", "清空界面");
     private readonly Button debugToggle = Action("scaleDebug", "开启调试日志");
     private readonly Button debugCopy = new() { Name = "scaleDebugCopy", Text = "复制路径", AutoSize = true,
@@ -34,8 +35,6 @@ internal sealed partial class DashboardForm : Form
         ReadOnly = true, AccessibleName = "调试日志文件路径", BorderStyle = BorderStyle.FixedSingle,
         BackColor = Color.White, Margin = new Padding(6, 2, 0, 0), PlaceholderText = "开启后显示日志文件路径，可选中复制" };
     private readonly Button history = Action("scaleHistory", "本次历史");
-    private readonly Button preset = Action("scalePreset", "千万行预设");
-    private readonly Button io = Action("scaleIO", "读写测试");
     private readonly ComboBox filter = new() { Name = "scaleFilter", DropDownStyle = ComboBoxStyle.DropDownList,
         Width = 140, Anchor = AnchorStyles.Right, AccessibleName = "结果分类" };
     private readonly Label resources = Line();
@@ -61,12 +60,12 @@ internal sealed partial class DashboardForm : Form
         AllowUserToResizeRows = false, AutoGenerateColumns = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
         SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false, VirtualMode = true,
         EnableHeadersVisualStyles = false, GridColor = Color.FromArgb(227, 233, 240), Margin = Padding.Empty,
-        CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal, AccessibleName = "最近的匿名模拟结果"
+        CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal, AccessibleName = "当前任务最近的离线模拟结果"
     };
 
     private void LayoutDashboard()
     {
-        Text = "数据校验 · 离线模拟 0.5.0";
+        Text = "数据校验 · 离线模拟 0.6.0";
         Name = nameof(DashboardForm);
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -75,11 +74,18 @@ internal sealed partial class DashboardForm : Form
         Font = ui;
         ForeColor = Ink;
         ClientSize = new Size(1350, 836);
-        MinimumSize = new Size(1010, 655);
+        MinimumSize = new Size(740, 480);
         AutoScroll = true;
+        AutoScrollMinSize = new Size(874, 542);
+        Shown += (_, _) =>
+        {
+            var area = Screen.FromControl(this).WorkingArea;
+            if (Width > area.Width || Height > area.Height)
+                Bounds = new Rectangle(area.Left, area.Top, Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+        };
 
         var frame = Stack(83, 0);
-        frame.MinimumSize = new Size(972, 602);
+        frame.MinimumSize = new Size(874, 542);
         frame.Padding = new Padding(12);
         Controls.Add(frame);
         var top = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 2, BackColor = Color.White,
@@ -92,7 +98,7 @@ internal sealed partial class DashboardForm : Form
         state.ForeColor = Accent;
         top.Controls.Add(state, 0, 0);
         var toolbar = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-        toolbar.Controls.AddRange([sample, cpu, web, scenes, clear, history, debugToggle]);
+        toolbar.Controls.AddRange([history, clear, web, debugToggle]);
         top.Controls.Add(toolbar, 1, 0);
         var logStrip = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
             Margin = new Padding(0, 1, 0, 2), BackColor = Color.White };
@@ -109,23 +115,29 @@ internal sealed partial class DashboardForm : Form
         frame.Controls.Add(top, 0, 0);
         var content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
             Margin = new Padding(0, 12, 0, 0) };
-        content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 322));
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 292));
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         frame.Controls.Add(content, 0, 1);
         var settings = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.White, Margin = Padding.Empty };
-        var side = Stack(32, 34, 34, 34, 34, 34, 43, 44, 51, 6, 30, 45, 31, 48, 32, 45, 60);
+        var side = Stack(35, 43, 43, 6, 34, 34, 34, 34, 34, 34, 32, 44, 58, 46, 62);
         side.Dock = DockStyle.Top;
-        side.Height = 677;
-        side.Padding = new Padding(16, 10, 14, 10);
+        side.Height = 598;
+        side.Padding = new Padding(14, 10, 14, 10);
         settings.Controls.Add(side);
         content.Controls.Add(settings, 0, 0);
         side.Controls.Add(Heading("任务设置"), 0, 0);
+        chooseFile.Dock = DockStyle.Fill;
+        side.Controls.Add(chooseFile, 0, 1);
+        selectedName.Name = "scaleSelected";
+        side.Controls.Add(selectedName, 0, 2);
+        side.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Paper }, 0, 3);
         speed.Items.AddRange(["实时 ×1", "×100", "×10,000", "×100,000", "最快模拟"]);
         speed.SelectedIndex = 0;
-        int y = 1;
-        foreach (var (title, control) in new (string, Control)[] { ("合成行数", amount), ("模拟并发", parallel),
-            ("超时（秒）", timeout), ("最多重试", retry), ("虚拟时钟", speed) })
+        int y = 4;
+        foreach (var (title, control) in new (string, Control)[] { ("模拟并发", parallel),
+            ("超时（秒）", timeout), ("最多重试", retry), ("公共头使用次数", headerUses),
+            ("设备使用次数", deviceUses), ("虚拟时钟", speed) })
         {
             var row = Across(2);
             var text = Line(title);
@@ -135,58 +147,51 @@ internal sealed partial class DashboardForm : Form
             row.Controls.Add(control, 1, 0);
             side.Controls.Add(row, 0, y++);
         }
-        preset.Dock = DockStyle.Fill;
-        side.Controls.Add(preset, 0, 6);
+        tips.SetToolTip(headerUses, "每次模拟尝试消耗一次公共头配额，耗尽后重新领取。");
+        tips.SetToolTip(deviceUses, "每个最终结果消耗一次模拟设备配额，重试沿用当前设备，配额耗尽即退役。");
+        side.Controls.Add(prefetch, 0, 10);
         var actions = Across(3);
         int col = 0;
         foreach (var button in new[] { start, pause, stop })
         {
             button.AutoSize = false;
+            button.MinimumSize = Size.Empty;
             button.Dock = DockStyle.Fill;
             button.Margin = new Padding(1, 4, 3, 4);
             actions.Controls.Add(button, col++, 0);
         }
-        side.Controls.Add(actions, 0, 7);
-        side.Controls.Add(info, 0, 8);
-        side.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Paper }, 0, 9);
-        side.Controls.Add(Heading("合成 TXT 文件"), 0, 10);
-        var fileRow = Across(2);
-        chooseFile.Dock = makeFile.Dock = DockStyle.Fill;
-        fileRow.Controls.Add(chooseFile, 0, 0);
-        fileRow.Controls.Add(makeFile, 1, 0);
-        side.Controls.Add(fileRow, 0, 11);
-        side.Controls.Add(prefetch, 0, 12);
-        side.Controls.Add(selectedName, 0, 13);
-        side.Controls.Add(Line("千万行样例约需 124 MiB 空间。"), 0, 14);
-        io.Dock = DockStyle.Fill;
-        side.Controls.Add(io, 0, 15);
-        ioInfo.Text = "仅读写内置序号，不打开用户文件。此项独立测量读写耗时。";
-        side.Controls.Add(ioInfo, 0, 16);
+        side.Controls.Add(actions, 0, 11);
+        info.Name = "scaleInfo";
+        ioInfo.Name = "scaleFileProgress";
+        side.Controls.Add(info, 0, 12);
+        side.Controls.Add(ioInfo, 0, 13);
+        side.Controls.Add(Line("仅使用模拟数据。每次尝试等待 3–5 个虚拟秒。重试沿用原设备，达到设备使用次数后退役。"), 0, 14);
 
-        var right = Stack(380, 0);
+        var right = Stack(310, 0);
         right.Margin = new Padding(12, 0, 0, 0);
         content.Controls.Add(right, 1, 0);
         var block = Stack(32, 0, 8, 29, 26, 26, 26);
         block.BackColor = Color.White;
         block.Padding = new Padding(16, 12, 16, 10);
         block.Controls.Add(Heading("进度与结果"), 0, 0);
-        var counters = Across(4);
-        counters.RowCount = 3;
+        var counters = Across(6);
+        counters.RowCount = 2;
         counters.RowStyles.Clear();
-        for (int i = 0; i < 3; i++) counters.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 3));
-        string[] titles = ["总数", "已返回", "剩余", "落盘速度（条/秒）", "密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"];
+        for (int i = 0; i < 2; i++) counters.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        string[] titles = ["总数", "完成", "剩余", "验证速度（条/秒）", "密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"];
         for (int i = 0; i < titles.Length; i++)
         {
             var pair = Stack(24, 0);
-            pair.Margin = new Padding(6, 3, 2, 3);
+            pair.Margin = new Padding(2, 1, 1, 1);
             pair.Controls.Add(Line(titles[i]), 0, 0);
             var value = metrics[i] = Line("0");
             value.ForeColor = Ink;
+            value.Name = $"scaleMetric{i}";
             value.Font = number;
             value.TextAlign = ContentAlignment.TopLeft;
             value.AccessibleName = titles[i];
             pair.Controls.Add(value, 0, 1);
-            counters.Controls.Add(pair, i % 4, i / 4);
+            counters.Controls.Add(pair, i % 6, i / 6);
         }
         block.Controls.Add(counters, 0, 1);
         block.Controls.Add(progress, 0, 2);
@@ -202,11 +207,20 @@ internal sealed partial class DashboardForm : Form
         table.Padding = new Padding(16, 7, 16, 12);
         results.Font = bold;
         results.ForeColor = Ink;
-        var gridHeader = Across(2);
+        var gridHeader = new TableLayoutPanel { RowCount = 1, ColumnCount = 3, Dock = DockStyle.Fill, Margin = Padding.Empty };
+        gridHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        gridHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        gridHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        gridHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         gridHeader.Controls.Add(results, 0, 0);
-        filter.Items.AddRange(["全部行", "密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"]);
+        filter.Items.AddRange(["全部结果", "密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"]);
         filter.SelectedIndex = 0;
         gridHeader.Controls.Add(filter, 1, 0);
+        export.MinimumSize = new Size(61, 27);
+        export.Margin = new Padding(6, 1, 0, 3);
+        export.Dock = DockStyle.Fill;
+        tips.SetToolTip(export, "导出当前任务的全部已提交行。选择全部时按类打包 ZIP，单个分类保存 TXT。");
+        gridHeader.Controls.Add(export, 2, 0);
         table.Controls.Add(gridHeader, 0, 0);
         grid.ColumnHeadersDefaultCellStyle.BackColor = Paper;
         grid.ColumnHeadersDefaultCellStyle.ForeColor = Muted;
@@ -216,10 +230,13 @@ internal sealed partial class DashboardForm : Form
         grid.DefaultCellStyle.SelectionForeColor = Accent;
         grid.ShowCellToolTips = true;
         grid.DefaultCellStyle.Padding = new Padding(6, 0, 0, 0);
-        foreach (var (name, width) in new[] { ("合成序号", 116), ("模拟结果", 96), ("原因", 151),
-            ("模拟设备", 119), ("IP 标签", 72), ("重试", 54), ("虚拟耗时", 87) })
+        foreach (var (name, width) in new[] { ("#", 80), ("账号", 112), ("密码", 112), ("状态", 82),
+            ("验证耗时", 85), ("SRP计算耗时", 106), ("超时次数", 80), ("设备ID（缩略）", 116), ("设备型号", 104), ("OS版本", 80) })
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = name, MinimumWidth = width, FillWeight = width,
                 SortMode = DataGridViewColumnSortMode.NotSortable });
+        grid.Columns[3].ToolTipText = "悬停在状态上可查看模拟原因。";
+        grid.Columns[5].ToolTipText = "离线模拟不执行 SRP。";
+        for (int i = 7; i <= 9; i++) grid.Columns[i].ToolTipText = "虚构的设备资料，仅在模拟中显示。";
         table.Controls.Add(grid, 0, 1);
         right.Controls.Add(table, 0, 1);
     }

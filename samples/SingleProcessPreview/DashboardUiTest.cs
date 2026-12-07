@@ -52,7 +52,7 @@ internal static class DashboardUiTest
 
     private static bool Filtered(DataGridView grid, string outcome) =>
         grid.Rows.Count == 100 && grid.Rows.Cast<DataGridViewRow>().All(row =>
-            Equals(row.Cells[1].Value, outcome));
+            Equals(row.Cells[3].Value, outcome));
 
     private static string DatabasePath(DashboardForm form)
     {
@@ -110,7 +110,6 @@ internal static class DashboardUiTest
                 var tracePathBox = Find<TextBox>("scaleDebugPath");
                 if (DebugTrace.Enabled || Directory.Exists(traceDir)) return;
                 result = 250;
-                var rows = Find<NumericUpDown>("scaleRows");
                 var concurrency = Find<NumericUpDown>("scaleConcurrency");
                 var timeout = Find<NumericUpDown>("scaleTimeout");
                 var retries = Find<NumericUpDown>("scaleRetries");
@@ -119,22 +118,25 @@ internal static class DashboardUiTest
                 var pause = Find<Button>("scalePause");
                 stop = Find<Button>("scaleStop");
                 var clear = Find<Button>("scaleClear");
-                var preset = Find<Button>("scalePreset");
                 var grid = Find<DataGridView>("scaleGrid");
                 var filter = Find<ComboBox>("scaleFilter");
-                _ = Find<Button>("scaleIO");
+                var headerUses = Find<NumericUpDown>("scaleHeaderUses");
+                var deviceUses = Find<NumericUpDown>("scaleDeviceUses");
                 result = 251;
                 if (SimulationView.Current.Total != 0 || grid.Rows.Count != 0 ||
-                    !start.Enabled || stop.Enabled || speed.Items.Count < 2) return;
+                    start.Enabled || stop.Enabled || speed.Items.Count < 2 || headerUses.Value != 5 || deviceUses.Value != 29) return;
+                var web = await DashboardWebTest.Open(form);
+                await using var webSession = web;
+                await web.UploadFirst(12);
+                if (!start.Enabled || SimulationView.Current.Total != 0 || grid.RowCount != 0) return;
 
                 result = 252;
-                rows.Value = 12;
                 concurrency.Value = 3;
                 timeout.Value = 2;
                 retries.Value = 0;
                 speed.SelectedIndex = 0;
                 start.PerformClick();
-                if (start.Enabled || !pause.Enabled || !stop.Enabled) return;
+                if (start.Enabled || !stop.Enabled) return;
                 result = 253;
                 if (!await UntilAsync(() => SimulationView.Current is
                     { Total: 12, Active: 3, Concurrency: 3, Completed: 0 })) return;
@@ -157,7 +159,8 @@ internal static class DashboardUiTest
                 if (!await UntilAsync(() => SimulationView.Current.Status == "已暂停" && pause.Enabled)) return;
                 result = 255;
                 var paused = SimulationView.Current;
-                if (!CountsAgree(paused) || paused.Pending != 0 || paused.Committed != paused.Completed) return;
+                if (!CountsAgree(paused) || paused.Pending != 0 || paused.Committed != paused.Completed || paused.Rate != 0) return;
+                await web.Paused();
                 // A full attempt would time out during this interval if the clock kept advancing.
                 await Task.Delay(3000);
                 var held = SimulationView.Current;
@@ -167,7 +170,7 @@ internal static class DashboardUiTest
                     held.Retries != paused.Retries || !stop.Enabled) return;
 
                 result = 256;
-                pause.PerformClick();
+                await web.Command("resume");
                 if (!await UntilAsync(() => !SimulationView.Current.Status.Contains("暂停") &&
                     SimulationView.Current is { Active: > 0 } nowRunning && nowRunning.Completed > paused.Completed && stop.Enabled)) return;
                 result = 257;
@@ -186,12 +189,7 @@ internal static class DashboardUiTest
                 if (!await UntilAsync(() => SimulationView.Current.Total == 0 && grid.Rows.Count == 0)) return;
 
                 result = 259;
-                rows.Value = 300;
-                concurrency.Value = 16;
-                timeout.Value = 1;
-                retries.Value = 1;
-                speed.SelectedIndex = speed.Items.Count - 1;
-                start.PerformClick();
+                await web.UploadAndStart(300);
                 if (!await UntilAsync(() => start.Enabled && !stop.Enabled && SimulationView.Current.Completed == 300)) return;
                 result = 260;
                 if (SimulationView.Current is not { Total: 300, Committed: 300, Pending: 0, Active: 0, Remaining: 0, Concurrency: 16,
@@ -202,17 +200,16 @@ internal static class DashboardUiTest
                 if (!await UntilAsync(() => grid.Rows.Count == 0)) return;
                 filter.SelectedIndex = 7;
                 if (!await UntilAsync(() => Filtered(grid, "超时"))) return;
+                int sharedRows = await web.VerifyTimeoutRows(grid);
+                int exportedRows = await web.VerifyExports();
                 filter.SelectedIndex = 0;
-                clear.PerformClick();
+                await web.Command("clear");
                 result = 262;
                 if (!await UntilAsync(() => grid.Rows.Count == 0 && SimulationView.Current is
                     { Total: 0, Active: 0, Completed: 0, Committed: 0, Pending: 0, TimedOut: 0, TimeoutEvents: 0, Retries: 0 })) return;
                 result = 263;
-                preset.PerformClick();
-                if (rows.Value != FullSize || !start.Enabled || SimulationView.Current.Total != 0) return;
-
-                // Selecting a path must work before its file exists. Start must use the
-                // newly generated 17-row fixture, ignoring the ten-million-row preset.
+                if (start.Enabled || SimulationView.Current.Total != 0) return;
+                // Choosing a local path records a selection only. Read the new fixture on Start.
                 result = 264;
                 string path = Path.Combine(temp.FullName, "selection.txt");
                 form.SelectSample(path);
@@ -258,9 +255,7 @@ internal static class DashboardUiTest
 
                 result = 268;
                 clear.PerformClick();
-                preset.PerformClick();
-                // A stale numeric setting must never silently substitute for a real full read.
-                rows.Value = 13;
+                // The actual dropped TXT determines the ten-million-row task size.
                 concurrency.Value = 256;
                 timeout.Value = 4;
                 retries.Value = 1;
@@ -359,14 +354,30 @@ internal static class DashboardUiTest
                 clear.PerformClick();
                 if (!await UntilAsync(() => grid.Rows.Count == 0 && SimulationView.Current.Total == 0) ||
                     !File.Exists(path)) return;
+                await web.Logout();
+                // Reopen against the just-completed SQLite history while that old DB is held exclusively.
+                // Leave the result folder and the ten-million-row input in place during one full UI refresh.
+                result = 637;
+                using (var heldHistory = new FileStream(fullFile, FileMode.Open, FileAccess.Read, FileShare.None))
+                using (var reopened = new DashboardForm { ResultDirectory = form.ResultDirectory, ShowInTaskbar = false, Opacity = 0 })
+                {
+                    reopened.Show(form);
+                    await Task.Delay(1150);
+                    if (SimulationView.Current is not { Total: 0, Completed: 0, Committed: 0, Active: 0 } ||
+                        reopened.Controls.Find("scaleGrid", true).OfType<DataGridView>().Single().RowCount != 0 ||
+                        reopened.Controls.Find("scaleStart", true).OfType<Button>().Single().Enabled) return;
+                    reopened.Close();
+                }
                 result = 275;
                 temp.Delete(true);
                 temp = null;
                 Summary = FormattableString.Invariant($"synthetic_gui_rows={done.Completed} gui_input_bytes={inputBytes} gui_wall_ms={elapsed.ElapsedMilliseconds} sampled_peak_pending={peakPending} final_pending={done.Pending} gui_progress_snapshots={observedUpdates} gui_heartbeat_count={heartbeats} gui_max_heartbeat_gap_ms={maxGap} gui_categories={outcomes.Length} gui_rows_per_category=100")
                     + FormattableString.Invariant($" sqlite_categories_match=8 sqlite_rows={persisted.Count} sqlite_unique={persisted.DistinctNumbers} sqlite_state={persisted.State} sqlite_bytes={databaseBytes}");
                 Summary += FormattableString.Invariant($" debug_gui_enabled=1 debug_gui_samples={evidence.Samples} debug_gui_commit_rows={evidence.SqlRows} debug_gui_bytes={evidence.Bytes}");
+                Summary += FormattableString.Invariant($" web_upload_rows={300} web_gui_filtered_rows={sharedRows} web_export_rows={exportedRows} web_shared_control=1 web_bad_upload_preserved=1 web_upload_exclusive=1 web_cookie_login=1 web_port_conflict_rejected=1 gui_idle_reopen_with_history=1");
                 result = 0;
             }
+            catch (DashboardWebTest.Failure issue) { result = issue.Code; }
             catch (Exception) { /* Return only the checkpoint number. */ }
             finally
             {

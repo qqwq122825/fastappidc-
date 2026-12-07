@@ -10,10 +10,11 @@ internal readonly record struct ReadTestResult(int Rows, long Bytes, long WriteM
 {
     internal int BufferBytes { get; init; }
     internal bool WholeFile { get; init; }
+    internal SyntheticLabels? Labels { get; init; }
 }
 
-// Only strict anonymous ordinal or demo/mock samples can be read. Callers receive counts,
-// timings and buffer information. No row payload or per-row callback is exposed.
+// Only strict anonymous ordinal or demo/mock samples can be read. Demo/mock display labels
+// are encoded as two numbers per accepted row. No arbitrary text or row callback is exposed.
 internal static class SyntheticReadTest
 {
     private const int RowBytes = 13; // UTF-8 without BOM, e.g. ROW-00000001 followed by LF
@@ -134,7 +135,8 @@ internal static class SyntheticReadTest
         var watch = Stopwatch.StartNew();
         byte[] buffer = new byte[BlockRows * RowBytes];
         Span<byte> carry = stackalloc byte[maxLine + 1]; // optional CR before LF
-        int used = 0, line = 1, accepted = 0;
+        int used = 0, line = 1;
+        var labels = new SyntheticLabels.Builder();
         try
         {
             file.Position = 0;
@@ -159,7 +161,7 @@ internal static class SyntheticReadTest
                             used += length;
                             if (end < 0) break;
                             if (used > 0 && carry[used - 1] == (byte)'\r') used--;
-                            CountDemoLine(carry[..used], line++, ref accepted);
+                            CountDemoLine(carry[..used], line++, labels);
                             used = 0;
                             chunk = chunk[(end + 1)..];
                         }
@@ -169,16 +171,16 @@ internal static class SyntheticReadTest
                 int previous = offset;
                 offset += size;
                 if (offset < bytes && (previous == 0 || previous / (4 * MiB) != offset / (4 * MiB)))
-                    progress?.Report(new ReadTestProgress(true, accepted, offset));
+                    progress?.Report(new ReadTestProgress(true, labels.Count, offset));
             }
-            if (used > 0) CountDemoLine(carry[..used], line, ref accepted);
-            if (accepted == 0 || file.Position != bytes || file.ReadByte() != -1)
+            if (used > 0) CountDemoLine(carry[..used], line, labels);
+            if (labels.Count == 0 || file.Position != bytes || file.ReadByte() != -1)
                 throw new InvalidDataException("文件中没有可用的合成数据，或文件已发生变化。");
             token.ThrowIfCancellationRequested();
-            progress?.Report(new ReadTestProgress(true, accepted, bytes));
+            progress?.Report(new ReadTestProgress(true, labels.Count, bytes));
             token.ThrowIfCancellationRequested();
-            return new ReadTestResult(accepted, bytes, 0, watch.ElapsedMilliseconds)
-                { BufferBytes = buffer.Length, WholeFile = whole };
+            return new ReadTestResult(labels.Count, bytes, 0, watch.ElapsedMilliseconds)
+                { BufferBytes = buffer.Length, WholeFile = whole, Labels = labels.Finish() };
         }
         finally
         {
@@ -193,25 +195,31 @@ internal static class SyntheticReadTest
     private static InvalidDataException BadDemoLine(int line) =>
         new($"第 {line} 行格式不符，须为 demo 加数字、四个短横线、mock 加数字。");
 
-    private static void CountDemoLine(ReadOnlySpan<byte> input, int line, ref int accepted)
+    private static void CountDemoLine(ReadOnlySpan<byte> input, int line, SyntheticLabels.Builder labels)
     {
         if (input.Length > 80) throw BadDemoLine(line);
         while (!input.IsEmpty && input[0] is 9 or 32) input = input[1..];
         while (!input.IsEmpty && input[^1] is 9 or 32) input = input[..^1];
         if (input.IsEmpty) return;
         // The only legal bytes are the two fixed ASCII labels, digits and the delimiter.
-        // Do not decode or retain either field, even on a validation failure.
+        // Both sides must be valid before the numerical labels are retained.
         int split = input.IndexOf("----"u8);
-        if (split < 0 || !Label(input[..split], "demo"u8) || !Label(input[(split + 4)..], "mock"u8))
+        if (split < 0 || !TryLabel(input[..split], "demo"u8, out uint account) ||
+            !TryLabel(input[(split + 4)..], "mock"u8, out uint password))
             throw BadDemoLine(line);
-        if (accepted == 10_000_000) throw new InvalidDataException("合成样例最多允许 1,000 万条记录。");
-        accepted++;
+        labels.Add(account, password);
 
-        static bool Label(ReadOnlySpan<byte> text, ReadOnlySpan<byte> lower)
+        static bool TryLabel(ReadOnlySpan<byte> text, ReadOnlySpan<byte> lower, out uint value)
         {
+            value = 1;
             if (text.Length is < 5 or > 12) return false;
             for (int i = 0; i < 4; i++) if ((text[i] | 32) != lower[i]) return false;
-            for (int i = 4; i < text.Length; i++) if ((uint)(text[i] - '0') > 9) return false;
+            for (int i = 4; i < text.Length; i++)
+            {
+                uint digit = (uint)(text[i] - '0');
+                if (digit > 9) return false;
+                value = value * 10 + digit;
+            }
             return true;
         }
     }

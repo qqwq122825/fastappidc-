@@ -7,6 +7,7 @@ internal readonly record struct SimulatedResult(int Number, string Outcome, int 
 {
     public string Reason { get; init; } = "";
     public int DeviceLabel { get; init; }
+    public int TimeoutCount { get; init; }
     public bool FromFixture { get; init; }
     public int RouteLabel => (DeviceLabel - 1) % 32 + 1;
 }
@@ -21,8 +22,11 @@ internal sealed class VirtualSimulation
 
     // One upcoming animation frame per visible slot, even for ten million numbers.
     private readonly PriorityQueue<Frame, long> frames;
-    // Display-only integers, never used to decide timing, retries or outcomes.
-    private readonly (int Number, long Start, int Display, int Uses)[] labels;
+    // Numbers only. A device label is reused within one slot until its terminal-row quota.
+    private readonly (int Number, long Start, int Display, int Uses, int Timeouts)[] labels;
+    // Purely virtual per-slot header coupons. A cached one incurs no simulated pickup delay.
+    // No header payload, identifier, credential, delegate or connection exists in this model.
+    private readonly (int Remaining, bool EverAcquired)[] coupons;
     private const int Window = 100;
     private static readonly string[] Outcomes =
         ["全部", "密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"];
@@ -32,13 +36,19 @@ internal sealed class VirtualSimulation
     private readonly int timeoutMs;
     private readonly int maxRetries;
 
-    internal VirtualSimulation(int total, int concurrency, int timeoutMs, int maxRetries, int seed)
+    internal VirtualSimulation(int total, int concurrency, int timeoutMs, int maxRetries, int seed,
+        int headerUses = 5, int deviceUses = 29)
     {
         if (total is < 1 or > 10_000_000) throw new ArgumentOutOfRangeException(nameof(total));
         if (concurrency is < 1 or > 256) throw new ArgumentOutOfRangeException(nameof(concurrency));
         if (timeoutMs is < 1000 or > 6000) throw new ArgumentOutOfRangeException(nameof(timeoutMs));
         if (maxRetries is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(maxRetries));
 
+        if (headerUses is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(headerUses));
+        if (deviceUses is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(deviceUses));
+
+        HeaderUses = headerUses;
+        DeviceUses = deviceUses;
         Total = total;
         Concurrency = concurrency;
         this.timeoutMs = timeoutMs;
@@ -47,15 +57,17 @@ internal sealed class VirtualSimulation
         Started = Preparing = Math.Min(total, concurrency);
         FixtureLabels = Math.Min(16, Started);
         GeneratedLabels = Started - FixtureLabels;
-        labels = new (int Number, long Start, int Display, int Uses)[Started];
+        labels = new (int Number, long Start, int Display, int Uses, int Timeouts)[Started];
+        coupons = new (int Remaining, bool EverAcquired)[Started];
         frames = new PriorityQueue<Frame, long>(Started);
         for (int i = 0; i < Started; i++)
         {
-            labels[i] = (i + 1, 0, i + 1, 0);
+            labels[i] = (i + 1, 0, i + 1, 0, 0);
             frames.Enqueue(new Frame(Stage.Preparing, (byte)i, 0), random.Next(80, 301));
         }
     }
 
+    internal VerificationSpeed ReturnedSpeed { get; } = new();
     internal int Total { get; }
     internal int Concurrency { get; }
     internal int Started { get; private set; }
@@ -77,6 +89,13 @@ internal sealed class VirtualSimulation
     internal int FixtureLabels { get; }
     internal int GeneratedLabels { get; private set; }
     internal int RetiredLabels { get; private set; }
+    internal int DevicesRetired => RetiredLabels;
+    internal int HeaderUses { get; }
+    internal int DeviceUses { get; }
+    internal int HeaderAttempts { get; private set; }
+    internal int HeadersAcquired { get; private set; }
+    internal int HeadersRenewed { get; private set; }
+    internal int HeadersRetired { get; private set; }
     internal int Retries { get; private set; }
     internal int TimeoutEvents { get; private set; }
     internal long NowMs { get; private set; }
@@ -109,9 +128,10 @@ internal sealed class VirtualSimulation
                 case Stage.Preparing:
                     Preparing--;
                     Headers++;
-                    frames.DequeueEnqueue(new Frame(Stage.Headers, frame.Slot, frame.Attempt), due + random.Next(40, 181));
+                    frames.DequeueEnqueue(new Frame(Stage.Headers, frame.Slot, frame.Attempt), due + HeaderDelay(frame.Slot));
                     break;
                 case Stage.Headers:
+                    SpendHeader(frame.Slot);
                     Headers--;
                     Waiting++;
                     int duration = random.Next(3000, 5001);
@@ -127,7 +147,7 @@ internal sealed class VirtualSimulation
                     Backoff--;
                     Retries++;
                     Headers++;
-                    frames.DequeueEnqueue(new Frame(Stage.Headers, frame.Slot, frame.Attempt), due + random.Next(40, 181));
+                    frames.DequeueEnqueue(new Frame(Stage.Headers, frame.Slot, frame.Attempt), due + HeaderDelay(frame.Slot));
                     break;
             }
         }
@@ -135,9 +155,29 @@ internal sealed class VirtualSimulation
         return written;
     }
 
+    private int HeaderDelay(byte slot) => coupons[slot].Remaining == 0 ? random.Next(40, 181) : 0;
+
+    private void SpendHeader(byte slot)
+    {
+        ref var coupon = ref coupons[slot];
+        if (coupon.Remaining == 0)
+        {
+            HeadersAcquired++;
+            if (coupon.EverAcquired) HeadersRenewed++;
+            coupon.EverAcquired = true;
+            coupon.Remaining = HeaderUses;
+        }
+        HeaderAttempts++;
+        if (--coupon.Remaining == 0) HeadersRetired++;
+    }
+
     private void EndWait(Frame frame, StoredOutcome[]? output, ref int written)
     {
-        if (frame.Expires) TimeoutEvents++;
+        if (frame.Expires)
+        {
+            TimeoutEvents++;
+            labels[frame.Slot].Timeouts++;
+        }
         // A small fraction of non-expired frames also show a transient error.
         bool transient = !frame.Expires && random.Next(100) < 5;
         if ((frame.Expires || transient) && frame.Attempt < maxRetries)
@@ -157,6 +197,7 @@ internal sealed class VirtualSimulation
         var row = new SimulatedResult(label.Number, Outcomes[category], frame.Attempt, NowMs - label.Start)
         {
             DeviceLabel = label.Display,
+            TimeoutCount = label.Timeouts,
             FromFixture = label.Display <= FixtureLabels,
             Reason = category switch
             {
@@ -181,9 +222,9 @@ internal sealed class VirtualSimulation
         if (output is not null)
             output[written++] = new StoredOutcome(row.Number, category, row.Retries, checked((int)row.ElapsedMs));
 
-        // Only terminal rows advance the eight-use display counter. A spare
+        // Only terminal rows advance the configured device-use counter. A spare
         // number is never minted for a slot that has no more rows to show.
-        bool rotate = ++label.Uses == 8;
+        bool rotate = ++label.Uses == DeviceUses;
         if (rotate) RetiredLabels++;
         if (Started == Total)
         {
@@ -197,7 +238,7 @@ internal sealed class VirtualSimulation
             label.Display = FixtureLabels + ++GeneratedLabels;
             label.Uses = 0;
         }
-        labels[frame.Slot] = (Started, NowMs, label.Display, label.Uses);
+        labels[frame.Slot] = (Started, NowMs, label.Display, label.Uses, 0);
         frames.DequeueEnqueue(new Frame(Stage.Preparing, frame.Slot, 0), NowMs + random.Next(80, 301));
     }
 
