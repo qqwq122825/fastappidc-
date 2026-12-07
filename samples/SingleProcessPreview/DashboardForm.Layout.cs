@@ -178,14 +178,19 @@ internal sealed partial class DashboardForm : Form
         counters.RowCount = 2;
         counters.RowStyles.Clear();
         for (int i = 0; i < 2; i++) counters.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-        string[] titles = ["总数", "完成", "剩余", "验证速度（条/秒）", "密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"];
+        string[] titles = ["总数", "完成", "剩余", "验证速度（条/秒）", "密码正确", "密码错误", "锁定", "未激活", "双重验证", "不存在", "超时", "其他"];
         for (int i = 0; i < titles.Length; i++)
         {
             var pair = Stack(24, 0);
             pair.Margin = new Padding(2, 1, 1, 1);
             pair.Controls.Add(Line(titles[i]), 0, 0);
             var value = metrics[i] = Line("0");
-            value.ForeColor = Ink;
+            value.ForeColor = i switch
+            {
+                1 => Color.FromArgb(40,100,237), 3 or 4 => Color.FromArgb(18,164,75),
+                5 => Color.FromArgb(233,35,44), 6 or 7 => Color.FromArgb(206,112,0),
+                10 or 11 => Color.FromArgb(108,119,136), _ => Ink
+            };
             value.Name = $"scaleMetric{i}";
             value.Font = number;
             value.TextAlign = ContentAlignment.TopLeft;

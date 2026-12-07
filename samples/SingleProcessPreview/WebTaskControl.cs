@@ -40,7 +40,7 @@ internal sealed partial class PreviewServer
     private readonly CancellationTokenSource controlLifetime = new();
     private readonly DashboardForm? dashboard;
 
-    // All routes must first pass the existing host/peer, no-query and header-key checks.
+    // All routes first pass the host, peer and session checks. No request supplies a local path.
     private async Task TaskApiAsync(HttpContext context)
     {
         var request = context.Request;
@@ -97,7 +97,9 @@ internal sealed partial class PreviewServer
                     response.ContentType = category == 0 ? "application/zip" : "text/plain; charset=utf-8";
                     response.Headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + Uri.EscapeDataString(source.FileName);
                     response.ContentLength = stream.Length;
-                    await stream.CopyToAsync(response.Body, 65536, token).ConfigureAwait(false);
+                    using var sending = DebugTrace.Measure("web.export.send", stream.Length);
+                    try { await stream.CopyToAsync(response.Body, 65536, token).ConfigureAwait(false); }
+                    catch { sending.Fail(); throw; }
                 }
                 finally
                 {
@@ -200,6 +202,7 @@ internal sealed partial class PreviewServer
     // A callback already executing owns its upload until its synchronous acceptance decision completes.
     private async Task<T> OnUiAsync<T>(Func<T> action, CancellationToken token)
     {
+        using var span = DebugTrace.Measure("web.ui.dispatch");
         var window = dashboard ?? throw new InvalidOperationException();
         var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         int phase = 0;
@@ -221,6 +224,7 @@ internal sealed partial class PreviewServer
             catch (OperationCanceledException) { result.TrySetCanceled(token); }
             catch (Exception e) { result.TrySetException(e); }
         }));
-        return await result.Task.ConfigureAwait(false);
+        try { return await result.Task.ConfigureAwait(false); }
+        catch { span.Fail(); throw; }
     }
 }

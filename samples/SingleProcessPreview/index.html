@@ -52,6 +52,9 @@ th{background:#f5f6f8;position:sticky;top:0;font-weight:600;color:#475467;font-s
 @media(max-width:1250px){.totals{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:780px){.grid{grid-template-columns:minmax(0,1fr)}.card{padding:15px}.shell{padding:12px}.right{gap:12px}.totals{gap:13px 8px}.totals dd{font-size:23px}.tech{font-size:12px}.brand{gap:6px}.tech:before{margin-right:6px}}
 @media(max-width:400px){.totals{grid-template-columns:repeat(2,minmax(0,1fr))}header .shell{gap:6px}.tech:before{display:none}}
+.totals{gap:1px;padding:1px;background:var(--line);border-radius:10px;overflow:hidden}
+.totals>div{min-width:0;background:white;padding:clamp(8px,1vw,15px)}
+#sim-completed{color:var(--blue)}#sim-rate,#sim-correct{color:#11934a}#sim-incorrect{color:var(--red)}#sim-inactive,#sim-locked{color:#c66b00}#sim-timedOut,#sim-other{color:#757f90}
 </style>
 </head>
 <body>
@@ -83,7 +86,7 @@ th{background:#f5f6f8;position:sticky;top:0;font-weight:600;color:#475467;font-s
 <section class="card" aria-labelledby="simTitle"><div class="bar"><h2 id="simTitle">进度与结果</h2><span class="badge" id="simStatus">等待连接</span></div>
 <dl class="totals">
 <div><dt>总数</dt><dd id="sim-total">—</dd></div><div><dt>完成</dt><dd id="sim-completed">—</dd></div><div><dt>剩余</dt><dd id="sim-remaining">—</dd></div><div><dt>验证速度（条/秒）</dt><dd id="sim-rate">—</dd></div><div><dt>密码正确</dt><dd class="good" id="sim-correct">—</dd></div><div><dt>密码错误</dt><dd class="bad" id="sim-incorrect">—</dd></div>
-<div><dt>未激活</dt><dd id="sim-inactive">—</dd></div><div><dt>锁定</dt><dd id="sim-locked">—</dd></div><div><dt>双重验证</dt><dd id="sim-twoFactor">—</dd></div><div><dt>不存在</dt><dd id="sim-missing">—</dd></div><div><dt>超时</dt><dd class="warm" id="sim-timedOut">—</dd></div><div><dt>其他</dt><dd id="sim-other">—</dd></div>
+<div><dt>锁定</dt><dd id="sim-locked">—</dd></div><div><dt>未激活</dt><dd id="sim-inactive">—</dd></div><div><dt>双重验证</dt><dd id="sim-twoFactor">—</dd></div><div><dt>不存在</dt><dd id="sim-missing">—</dd></div><div><dt>超时</dt><dd class="warm" id="sim-timedOut">—</dd></div><div><dt>其他</dt><dd id="sim-other">—</dd></div>
 </dl><progress id="simProgress" aria-label="已返回行数占总数的比例" value="0" max="1" hidden></progress>
 <div class="stats"><p id="simSummary">正在确认本次会话状态。</p><p id="simStages"></p><p id="simResources"></p><p id="simEvents"></p></div>
 </section>

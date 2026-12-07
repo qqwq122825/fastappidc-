@@ -357,7 +357,7 @@ internal sealed partial class DashboardForm
         using var elapsed = DebugTrace.Measure("ui.render");
         var s = SimulationView.Current;
         state.Text = $"单进程  ·  离线模拟 0.6.0    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
-        int[] counts = [s.Total, s.Completed, s.Remaining, 0, s.Correct, s.Incorrect, s.Inactive, s.Locked,
+        int[] counts = [s.Total, s.Completed, s.Remaining, 0, s.Correct, s.Incorrect, s.Locked, s.Inactive,
             s.TwoFactor, s.Missing, s.TimedOut, s.Other];
         for (int i = 0; i < metrics.Length; i++)
         {

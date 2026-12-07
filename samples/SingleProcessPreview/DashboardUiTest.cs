@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Text.Json;
 using System.Windows.Forms;
 
@@ -48,6 +49,31 @@ internal static class DashboardUiTest
             }
         }
         return new(samples, rows, reachedEnd, render, parse, compute, bytes);
+    }
+
+    private static (int Rows, long Bytes, long WallMs) CheckFullExport(DashboardExport source, string target, long[] perGroup)
+    {
+        var wall = Stopwatch.StartNew();
+        int count = source.Write(target, CancellationToken.None);
+        wall.Stop();
+        if (count != FullSize) throw new InvalidDataException();
+        using var zip = ZipFile.OpenRead(target);
+        if (zip.Entries.Count != 8) throw new InvalidDataException();
+        byte[] block = new byte[65536];
+        long verified = 0;
+        for (int i = 0; i < perGroup.Length; i++)
+        {
+            var entry = zip.GetEntry(ResultExport.FileName(i + 1)) ?? throw new InvalidDataException();
+            long lines = 0;
+            using var data = entry.Open();
+            int length;
+            while ((length = data.Read(block, 0, block.Length)) > 0)
+                for (int j = 0; j < length; j++) if (block[j] == 10) lines++;
+            if (lines != perGroup[i]) throw new InvalidDataException();
+            verified += lines;
+        }
+        if (verified != FullSize) throw new InvalidDataException();
+        return (count, new FileInfo(target).Length, wall.ElapsedMilliseconds);
     }
 
     private static bool Filtered(DataGridView grid, string outcome) =>
@@ -330,6 +356,12 @@ internal static class DashboardUiTest
                 var persisted = await Task.Run(() => SimulationStore.Inspect(fullFile));
                 var inDatabase = await Task.Run(() => SimulationStore.InspectCategories(fullFile));
                 if (!counts.Select(n => (long)n).SequenceEqual(inDatabase)) return;
+                result = 638;
+                var capturedExport = form.CaptureExport(0);
+                if (capturedExport is null) return;
+                string zipPath = Path.Combine(temp.FullName, "full.zip");
+                var bigZip = await Task.Run(() => CheckFullExport(capturedExport, zipPath, inDatabase));
+                result = 324;
                 long databaseBytes = new FileInfo(fullFile).Length;
                 if (persisted.Count != FullSize || persisted.DistinctNumbers != FullSize ||
                     persisted.State != 1 || databaseBytes <= 0) return;
@@ -374,7 +406,7 @@ internal static class DashboardUiTest
                 Summary = FormattableString.Invariant($"synthetic_gui_rows={done.Completed} gui_input_bytes={inputBytes} gui_wall_ms={elapsed.ElapsedMilliseconds} sampled_peak_pending={peakPending} final_pending={done.Pending} gui_progress_snapshots={observedUpdates} gui_heartbeat_count={heartbeats} gui_max_heartbeat_gap_ms={maxGap} gui_categories={outcomes.Length} gui_rows_per_category=100")
                     + FormattableString.Invariant($" sqlite_categories_match=8 sqlite_rows={persisted.Count} sqlite_unique={persisted.DistinctNumbers} sqlite_state={persisted.State} sqlite_bytes={databaseBytes}");
                 Summary += FormattableString.Invariant($" debug_gui_enabled=1 debug_gui_samples={evidence.Samples} debug_gui_commit_rows={evidence.SqlRows} debug_gui_bytes={evidence.Bytes}");
-                Summary += FormattableString.Invariant($" web_upload_rows={300} web_gui_filtered_rows={sharedRows} web_export_rows={exportedRows} web_shared_control=1 web_bad_upload_preserved=1 web_upload_exclusive=1 web_cookie_login=1 web_port_conflict_rejected=1 gui_idle_reopen_with_history=1");
+                Summary += FormattableString.Invariant($" zip_verified_rows={bigZip.Rows} zip_bytes={bigZip.Bytes} zip_wall_ms={bigZip.WallMs} web_upload_rows={300} web_gui_filtered_rows={sharedRows} web_export_rows={exportedRows} web_shared_control=1 web_bad_upload_preserved=1 web_upload_exclusive=1 web_cookie_login=1 web_port_conflict_rejected=1 gui_idle_reopen_with_history=1");
                 result = 0;
             }
             catch (DashboardWebTest.Failure issue) { result = issue.Code; }

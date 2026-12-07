@@ -17,6 +17,7 @@ internal static class PreviewSelfTest
 
     internal static async Task<int> RunAsync()
     {
+        if (!WebHostPolicyTests.Check()) return 637;
         int step = 10;
         try
         {

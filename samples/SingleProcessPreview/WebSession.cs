@@ -22,9 +22,14 @@ internal sealed partial class PreviewServer
     private static bool SameOrigin(HttpRequest request) =>
         string.Equals(request.Headers["Origin"].ToString(), RequestOrigin(request), StringComparison.Ordinal) &&
         !string.Equals(request.Headers["Sec-Fetch-Site"].ToString(), "cross-site", StringComparison.OrdinalIgnoreCase);
-    private static bool SafeRead(HttpRequest request) =>
-        (!request.Headers.ContainsKey("Origin") || SameOrigin(request)) &&
-        !string.Equals(request.Headers["Sec-Fetch-Site"].ToString(), "cross-site", StringComparison.OrdinalIgnoreCase);
+    private static bool SafeRead(HttpRequest request)
+    {
+        // In particular, a same-site page on a different port may possess our cookie.
+        // Browsers supply Fetch Metadata even when GET navigation omits Origin.
+        string source = request.Headers["Sec-Fetch-Site"].ToString();
+        return (source is "" or "none" or "same-origin") &&
+            (!request.Headers.ContainsKey("Origin") || SameOrigin(request));
+    }
     private static bool ValidPassword(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 64 &&
         Encoding.UTF8.GetByteCount(value) <= 128;
     private static CookieOptions Cookie() => new() { HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/", IsEssential = true };
@@ -59,6 +64,8 @@ internal sealed partial class PreviewServer
         if (!SameOrigin(r)) { res.StatusCode = 403; return; }
         if (r.Path == "/logout")
         {
+            if (r.Headers.ContainsKey("Transfer-Encoding") || r.ContentLength > 128)
+            { res.Headers["Connection"] = "close"; res.StatusCode = 413; return; }
             if (r.Cookies.TryGetValue(cookieName, out var old) && old.Length == 43)
                 lock (sessionLock) sessions.Remove(old);
             res.Cookies.Delete(cookieName, Cookie());

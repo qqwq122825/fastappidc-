@@ -45,6 +45,7 @@ internal sealed partial class PreviewServer : IAsyncDisposable
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private string origin = "";
     private string? loopbackOrigin;
+    private int listenPort;
     internal string Address => origin + "/";
     internal string Link => origin + "/#" + Encoding.ASCII.GetString(secret);
 
@@ -125,13 +126,17 @@ internal sealed partial class PreviewServer : IAsyncDisposable
                 if (!string.Equals(endpoint.Host, address.ToString(), StringComparison.Ordinal) || endpoint.Port <= 0)
                     throw new InvalidOperationException("Unexpected binding.");
                 server.origin = endpoint.GetLeftPart(UriPartial.Authority);
+                server.listenPort = endpoint.Port;
                 if (port != 0 && !IPAddress.IsLoopback(address))
-                    server.loopbackOrigin = $"http://127.0.0.1:{port}";
+                    server.loopbackOrigin = new Uri($"http://127.0.0.1:{port}").GetLeftPart(UriPartial.Authority);
                 return server;
             }
             catch
             {
-                await server.DisposeAsync().ConfigureAwait(false);
+                // Preserve the bind/initialization failure even if cleanup of a partly
+                // started host also fails.
+                try { await server.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception cleanup) { PreviewLog.App.Record(PreviewEvent.WebError, error: cleanup); }
                 throw;
             }
         }
@@ -151,7 +156,8 @@ internal sealed partial class PreviewServer : IAsyncDisposable
         if (Volatile.Read(ref stopping) != 0 || remote is null ||
             !(IPAddress.IsLoopback(remote) || (!IPAddress.IsLoopback(address) && (IsPrivateV4(remote) || (allowExternalPeer && IsShareableV4(remote))))) ||
             !(string.Equals(RequestOrigin(r), origin, StringComparison.Ordinal) ||
-              (IPAddress.IsLoopback(remote) && string.Equals(RequestOrigin(r), loopbackOrigin, StringComparison.Ordinal))) ||
+              (IPAddress.IsLoopback(remote) && string.Equals(RequestOrigin(r), loopbackOrigin, StringComparison.Ordinal)) ||
+              WebHostPolicy.AllowsPublicAlias(r.Host.Value, listenPort, allowExternalPeer)) ||
             r.QueryString.HasValue)
         { response.StatusCode = 403; return; }
 
@@ -170,6 +176,7 @@ internal sealed partial class PreviewServer : IAsyncDisposable
         if (!change && !task && !((r.Path == "/snapshot" || r.Path == "/simulation") && HttpMethods.IsGet(r.Method)))
         { response.StatusCode = 404; return; }
         if (!Authenticated(r)) { response.StatusCode = 401; return; }
+        if (HttpMethods.IsGet(r.Method) && !SafeRead(r)) { response.StatusCode = 403; return; }
 
         if (task) { await TaskApiAsync(context); return; }
         if (r.Path == "/simulation")
