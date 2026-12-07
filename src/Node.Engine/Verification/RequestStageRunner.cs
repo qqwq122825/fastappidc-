@@ -18,6 +18,34 @@ public sealed class RequestStageRunner(TimeSpan timeout)
     private readonly AsyncLocal<Context?> context=new();
     public Func<RequestStageObservation,ValueTask>? Observer {get;set;}
     public Action<string,int>? ActivityChanged {get;set;}
+    public Action<long>? Progress {get;set;}
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long,(long Row,string Stage,long Started)> activeRequests=new();
+    private long nextRequest,requestsStarted,requestsEnded,requestsFailed,requestsTimedOut,requestsCancelled;
+    public Node.Contracts.RequestActivityTotals CaptureRequestTotals()=>new(
+        Interlocked.Read(ref requestsStarted),Interlocked.Read(ref requestsEnded),
+        Interlocked.Read(ref requestsFailed),Interlocked.Read(ref requestsTimedOut),Interlocked.Read(ref requestsCancelled));
+    // Only known code-owned stage names leave the process; custom strings may contain secrets.
+    private static string DiagnosticStage(string stage)=>stage switch
+    {
+        "读取账号" or "GSA/init" or "GSA/complete" or "公共头/get_headers" or
+        "设备注册/lookup" or "设备注册/WebSocket连接" or "设备注册/WebSocket响应" or
+        "设备注册/WebSocket发送" or "设备注册/startMachineProvisioning" or
+        "设备注册/finishMachineProvisioning" => stage,
+        _=>"OtherRequest"
+    };
+    public bool HasActiveRequestWithinBudget(long row)
+    {
+        var now=Stopwatch.GetTimestamp();
+        return activeRequests.Values.Any(r=>r.Row==row&&Stopwatch.GetElapsedTime(r.Started,now)<Timeout);
+    }
+    private void NotifyProgress(long row){try{Progress?.Invoke(row);}catch{}}
+    public List<Node.Contracts.ActiveRequestSample> CaptureActiveRequests()
+    {
+        var now=Stopwatch.GetTimestamp();
+        return activeRequests.Values.GroupBy(x=>DiagnosticStage(x.Stage))
+            .Select(g=>new Node.Contracts.ActiveRequestSample(g.Key,g.Count(),Math.Max(0,(now-g.Min(x=>x.Started))*1000d/Stopwatch.Frequency)))
+            .OrderByDescending(x=>x.OldestMs).ToList();
+    }
     private sealed class Scope(RequestStageRunner owner,Context? previous):IDisposable
     {public void Dispose()=>owner.context.Value=previous;}
     public IDisposable BeginScope(long line,int attempt,string proxy)
@@ -45,6 +73,10 @@ public sealed class RequestStageRunner(TimeSpan timeout)
     {
         token.ThrowIfCancellationRequested();using var budget=CancellationTokenSource.CreateLinkedTokenSource(token);budget.CancelAfter(Timeout);
         var timer=Stopwatch.StartNew();var outcome="Success";var detail="请求完成";Exception? failure=null;
+        var requestId=Interlocked.Increment(ref nextRequest);
+        var row=context.Value?.Line??0;
+        activeRequests[requestId]=(row,stage,Stopwatch.GetTimestamp());NotifyProgress(row);
+        Interlocked.Increment(ref requestsStarted);
         try{ActivityChanged?.Invoke(stage,1);}catch{}
         try{var result=await request(budget.Token);budget.Token.ThrowIfCancellationRequested();return result;}
         catch(OperationCanceledException error)when(!token.IsCancellationRequested&&budget.IsCancellationRequested)
@@ -52,6 +84,12 @@ public sealed class RequestStageRunner(TimeSpan timeout)
         catch(Exception error){failure=error;outcome=token.IsCancellationRequested?"Cancelled":"Failed";detail=SafeReason(error);throw;}
         finally
         {
+            NotifyProgress(row); // Close the completion/removal race before releasing the active marker.
+            activeRequests.TryRemove(requestId,out _);
+            if(outcome=="Timeout")Interlocked.Increment(ref requestsTimedOut);
+            else if(outcome=="Cancelled")Interlocked.Increment(ref requestsCancelled);
+            else if(outcome=="Failed")Interlocked.Increment(ref requestsFailed);
+            Interlocked.Increment(ref requestsEnded);
             try{ActivityChanged?.Invoke(stage,-1);}catch{}
             try{await Observe(stage,outcome,detail,timer.Elapsed.TotalMilliseconds);}
             catch when(failure is not null){ } // Preserve the request's original failure; trace writer failure is drained separately.

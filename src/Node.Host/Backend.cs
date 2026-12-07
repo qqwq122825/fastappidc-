@@ -52,6 +52,7 @@ public static class Backend
             ? new DataFileWorkspace(dataRoot)
             : CreateAppleWorkspace(dataRoot);
         using var fileStopRegistration = app.Lifetime.ApplicationStopping.Register(fileWorkspace.Dispose);
+        using var diagnosticSideband=new StallSidebandWriter(Path.Combine(dataRoot,"diagnostics"),fileWorkspace);
         var networkSync = new object();
         RunCoordinator? activeNetwork = null;
         var activeNetworkClient = "";
@@ -135,12 +136,13 @@ public static class Backend
                     token.ThrowIfCancellationRequested();var batch=await pool.ImportAsync(new ProxyPoolImportRequest{SourceUrl=batchUrl.Uri.AbsoluteUri,ProxyKind=ProxyKind.Socks5,ReplaceExisting=true,WorkConcurrency=request.Concurrency},token);token.ThrowIfCancellationRequested();
                     if(batch.Outcome!="Imported"||batch.LatestNodes.Count==0)throw new InvalidOperationException(batch.Message+(batch.RequiredIp.Length>0?" 白名单IP："+batch.RequiredIp:""));return batch.LatestNodes.Take(requestedPoolSize).ToArray();
                 }
-                var first=await FetchBatch(request.LowIpMode?200:request.Concurrency,app.Lifetime.ApplicationStopping);
-                lock(networkSync)return fileWorkspace.StartSimulation(owner,fileId,request with{ProxyTimeoutSeconds=settings.TimeoutSeconds,ProxyRetryCount=settings.RetryCount,InitialProxyAgeMs=firstClock.ElapsedMilliseconds},first,FetchBatch);
+                var startToken=context.Items["file-start-token"] is CancellationToken supplied?supplied:app.Lifetime.ApplicationStopping;
+                var first=await FetchBatch(request.LowIpMode?200:request.Concurrency,startToken);startToken.ThrowIfCancellationRequested();
+                return fileWorkspace.StartSimulation(owner,fileId,request with{ProxyTimeoutSeconds=settings.TimeoutSeconds,ProxyRetryCount=settings.RetryCount,InitialProxyAgeMs=firstClock.ElapsedMilliseconds},first,FetchBatch);
             }
             finally { lock (networkSync) { preparing = false; preparingClient = ""; } }
         });
-        app.MapGet("/devices/pool", () => Results.Json(fileWorkspace.DevicePoolState()));
+        DevicePoolSnapshotEndpoints.Map(app,fileWorkspace.DevicePoolDisplay);
         app.MapGet("/health", () => new HealthInfo
         { Pid = Environment.ProcessId, ListenPort=controlPort, Version = HealthInfo.CurrentVersion, ProcessorCount = Environment.ProcessorCount });
         // Global display-only state: no owner, task inputs, credentials or task results are exposed.
@@ -352,12 +354,8 @@ public static class Backend
         });
         app.MapPost("/cancel", (HttpContext context) =>
         {
-            lock (networkSync)
-            {
-                var owner = (string)context.Items["owner"]!;
-                var snapshot = coordinators.TryGetValue(owner, out var own) ? own.Cancel() : null;
-                return snapshot is null ? Results.NoContent() : Results.Json(snapshot);
-            }
+            RunCoordinator? own;lock(networkSync)coordinators.TryGetValue((string)context.Items["owner"]!,out own);
+            var snapshot=own?.Cancel();return snapshot is null?Results.NoContent():Results.Json(snapshot);
         });
         app.MapPost("/cpu", async (CpuRequest request, HttpContext context) =>
         {
@@ -393,7 +391,7 @@ public static class Backend
 
         using var stoppingRegistration = app.Lifetime.ApplicationStopping.Register(() =>
         {
-            lock (networkSync) foreach (var coordinator in coordinators.Values) coordinator.Cancel();
+            RunCoordinator[] owned;lock(networkSync)owned=coordinators.Values.ToArray();foreach(var coordinator in owned)coordinator.Cancel();
         });
         try
         {
@@ -411,7 +409,7 @@ public static class Backend
         }
         finally
         {
-            lock (networkSync) foreach (var coordinator in coordinators.Values) coordinator.Dispose();
+            RunCoordinator[] owned;lock(networkSync)owned=coordinators.Values.ToArray();foreach(var coordinator in owned)coordinator.Dispose();
             await app.DisposeAsync();
             foreach (var pool in pools.Values) pool.Dispose();
             cpuGate.Dispose();

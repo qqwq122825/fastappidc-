@@ -54,9 +54,9 @@ public sealed partial class DataFileWorkspace
             var job=new Job{Owner=owner,Folder=folder,SourcePath=source,ModifiedTicks=modified,View=new(){Id=id,Name=name,Source=kind,State="Ready",Mode="PreflightOnly_NoBusinessValidation",TotalBytes=info.Length,TotalRows=0,RowsRead=0,PreflightBytes=0,PreflightRows=checkedRows,HeaderEncoding=headerEncoding,DetectedRecordFormat="账号"+new string('-',delimiterLength)+"密码",Counts=Categories.ToDictionary(c=>c,_=>0L),ElapsedMs=clock.ElapsedMilliseconds,WorkingSetBytes=Environment.WorkingSet}};
             lock(sync)
             {
-                foreach(var old in jobs.Values.Where(item=>item.Owner==owner&&item.View.Mode=="PreflightOnly_NoBusinessValidation"&&item.Runner is { IsCompleted:false }))old.Cancellation?.Cancel();
-                jobs[owner+":"+id]=job;Save(job);Store(Path.Combine(OwnerRoot(owner),"current.json"),id);
+                jobs[owner+":"+id]=job;
             }
+            Save(job);Store(Path.Combine(OwnerRoot(owner),"current.json"),id);
             return job.View;
         }
         finally{scanGate.Release();}

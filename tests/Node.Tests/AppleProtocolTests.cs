@@ -193,7 +193,7 @@ internal static class AppleProtocolTests
         {
             await using var stub = new GsaStub("unavailable", null);
             var result = await VerifyGsaAsync(stub);
-            Check(result.Outcome == AccountOutcome.Timeout && result.Evidence is { BusinessCode: "NET_SERVER", HttpStatus: 503 } && result.Recovery==RecoveryAction.ReplaceIpAndDevice, "503 explicitly replaces both IP and device");
+            Check(result.Outcome == AccountOutcome.Timeout && result.Evidence is { BusinessCode: "NET_SERVER", HttpStatus: 503 } && result.Recovery==RecoveryAction.ReplaceIp, "503 replaces only IP and preserves device/public-header generation");
             Check(result.Evidence is {Stage:0,SoftwareError:not null,IsTimeout:false},"init HTTP software error is not a timeout event");
         });
 

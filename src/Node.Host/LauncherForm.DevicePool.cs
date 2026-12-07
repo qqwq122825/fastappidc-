@@ -5,19 +5,29 @@ using Node.Contracts;
 namespace Node.Host;
 internal sealed partial class LauncherForm
 {
-    private readonly Label devicePoolStatus=new(){AutoSize=false,Dock=DockStyle.Fill,ForeColor=Color.DarkSlateBlue,Text="当前设备池：正在读取本地缓存…"};
+    private readonly Label devicePoolStatus=new(){AutoSize=false,Visible=false,Dock=DockStyle.Fill,ForeColor=Color.DarkSlateBlue,Text="当前设备池：等待内存快照…"};
     private DevicePoolStatus? lastDevicePool;
-    private bool devicePoolPolling;
+    private bool devicePoolPolling;private long lastDevicePoolAt;
     private void ShowDevicePool(DevicePoolStatus view)
     {
-        lastDevicePool=view;var needed=Math.Max(0,(int)mockConcurrency.Value-view.TotalDevices);
-        devicePoolStatus.Text=$"当前设备池 {view.TotalDevices:N0} 个 · 空闲 {view.IdleDevices:N0} · 占用 {view.LeasedDevices:N0} · 注册中 {view.RegisteringDevices:N0} · 取公共头中 {view.PreparingHeaders:N0} \n等待注册 {view.WaitingRegistration:N0} · 等待取头 {view.WaitingHeaders:N0} · 待新增 {needed:N0} · 待删除 {view.PendingDeletion:N0} · 清理失败 {view.CleanupFailures:N0}";
+        lastDevicePool=view;lastDevicePoolAt=System.Diagnostics.Stopwatch.GetTimestamp();
+        devicePoolStatus.Text=DevicePoolStatusText.Format(view,(int)mockConcurrency.Value);
     }
     private async Task PollDevicePoolAsync()
     {
-        if(devicePoolPolling||string.IsNullOrEmpty(baseUrl)||IsDisposed)return;devicePoolPolling=true;
-        try{var view=await ApiAsync<DevicePoolStatus>("/devices/pool");if(view is not null&&!IsDisposed)ShowDevicePool(view);}
-        catch{if(!IsDisposed)devicePoolStatus.Text="当前设备池：读取失败（不是0个），等待重试。";}
+        if(!devicePoolStatus.Visible||devicePoolPolling||string.IsNullOrEmpty(baseUrl)||IsDisposed)return;devicePoolPolling=true;
+        var expectedUrl=baseUrl;var expectedPid=child?.Id??0;
+        try
+        {
+            using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var view=await ApiAsync<DevicePoolStatus>("/devices/pool",token:budget.Token);
+            if(view is not null&&!IsDisposed&&baseUrl==expectedUrl&&(child?.Id??0)==expectedPid)ShowDevicePool(view);
+        }
+        catch
+        {
+            if(!IsDisposed&&baseUrl==expectedUrl&&(child?.Id??0)==expectedPid)
+                devicePoolStatus.Text=DevicePoolStatusText.Format(lastDevicePool,(int)mockConcurrency.Value,lastDevicePoolAt==0?0:System.Diagnostics.Stopwatch.GetElapsedTime(lastDevicePoolAt).TotalMilliseconds,requestFailed:true);
+        }
         finally{devicePoolPolling=false;}
     }
     public object DevicePoolUiContract(DevicePoolStatus view,string? screenshot=null,int concurrency=20)

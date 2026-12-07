@@ -10,6 +10,8 @@ namespace Node.Engine;
 /// are intentionally stored here; this database and exports must be treated as sensitive.</summary>
 internal sealed class SqliteResultStore : IDisposable
 {
+    internal OrderedCommitObservation? Observation {get;set;}
+    private bool pendingWrites;
     private readonly SqliteConnection db;private SqliteTransaction transaction;private readonly SqliteCommand insert;
     private readonly Dictionary<VerificationEvidence,VerificationEvidence> compactTemplates=[];
     private readonly string folder,task;private readonly bool debug;private FileStream? errors,diagnostics;
@@ -39,8 +41,9 @@ internal sealed class SqliteResultStore : IDisposable
     {var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(folder,"results.sqlite"),Mode=readOnly?SqliteOpenMode.ReadOnly:SqliteOpenMode.ReadWriteCreate,Pooling=false,DefaultTimeout=30}.ToString());db.Open();return db;}
     public void Append(long line,AccountCredentials? credentials,string result,long offset,long length,VerificationEvidence? evidence,int timeouts,int elapsed,int srp,int used,int limit,int reason=0,int proxy=0,int device=0)
     {
+        pendingWrites=true;
         evidence=DataFileWorkspace.FilterTimeoutRawReason(evidence,result,debug)??new();
-        var retainReason=debug||result is "Other" or "Timeout"||evidence.SoftwareError is not null;
+        var retainReason=debug||result is "Other" or "Timeout"||evidence.SoftwareError is not null||evidence.BusinessCode=="USER_STOPPED_UNVERIFIED";
         if(!retainReason)
         {
             var compact=evidence with{Reason="",TimeoutDetail="",SpdDiagnostic=""};
@@ -57,13 +60,15 @@ internal sealed class SqliteResultStore : IDisposable
     }
     public void EnqueueDeferred(long line,string code)
     {
+        pendingWrites=true;
         using var command=db.CreateCommand();command.Transaction=transaction;
         command.CommandText="INSERT OR REPLACE INTO deferred_retries(line,queued_utc,state,initial_code,completed_utc,final_result) VALUES($line,$queued,'Pending',$code,NULL,NULL)";
         command.Parameters.AddWithValue("$line",line);command.Parameters.AddWithValue("$queued",DateTimeOffset.UtcNow.ToString("O"));command.Parameters.AddWithValue("$code",code);command.ExecuteNonQuery();
     }
     public void UpdateDeferred(long line,AccountCredentials? credentials,string result,VerificationEvidence? evidence,int timeouts,int elapsed,int srp,int used,int limit,int reason,int proxy,int device)
     {
-        evidence=DataFileWorkspace.FilterTimeoutRawReason(evidence,result,debug)??new();var retainReason=debug||result is "Other" or "Timeout"||evidence.SoftwareError is not null;
+        pendingWrites=true;
+        evidence=DataFileWorkspace.FilterTimeoutRawReason(evidence,result,debug)??new();var retainReason=debug||result is "Other" or "Timeout"||evidence.SoftwareError is not null||evidence.BusinessCode=="USER_STOPPED_UNVERIFIED";
         evidence=SoftwareDiagnostics.Sanitize(evidence,credentials?.Account??"",credentials?.Password??"");
         var errorOffset=evidence.SoftwareError is {Category:"Fatal"} failure?Log(line,evidence,failure):null;
         var appleRawReason=DataFileWorkspace.AppleRawReason(evidence,result,debug);
@@ -89,16 +94,31 @@ internal sealed class SqliteResultStore : IDisposable
     }
     private long? Log(long line,VerificationEvidence evidence,SoftwareError failure)
     {
+        pendingWrites=true;
         if(errors is null){errors=new(Path.Combine(folder,"errors.txt"),FileMode.CreateNew,FileAccess.Write,FileShare.Read);Write(errors,"UTC\tTaskId\tLineNumber\tStage\tCategory\tHTTP\tEC\tHSC\tAU\tErrorType\tHResult\tNativeErrorCode\tExceptionChain\tReason\tRawError\tRawErrorTruncated\n");}
         var offset=errors.Position;
         Write(errors,string.Join('\t',new object?[]{DateTimeOffset.UtcNow.ToString("O"),task,line,Stage(evidence.Stage),failure.Category,evidence.HttpStatus,evidence.Ec,evidence.Hsc,evidence.Au,failure.ErrorType,failure.HResult,failure.NativeErrorCode,failure.ExceptionChain,failure.Reason,failure.RawError,failure.RawErrorTruncated}.Select(x=>string.Concat((x?.ToString()??"").Select(c=>char.IsControl(c)?' ':c))))+"\n");return offset;
     }
-    public void LogTaskFailure(Exception error)
-    {var evidence=SoftwareDiagnostics.FromException(error);if(evidence.SoftwareError is {} failure)Log(0,evidence,failure);errors?.Flush(true);}
+    public void LogTaskFailure(Exception error)=>LogTaskFailureAt(error,"Task");
+    internal void LogTaskFailureAt(Exception error,string origin)
+    {
+        var(evidence,failure)=TaskFailureLog.Build(error,origin);
+        Log(0,evidence,failure);errors!.Flush(true);
+    }
     private static void Write(FileStream stream,string text){var bytes=Encoding.UTF8.GetBytes(text);stream.Write(bytes);}
     internal static string Cell(string value)=>value.Replace("\\","\\\\").Replace("\t","\\t").Replace("\r","\\r").Replace("\n","\\n");
     internal static string Stage(int? stage)=>stage is 0?"init":stage is 1?"complete":"";
-    public void Flush(){errors?.Flush(true);diagnostics?.Flush(true);transaction.Commit();transaction.Dispose();transaction=db.BeginTransaction();insert.Transaction=transaction;}
+    public void Flush()
+    {
+        // No appended/deferred/log data: keep the current empty transaction.
+        // Never skip a dirty commit, weaken FULL durability, or publish early.
+        if(!pendingWrites)return;
+        using(Observation?.Measure(10)){errors?.Flush(true);diagnostics?.Flush(true);}
+        using(Observation?.Measure(11)){transaction.Commit();}
+        transaction.Dispose();
+        using(Observation?.Measure(12)){transaction=db.BeginTransaction();insert.Transaction=transaction;}
+        pendingWrites=false;
+    }
     public void Dispose(){transaction.Dispose();insert.Dispose();db.Dispose();errors?.Dispose();diagnostics?.Dispose();}
     public static long Count(string folder){using var db=Open(folder,true);using var cmd=db.CreateCommand();cmd.CommandText="SELECT count(*) FROM results";return (long)cmd.ExecuteScalar()!;}
     public static List<DataFileRow> Read(string folder,string category,long offset,int limit,long afterLine=-1,long maximumLine=long.MaxValue,string query="")

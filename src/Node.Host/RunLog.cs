@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -9,6 +10,11 @@ internal static partial class RunLog
 {
     private const long RotateBytes=8L*1024*1024;
     private static readonly object Sync=new();
+    private sealed record Entry(string Root,string Line,TaskCompletionSource? Barrier=null);
+    private static readonly Channel<Entry> queue=Channel.CreateBounded<Entry>(new BoundedChannelOptions(1024){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
+    private static readonly Task writer=Task.Run(WriteLoopAsync);
+    private static long dropped;
+    public static long DroppedEntries=>Interlocked.Read(ref dropped);
     private static string role="process";
     private static string? configuredRoot;
     public static string PathName=>Path.Combine(configuredRoot??DefaultRoot(),"run.log");
@@ -34,26 +40,41 @@ internal static partial class RunLog
     {
         try
         {
-            lock(Sync)
+            string root,processRole;lock(Sync){root=configuredRoot??DefaultRoot();processRole=role;}
+            var timestamp=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm:ss.fff zzz",System.Globalization.CultureInfo.InvariantCulture);
+            var line=$"{timestamp}\tpid={Environment.ProcessId}\trole={Clean(processRole,32)}\t{level}\t{Clean(area,48)}\t{Clean(action,80)}";
+            var safe=Clean(detail,1200);if(safe.Length>0)line+="\t"+safe;
+            if(!queue.Writer.TryWrite(new(root,line)))Interlocked.Increment(ref dropped);
+        }
+        catch{Interlocked.Increment(ref dropped);}
+    }
+    public static async Task<bool> FlushAsync(TimeSpan timeout)
+    {
+        using var stop=new CancellationTokenSource(timeout);var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try{await queue.Writer.WriteAsync(new("","",done),stop.Token);await done.Task.WaitAsync(stop.Token);return true;}
+        catch(OperationCanceledException){return false;}
+    }
+    private static async Task WriteLoopAsync()
+    {
+        await foreach(var entry in queue.Reader.ReadAllAsync())
+        {
+            if(entry.Barrier is not null){entry.Barrier.TrySetResult();continue;}
+            try
             {
-                var root=configuredRoot??DefaultRoot();Directory.CreateDirectory(root);var path=Path.Combine(root,"run.log");
+                Directory.CreateDirectory(entry.Root);var path=Path.Combine(entry.Root,"run.log");
                 using var crossProcess=new Mutex(false,"Local\\NodeController.RunLog");var entered=false;
                 try
                 {
                     try{entered=crossProcess.WaitOne(TimeSpan.FromSeconds(2));}catch(AbandonedMutexException){entered=true;}
-                    if(!entered)return;
-                    if(File.Exists(path)&&new FileInfo(path).Length>=RotateBytes)
-                        File.Move(path,Path.Combine(root,"run.previous.log"),true);
-                    var timestamp=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm:ss.fff zzz",System.Globalization.CultureInfo.InvariantCulture);
-                    var line=$"{timestamp}\tpid={Environment.ProcessId}\trole={Clean(role,32)}\t{level}\t{Clean(area,48)}\t{Clean(action,80)}";
-                    var safe=Clean(detail,1200);if(safe.Length>0)line+="\t"+safe;
+                    if(!entered){Interlocked.Increment(ref dropped);continue;}
+                    if(File.Exists(path)&&new FileInfo(path).Length>=RotateBytes)File.Move(path,Path.Combine(entry.Root,"run.previous.log"),true);
                     using var stream=new FileStream(path,FileMode.Append,FileAccess.Write,FileShare.ReadWrite,4096,FileOptions.WriteThrough);
-                    var bytes=new UTF8Encoding(false).GetBytes(line+Environment.NewLine);stream.Write(bytes);stream.Flush(true);
+                    var bytes=new UTF8Encoding(false).GetBytes(entry.Line+Environment.NewLine);stream.Write(bytes);stream.Flush(true);
                 }
                 finally{if(entered)crossProcess.ReleaseMutex();}
             }
+            catch{Interlocked.Increment(ref dropped);}
         }
-        catch{ /* Logging must never stop validation or export. */ }
     }
 
     private static string Clean(string value,int limit)

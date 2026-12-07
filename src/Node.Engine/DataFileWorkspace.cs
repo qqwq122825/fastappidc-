@@ -21,6 +21,9 @@ public sealed partial class DataFileWorkspace : IDisposable
     private readonly TaskHistoryStore history;
     private readonly HashSet<string> historyImported=[];
     private readonly object sync = new();
+    private readonly WorkspaceLockObservation workspaceLock=new();
+    private Func<string,StallWorkSnapshot>? sidebandCapture;
+    private readonly object maintenanceSync=new();
     private readonly Dictionary<string, Job> jobs = new();
     private readonly SemaphoreSlim scanGate = new(1, 1);
     private readonly Dictionary<string, SemaphoreSlim> uploadLocks = new();
@@ -29,7 +32,7 @@ public sealed partial class DataFileWorkspace : IDisposable
 
     public DataFileWorkspace(string dataRoot,IDeviceRegistrar? deviceRegistrar=null,IAccountVerifier? accountVerifier=null) { registrar=deviceRegistrar??new MockDeviceRegistrar();verifier=accountVerifier??new MockAccountVerifier();var data=Path.GetFullPath(dataRoot);root = Path.Combine(data, "file-cache");tasksRoot=Path.Combine(data,"tasks"); Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);history=new(Path.Combine(data,"history.sqlite")); }
     public string HistoryDatabasePath=>history.Path;
-    public bool ProxyFlowBusy { get { lock (sync) return jobs.Values.Any(j => j.View.State == "Running" && j.View.ProxyFlow); } }
+    public bool ProxyFlowBusy { get { lock (sync) return jobs.Values.Any(j => (j.View.State == "Running"||j.Finalizing) && j.View.ProxyFlow); } }
     private string OwnerRoot(string owner) => Path.Combine(root, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(owner))));
     private string Folder(string owner, string id)
     {
@@ -136,7 +139,7 @@ public sealed partial class DataFileWorkspace : IDisposable
         var previous=Find(owner,id);string source,name,kind;
         lock(sync)
         {
-            if(previous.View.State=="Running")throw new InvalidOperationException("当前任务仍在运行。");
+            if(previous.View.State=="Running"||previous.Finalizing)throw new InvalidOperationException("当前任务仍在运行。");
             source=previous.SourcePath;name=previous.View.Name;kind=previous.View.Source;
         }
         VerifySource(previous);
@@ -150,17 +153,51 @@ public sealed partial class DataFileWorkspace : IDisposable
             var info = new FileInfo(source); var folder = Folder(owner, id); Directory.CreateDirectory(folder);
             var job = new Job { Owner = owner, Folder = folder, SourcePath = source, ModifiedTicks = info.LastWriteTimeUtc.Ticks,
                 View = new() { Id = id, Name = name, Source = kind, State = "Running", TotalBytes = info.Length, RowsRead=0, Counts = Categories.ToDictionary(c => c, _ => 0L) }, Cancellation = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token) };
-            lock (sync) { jobs[owner + ":" + id] = job; Save(job); Store(Path.Combine(OwnerRoot(owner), "current.json"), id); }
-            _ = Task.Run(() => Scan(job)); return job.View;
+            lock (sync) jobs[owner + ":" + id] = job;
+            Save(job);Store(Path.Combine(OwnerRoot(owner), "current.json"), id);
+            job.Runner=Task.Run(() => Scan(job)); return Get(owner,id);
         }
         catch { scanGate.Release(); throw; }
     }
-    private void Save(Job job) { Store(Path.Combine(job.Folder, "job.json"), new Persisted { Options=job.RunOptions,Owner=job.Owner,View = job.View, SourcePath = job.SourcePath, ModifiedTicks = job.ModifiedTicks, ProxyNodes = job.ProxyNodes });history.Upsert(job.Owner,job.View,job.SourcePath); }
+    private Task QueueSave(Job job)
+    {
+        lock(sync)
+        {
+            job.DurableCounts??=new(job.View.Counts);
+            var snapshot=new Persisted{Options=job.RunOptions,Owner=job.Owner,View=job.View with{Counts=new(job.DurableCounts),ActiveStages=new(job.View.ActiveStages)},SourcePath=job.SourcePath,ModifiedTicks=job.ModifiedTicks,ProxyNodes=[..job.ProxyNodes]};
+            void Failed(Exception error){lock(sync){job.PersistenceFailure=error;if(job.View.State=="Running")job.View=job.View with{Error="任务检查点保存失败："+error.GetType().Name};}}
+            // Independent ordered writers: an old history transaction must not
+            // prevent the latest terminal metadata file from being published.
+            // Every save acknowledgement still requires BOTH destinations.
+            job.MetadataCheckpoints??=new OrderedCheckpointWriter<Persisted>(saved=>
+            {
+                using(job.CheckpointObservation.Measure(1))Store(Path.Combine(job.Folder,"job.json"),saved);
+            },Failed);
+            job.Checkpoints??=new OrderedCheckpointWriter<Persisted>(saved=>
+            {
+                using(job.CheckpointObservation.Measure(2))history.Upsert(saved.Owner,saved.View,saved.SourcePath);
+            },Failed);
+            var version=++job.CheckpointVersion;
+            return Task.WhenAll(job.MetadataCheckpoints.Submit(version,snapshot),job.Checkpoints.Submit(version,snapshot));
+        }
+    }
+    private void Save(Job job)
+    {
+        if(Monitor.IsEntered(sync))throw new InvalidOperationException("Cannot wait for persistence under workspace lock.");
+        QueueSave(job).GetAwaiter().GetResult();
+    }
+    private void SaveDeferred(Job job)
+    {
+        var saved=QueueSave(job);
+        _=saved.ContinueWith(task=>{_=task.Exception;},CancellationToken.None,TaskContinuationOptions.OnlyOnFaulted|TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+    }
+    private static Task DrainCheckpoints(IEnumerable<Job> jobs)=>Task.WhenAll(jobs.SelectMany(j=>new[]{j.MetadataCheckpoints?.WhenIdle()??Task.CompletedTask,j.Checkpoints?.WhenIdle()??Task.CompletedTask}));
     private Job Find(string owner, string id)
     {
-        lock (sync)
+        lock(sync)if(jobs.TryGetValue(owner+":"+id,out var cached))return cached;
+        lock(maintenanceSync)
         {
-            if (jobs.TryGetValue(owner + ":" + id, out var found)) return found;
+            lock(sync)if(jobs.TryGetValue(owner+":"+id,out var found))return found;
             var folder = Folder(owner, id); var saved = Load<Persisted>(Path.Combine(folder, "job.json"));
             var view = saved.View;
             if(view.RowsCommitted<0||view.Counts.Values.Sum()!=view.RowsCommitted||view.SqliteResultsVersion>0&&(view.SqliteResultsVersion!=1||SqliteResultStore.Count(folder)<view.RowsCommitted))throw new InvalidDataException("SQLite committed result prefix is incomplete.");
@@ -173,10 +210,23 @@ public sealed partial class DataFileWorkspace : IDisposable
                 throw new InvalidDataException("Committed index prefix is incomplete; refusing corrupted recovery.");
             if (view.State == "Running") view = view with { State = "Interrupted", Paused=false, Error = "进程中断；历史结果只读，请重新选择TXT并填写开始行号。" };
             var job = new Job { RunOptions=saved.Options,Owner = owner, Folder = folder, SourcePath = saved.SourcePath, ModifiedTicks = saved.ModifiedTicks, ProxyNodes = saved.ProxyNodes, View = view };
-            jobs[owner + ":" + id] = job;StartPreload(job);return job;
+            lock(sync)jobs[owner + ":" + id] = job;StartPreload(job);return job;
         }
     }
-    public DataFileView Get(string owner, string id) { var job = Find(owner, id); lock (sync) return job.View with { Counts = new(job.View.Counts) }; }
+    public DataFileView Get(string owner,string id)
+    {
+        var job=Find(owner,id);using(workspaceLock.Observe(sync,"Get"))return PublicView(job);
+    }
+    private static DataFileView PublicView(Job job)=>job.View with
+    {
+        State=job.Finalizing?"Running":job.View.State,
+        Error=job.Finalizing?"结果已返回，正在保存最终检查点…":job.View.Error,
+        CurrentRowsPerSecond=job.Finalizing?job.FinalizingSpeed:job.View.CurrentRowsPerSecond,
+        // Query-time aggregation preserves immediate stage visibility without a
+        // workspace lock/publication on every network-request start/end.
+        ActiveStages=job.LiveStages is {} stages?stages.Where(item=>item.Value>0).OrderByDescending(item=>item.Value).ThenBy(item=>item.Key,StringComparer.Ordinal).ToDictionary(item=>item.Key,item=>item.Value,StringComparer.Ordinal):new(job.View.ActiveStages),
+        Counts=new(job.View.Counts)
+    };
     public DataFileView? Current(string owner)
     {
         var p = Path.Combine(OwnerRoot(owner), "current.json"); return File.Exists(p) ? Get(owner, Load<string>(p)) : null;
@@ -186,13 +236,12 @@ public sealed partial class DataFileWorkspace : IDisposable
         var job=Find(owner,id);CancellationTokenSource? stop=null;
         lock(sync)
         {
-            if(job.View.State!="Running"||job.StopRequested is null||job.StopRequested.IsCancellationRequested)return job.View with{Counts=new(job.View.Counts)};
+            if(job.View.State!="Running"||job.StopRequested is null||job.StopRequested.IsCancellationRequested)return PublicView(job);
             var signal=job.PauseSignal;job.PauseSignal=null;signal?.TrySetResult();
             stop=job.StopRequested;
             job.View=job.View with{Paused=false,Stopping=true,CurrentRowsPerSecond=0,Error="停止中：不再领取新账号，等待已领取账号全部完成并入库。"};
-            Save(job);
         }
-        stop.Cancel();
+        stop.Cancel();SaveDeferred(job);
         return Get(owner,id);
     }
     public DataFileView Pause(string owner,string id,bool paused)
@@ -202,8 +251,9 @@ public sealed partial class DataFileWorkspace : IDisposable
             if(!job.View.ValidationStarted||job.View.State!="Running"||job.Cancellation is null||job.Cancellation.IsCancellationRequested)throw new InvalidOperationException("只有本次运行的任务可以暂停/继续；历史任务不可恢复。");
             if(paused)job.PauseSignal??=new(TaskCreationOptions.RunContinuationsAsynchronously);
             else{var signal=job.PauseSignal;job.PauseSignal=null;signal?.TrySetResult();}
-            job.View=job.View with{Paused=paused,CurrentRowsPerSecond=paused?0:job.View.CurrentRowsPerSecond,Error=paused?"已暂停：不再领取新账号，已领取线程继续完成并入库。":""};Save(job);return job.View;
+            job.View=job.View with{Paused=paused,CurrentRowsPerSecond=paused?0:job.View.CurrentRowsPerSecond,Error=paused?"已暂停：不再领取新账号，已领取线程继续完成并入库。":""};
         }
+        SaveDeferred(job);return Get(owner,id);
     }
     private async Task WaitForResumeAsync(Job job,CancellationToken token)
     {
@@ -244,6 +294,8 @@ public sealed partial class DataFileWorkspace : IDisposable
             commitTicks += Stopwatch.GetTimestamp() - before; peakManaged = Math.Max(peakManaged, GC.GetTotalMemory(false));
             lock (sync)
             {
+                if(state!="Running"&&!job.Finalizing)job.FinalizingSpeed=job.View.CurrentRowsPerSecond;
+                job.Finalizing=state!="Running";
                 job.View = job.View with { State = state, Error = error, BytesRead = read, TotalRows = state == "Completed" ? rows : job.View.TotalRows, RowsCommitted = rows, RowsRead=rows,
                     Counts = Categories.Select((c, i) => (c, i)).ToDictionary(p => p.c, p => counts[p.i]), Sha256 = sha,
                     ElapsedMs = clock.ElapsedMilliseconds, ReadMs = readTicks * 1000d / Stopwatch.Frequency,
@@ -251,9 +303,10 @@ public sealed partial class DataFileWorkspace : IDisposable
                     MiBPerSecond = clock.Elapsed.TotalSeconds > 0 ? read / 1048576d / clock.Elapsed.TotalSeconds : 0,
                     RowsPerSecond = clock.Elapsed.TotalSeconds > 0 ? rows / clock.Elapsed.TotalSeconds : 0,
                     CurrentRowsPerSecond = clock.ElapsedMilliseconds > lastCommit ? (rows-lastRows)*1000d/(clock.ElapsedMilliseconds-lastCommit) : 0, PeakManagedBytes = peakManaged, WorkingSetBytes = Environment.WorkingSet, ResultIndexBytes = rows * 40 };
-                Save(job);
-                if (state != "Running") { scanGate.Release(); gateReleased = true; }
+                job.DurableCounts=new(job.View.Counts);
             }
+            Save(job);
+            if(state!="Running"){lock(sync){scanGate.Release();gateReleased=true;job.Finalizing=false;}}
             lastRows = rows; lastCommit = clock.ElapsedMilliseconds;
             if (state == "Running" && new DriveInfo(Path.GetPathRoot(job.Folder)!).AvailableFreeSpace < 1024L * 1024 * 1024) throw new IOException("Result disk low-water stop.");
         }
@@ -288,7 +341,7 @@ public sealed partial class DataFileWorkspace : IDisposable
         }
         catch (OperationCanceledException) { Commit("Cancelled", "已取消；已提交前缀仍可分页和导出。" ); }
         catch (Exception error) { Commit("Failed", "文件解析未完成：" + error.GetType().Name + "。请检查编码、源文件变化、磁盘空间和权限。" ); }
-        finally { records?.Dispose(); foreach (var stream in categories) stream.Dispose(); hash.Dispose(); if (!gateReleased) scanGate.Release(); }
+        finally { records?.Dispose(); foreach (var stream in categories) stream.Dispose(); hash.Dispose(); lock(sync){if(!gateReleased)scanGate.Release();job.Finalizing=false;} }
     }
     private static string Category(string category) => category == "all" || Categories.Contains(category) ? category : throw new ArgumentException("Unknown category.");
     // A business code and its server text ("em") are operator-facing facts, not secrets: they are
@@ -393,7 +446,7 @@ public sealed partial class DataFileWorkspace : IDisposable
         MockLine[] snapshot;bool terminal;
         lock(sync)
         {
-            terminal=job.View.State!="Running";
+            terminal=!job.Finalizing&&job.View.State!="Running";
             // Separate bounded queues prevent common categories from evicting rare ones.
             IEnumerable<MockLine> candidates=category=="all"
                 ?query.Length==0?job.LiveResults:job.LiveByCategory.Values.SelectMany(queue=>queue).OrderBy(item=>item.Row)
@@ -436,7 +489,8 @@ public sealed partial class DataFileWorkspace : IDisposable
         var buffer = new byte[65536]; var record = new byte[32]; var index = new byte[8]; long written = 0, rangeStart = -1, rangeLength = 0, rangeRows = 0, exportedRows = 0;
         void ExportCommitted()
         {
-            lock (sync) { job.View = job.View with { LastExportBytes = written, LastExportRows = total, LastExportMs = exportClock.Elapsed.TotalMilliseconds, LastExportMiBPerSecond = exportClock.Elapsed.TotalSeconds > 0 ? written / 1048576d / exportClock.Elapsed.TotalSeconds : 0, LastExportCategory = category }; Save(job); }
+            lock (sync) { job.View = job.View with { LastExportBytes = written, LastExportRows = total, LastExportMs = exportClock.Elapsed.TotalMilliseconds, LastExportMiBPerSecond = exportClock.Elapsed.TotalSeconds > 0 ? written / 1048576d / exportClock.Elapsed.TotalSeconds : 0, LastExportCategory = category }; }
+            Save(job);
         }
         async Task CopyRange()
         {
@@ -468,11 +522,12 @@ public sealed partial class DataFileWorkspace : IDisposable
         stopping.Cancel();Task[] running;lock(sync)running=jobs.Values.Where(job=>job.Runner is not null).Select(job=>job.Runner!).ToArray();
         // A published terminal state can precede the runner's finally block. Wait for
         // SQLite/file writers to close before callers move/delete a task directory.
-        try{Task.WhenAll(running).GetAwaiter().GetResult();}catch(Exception error)when(error is not (OutOfMemoryException or AccessViolationException)){}
+        try{Task.WhenAll(running).GetAwaiter().GetResult();Job[] completed;lock(sync)completed=jobs.Values.ToArray();DrainCheckpoints(completed).GetAwaiter().GetResult();}catch(Exception error)when(error is not (OutOfMemoryException or AccessViolationException)){}
     }
     private sealed class Job
     {
-        public FileSimulationRequest? RunOptions;public Task? Runner;
+        public int SimulationGateReleased;public bool Finalizing;public double FinalizingSpeed;public Dictionary<string,long>? DurableCounts;public OrderedCheckpointWriter<Persisted>? Checkpoints,MetadataCheckpoints;public long CheckpointVersion;public Exception? PersistenceFailure;public readonly CheckpointPersistenceObservation CheckpointObservation=new();
+        public FileSimulationRequest? RunOptions;public Task? Runner;public RequestStageRunner? RequestStages;public Func<(long Read,long Finished,int InFlight)>? StallCounters;public Func<OrderedCommitSample>? StallOrderedCounters;public System.Collections.Concurrent.ConcurrentDictionary<string,int>? LiveStages;
         public string Owner = "", Folder = "", SourcePath = ""; public long ModifiedTicks;public TaskCompletionSource? PauseSignal;
         public DevicePool? Devices;public DevicePoolSnapshot? DeviceBaseline;public long DeviceUses;
         public ExpiringProxyPool? LivePool;public Func<int,CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? Refill;

@@ -1,24 +1,23 @@
 {
-  "active_object": "repository root",
+  "active_object": "/Users/xxx/Documents/并发c#/fastappidc-",
   "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
   "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
-  "current_task": "V2026.12.6.11_SOURCE_CONSOLIDATION",
-  "last_confirmed_result": "Canonical root production source matches v2026.12.6.11; root Release build succeeded,230/230 main tests,10/10 tool tests,9/9 export-policy checks and4/4 web checks passed. Tool generators output correct BAT packages without referencing deleted snapshots.",
-  "next_executable_action": "Commit and push main; then remove old ignored builds/source copies per user choice,retaining latest EXE/ZIP and current verification/rollback records.",
+  "current_task": "V22_SIMPLE_RUNTIME_POLICY_MAIN_MERGE",
+  "last_confirmed_result": "v22 source: main tests230/230; claimed-header10/10; runtime-policy6/6; preparation/sticky-device9/9 passed with local synthetic fixtures. Canonical merge verified by Git ancestry and exact source hash in external verification ledger.",
+  "next_executable_action": "Read V22_BUSINESS_MODEL_AND_REVIEW.txt against canonical main; continue independent business-flow review. Deploy only after explicit user request.",
   "input_paths": [
-    "src",
-    "tests",
-    "tools",
-    "Directory.Build.props"
+    "/Users/xxx/Documents/并发c#/fastappidc-/src",
+    "/Users/xxx/Documents/并发c#/fastappidc-/tests",
+    "/Users/xxx/Documents/并发c#/fastappidc-/V22_BUSINESS_MODEL_AND_REVIEW.txt"
   ],
-  "acceptance_event": "Source commit reachable at origin/main; retained latest EXE/ZIP hashes unchanged; old ignored build copies removed; clean working tree.",
-  "runtime_activation": "Own preview33892 stopped; all probe subprocesses exited normally; user native windows untouched",
-  "modified_exe_sha256": "5e5e97a701fba2dc816ca90bd2a91b62d953333fc21832ab649f4730fa40684b",
+  "acceptance_event": "Local main contains original main, v20/v21 and v22 history; source manifests match reviewed copy; baseline rollback hashes match; existing packages unchanged.",
+  "runtime_activation": "not activated: cross-published only; running Windows task/data not replaced",
+  "modified_exe_sha256": "28d5c011fb16776f1b9a63937b0633f49d2554563069ee33f8d625026e8f984d",
   "roles": [
-    "D:\\c#gsa\\artifacts\\transaction\\MODIFIED_FILE.zip",
-    "D:\\c#gsa\\artifacts\\transaction\\DIFF_FILE.patch",
-    "D:\\c#gsa\\artifacts\\transaction\\VERIFICATION.txt",
-    "D:\\c#gsa\\artifacts\\transaction\\ROLLBACK.sh"
+    "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/result-flush-v20-sticky503-vp35_n8r/MODIFIED_FILE",
+    "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/result-flush-v20-sticky503-vp35_n8r/DIFF_FILE.patch",
+    "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/result-flush-v20-sticky503-vp35_n8r/VERIFICATION.txt",
+    "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/result-flush-v20-sticky503-vp35_n8r/ROLLBACK.sh"
   ],
   "http_prompt_contract": {
     "baseline": {
@@ -53,9 +52,9 @@
     "api_tests": 69,
     "real_google_high_concurrency": "NOT_RUN"
   },
-  "server_package": "D:\\c#gsa\\artifacts\\NodeController-server-win-x64.zip",
+  "server_package": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/NodeController-v2026.12.6.15-display-light-win-x64-compressed.zip",
   "packaging_script": "D:\\c#gsa\\scripts\\Package-Server.ps1",
-  "server_package_sha256": "406ce28a36c38aef3deaa5b2ea89b606b9f7566f389a74c991e5b4688c1f53d8",
+  "server_package_sha256": "26695bfb3d3b6c018673517900100cdc82698ef51b43646327c985876b8ee868",
   "user_screenshot_evidence": "User images show partial Google HTTP200+independent exits, Google200+exit failure, and several ~5000ms failures with concurrency200; not a complete batch/PID/hash acceptance record. This turn made no real provider or Google requests.",
   "server_ready_contract": {
     "api_display": "plaintext by default",
@@ -850,5 +849,105 @@
     "pending": false,
     "policyConfirmed": true,
     "executionRecord": "artifacts/device-lifecycle-20261206/REPO_SYNC_CLEANUP.json (local-only; records actual post-push cleanup)"
-  }
+  },
+  "lock_fix_release": {
+    "version": "2026.12.6.13",
+    "source": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/MODIFIED_FILE",
+    "original_workspace_modified": false,
+    "original_data_or_settings_modified": false,
+    "node_tests": "230/230",
+    "lock_checks": 13,
+    "business_invariants": 41,
+    "windows_runtime_verified": false,
+    "notes": "LOCK_FIX_RELEASE.md",
+    "artifact_state": "cross-published and package verified; Windows smoke still required",
+    "status": "completed_local_delivery",
+    "exe": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/windows-v2026.12.6.13-lock-fix-compressed/NodeController.exe",
+    "zip": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/NodeController-v2026.12.6.13-lock-fix-win-x64-compressed.zip",
+    "exe_sha256": "bc4ac8ca994f9df623d4eb76ee4da951e11938fb21a689424a298c896a6c81c8",
+    "zip_sha256": "9a5a6c1bde66b2496dabdc11088e6f39d95ac8399fa7c91cb24a4951cba451c9",
+    "internal_compression": true
+  },
+  "diagnostics_v14": {
+    "architecture": "unchanged dual-process",
+    "business_scheduling_optimization": false,
+    "html_elapsed_remaining": true,
+    "sideband_on_all_http_timeout": true,
+    "cpu_gc_threadpool_metrics": true,
+    "windows_real_runtime_acceptance": false
+  },
+  "device_pool_v15": {
+    "backgroundInventoryRefreshWorker": false,
+    "independentInventorySummaryPolling": false,
+    "poolApi": "immutable task-runtime RAM snapshot only",
+    "perRequestStageDisplayWorkspaceLock": false,
+    "commitLiveThreadEnumeration": false,
+    "diagnosticAggregationUnderWorkspaceLock": false,
+    "deviceOwnershipAndLifetimeRulesChanged": false,
+    "preReadCapacityChanged": false
+  },
+  "v16": {
+    "version": "2026.12.6.16",
+    "parentManifest": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/ordered-fix-v16/PARENT.manifest.json",
+    "delivery": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/ordered-fix-v16/DELIVERY.json",
+    "verificationReports": [
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/ordered-fix-v16/ORDERED_CHECKS_RELEASE.json",
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/ordered-fix-v16/PROGRESS_CHECKS_RELEASE.json",
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/ordered-fix-v16/HEADER_ETA_CHECKS.json",
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/ordered-fix-v16/SOCKET_ERROR_REVIEW.json",
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/ordered-fix-v16/BUSINESS_INVARIANTS_FINAL.json"
+    ],
+    "architecture": "launcher/backend process layout unchanged",
+    "actualSchedulingChanges": true,
+    "headerTaskRemainingHidden": true,
+    "validationLogicUnchanged": true,
+    "networkTransportUnchanged": true,
+    "genuinelyInactiveLateResultPolicyUnchanged": true,
+    "runningCheckpointAsync": true,
+    "terminalSaveAcknowledgementRetained": true,
+    "rowDeadlineKind": "NoProgress",
+    "windowsRuntimeVerified": false
+  },
+  "v17": {
+    "version": "2026.12.6.17",
+    "parentManifest": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/header-retry-v17/PARENT.manifest.json",
+    "delivery": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/header-retry-v17/DELIVERY.json",
+    "reports": [
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/header-retry-v17/HEADER_RETRY_CHECKS_ACCEPTED.json",
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/header-retry-v17/ORDERED_CHECKS_ACCEPTED.json",
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/header-retry-v17/BUSINESS_INVARIANTS_FINAL.json",
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/header-retry-v17/SAFETY_SCOPE.json"
+    ],
+    "http503Recovery": "ReplaceIp; no extra deferred fresh-device queue",
+    "headerAdmission": "quota/age readiness before new claim, preparation does not consume a use",
+    "deviceLastUse": "same logical account retries on exhausted sticky lease; delete after final result, new device/headers before next account",
+    "checkpointAck": "independent ordered metadata/history queues, acknowledgement requires both",
+    "windowsRuntimeVerified": false,
+    "existingDeviceLifetimeCodeChanged": false,
+    "srpOrPasswordVerdictChanged": false
+  },
+  "v18": {
+    "version": "2026.12.6.18",
+    "parentManifest": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/retry-policy-v18/PARENT.manifest.json",
+    "delivery": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/retry-policy-v18/DELIVERY.json",
+    "reports": [
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/retry-policy-v18/RETRY_MATRIX.json",
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/retry-policy-v18/HEADER_BOUNDARY_CHECKS.json",
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/retry-policy-v18/BUSINESS_INVARIANTS.json",
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/retry-policy-v18/SAFETY_SCOPE.json",
+      "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/retry-policy-v18/RETRY_COUNT_EXPLANATION.json"
+    ],
+    "retryPolicy": "all recognized retryable account errors: bounded route-only retry, no forced header/device refresh, no new fresh-device deferred queue",
+    "retryCountMeaning": "configured N means maximum N+1 verification rounds;2 is not hardcoded",
+    "preserved": [
+      "actual header quota/age preparation before admission",
+      "device last-account sticky retries then delete/new registration",
+      "explicit business verdicts and unknown-code exclusions",
+      "checkpoint acknowledgements and ordered commit"
+    ],
+    "windowsRuntimeVerified": false
+  },
+  "windows_runtime_accepted": false,
+  "new_package_published": false,
+  "legacy_fields_below_are_historical": true
 }

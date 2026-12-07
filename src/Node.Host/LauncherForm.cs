@@ -54,9 +54,9 @@ internal sealed partial class LauncherForm : Form
         openConsole.Click += (_, _) => OpenConsole();
         saveButton.Click += async (_, _) => { try { await SaveSettingsAsync(); } catch { } };
         testButton.Click += async (_, _) => await StartDataSimulationAsync();
-        activityTimer.Tick += async (_, _) => { await PollDevicePoolAsync(); await PollActivityAsync(); await PollDataFileAsync(); };
+        activityTimer.Tick += async (_, _) => { Interlocked.Exchange(ref uiHeartbeat,Stopwatch.GetTimestamp()); await PollActivityAsync(); await PollDataFileAsync(); };
         activityTimer.Start(); Shown += async (_, _) => { if(!contractPreview){await StartAsync(false);_ = CheckForUpdatesAsync(false);} };
-        FormClosing += OnFormClosing; FormClosed += (_, _) => { activityTimer.Dispose(); http.Dispose(); };
+        FormClosing += OnFormClosing; FormClosed += (_, _) => { stallCaptureStop.Cancel(); activityTimer.Dispose(); http.Dispose(); };
         UpdateButtons();
     }
 
@@ -82,7 +82,7 @@ internal sealed partial class LauncherForm : Form
         historyButton.Enabled=running&&!clearingData;pauseTask.Enabled=running&&!fileStarting&&!viewingHistory&&currentDataFile is {State:"Running",Stopping:false};pauseTask.Text=currentDataFile?.Paused==true?"继续":"暂停";
         clearDataButton.Enabled=running&&!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&!busy&&currentDataFile?.State!="Running";
         if(clearingData)openDataFile.Enabled=false;else openDataFile.Enabled=running&&!updateBusy&&!registeringFile&&currentDataFile?.State!="Running";
-        cancelBatch.Text=currentDataFile?.Stopping==true?"停止中":"终止任务";cancelBatch.Enabled = running && !busy && (dataResultsView ? activeExportId.Length > 0 || (!fileExporting && currentDataFile is {State:"Running",Stopping:false}) : !testPending && localNetworkBusy);
+        cancelBatch.Text=fileStarting?"取消启动":currentDataFile?.Stopping==true?"停止中":"终止任务";cancelBatch.Enabled = running && !busy && (dataResultsView ? activeExportId.Length > 0 || fileStarting || (!fileExporting && currentDataFile is {State:"Running",Stopping:false}) : !testPending && localNetworkBusy);
         startRow.Enabled=lowIpMode.Enabled=publicHeadersThroughProxy.Enabled=publicHeaderReuse.Enabled=skipAfterAccountSuccess.Enabled=deviceCooldownSeconds.Enabled=deviceMaxUses.Enabled=!clearingData&&!fileStarting&&currentDataFile?.State!="Running";
         refreshBatch.Enabled = running && !busy;
     }
@@ -349,7 +349,7 @@ internal sealed partial class LauncherForm : Form
                 RunLog.Info("service","ready",$"pid={child.Id} port={endpoint.Port} mode={(external?"external":"local")}");
                 _ = child.StandardOutput.ReadToEndAsync(); break;
             }
-            await LoadSettingsAsync(); await PollDevicePoolAsync(); operationResult.Text = "请选择TXT，点击开始验证。";
+            await LoadSettingsAsync(); operationResult.Text = "请选择TXT，点击开始验证。";
         }
         catch (Exception error)
         {
@@ -391,6 +391,7 @@ internal sealed partial class LauncherForm : Form
         {
             RunLog.Info("service","stopped",$"pid={process.Id}");
             process.Dispose(); child = null; baseUrl = ""; adminKey = "";categoryPreviewCache.Clear();previewCacheTask="";
+            lastDevicePool=null;lastDevicePoolAt=0;devicePoolStatus.Text="当前设备池：等待服务启动。";
             nodeRows.Clear(); grid.Rows.Clear(); lastRunId = lastStatusStamp = "";
             localNetworkBusy = testPending = false; lastActivity = null;activityFailures=0;
             tableTitle.Text = "结果"; activity.Text = "服务已停止";

@@ -28,9 +28,15 @@ public sealed class ExpiringProxyPool
     private void Trim(long now)
     {
         foreach(var node in entries.Values.Where(e=>e.Expires<=now).ToArray()){ready.Remove(node);entries.Remove(node.Value.Address);expired++;}
-        var restored=false;foreach(var node in entries.Values.Where(e=>e.RetryAfter>0&&e.RetryAfter<=now).ToArray()){node.RetryAfter=0;ready.Add(node);restored=true;}
-        if(restored&&ready.Count>0){state="Ready";error="";}
+        foreach(var node in entries.Values.Where(e=>!e.Retiring&&e.RetryAfter>0&&e.RetryAfter<=now).ToArray()){node.RetryAfter=0;ready.Add(node);}
+        if(state!="Extracting")UpdateAvailability(now);
         foreach(var key in quarantine.Where(p=>p.Value<=now).Select(p=>p.Key).ToArray())quarantine.Remove(key);
+    }
+    private void UpdateAvailability(long now)
+    {
+        if(UsableCount(now)>0){state="Ready";error="";return;}
+        state=entries.Values.Any(e=>!e.Retiring&&e.RetryAfter>now&&e.Expires>now+lead)?"Cooling":"WaitingRefill";
+        error=state=="Cooling"?"入口质量冷却中；等待可分配入口。":"没有新鲜可分配入口，等待补池。";
     }
     public long Timestamp=>clock.GetTimestamp();
     public int RefillFloor=>refillFloor;
@@ -65,8 +71,8 @@ public sealed class ExpiringProxyPool
         {
             Task wait;var retryMilliseconds=0;lock(sync)
             {
-                var now=Timestamp;Trim(now);var node=ready.FirstOrDefault(e=>(string.IsNullOrEmpty(excludeAddress)||!StringComparer.OrdinalIgnoreCase.Equals(e.Value.Address,excludeAddress))&&(excludeAddresses is null||!excludeAddresses.Contains(e.Value.Address)));if(node is not null){ready.Remove(node);node.InUse++;node.Order=++sequence;ready.Add(node);return new Lease(this,node);}
-                var next=entries.Values.Where(e=>e.RetryAfter>now).MinBy(e=>e.RetryAfter);
+                var now=Timestamp;Trim(now);var node=ready.FirstOrDefault(e=>!e.Retiring&&e.RetryAfter<=now&&e.Expires>now+lead&&(string.IsNullOrEmpty(excludeAddress)||!StringComparer.OrdinalIgnoreCase.Equals(e.Value.Address,excludeAddress))&&(excludeAddresses is null||!excludeAddresses.Contains(e.Value.Address)));if(node is not null){ready.Remove(node);node.InUse++;node.Order=++sequence;ready.Add(node);return new Lease(this,node);}
+                var next=entries.Values.Where(e=>!e.Retiring&&e.RetryAfter>now&&e.Expires>now+lead).MinBy(e=>e.RetryAfter);
                 if(next is not null){state="Cooling";error="入口质量重试冷却中；保留IP，稍后重新使用。";retryMilliseconds=(int)Math.Clamp((next.RetryAfter-now)*1000d/clock.TimestampFrequency,1,250);}
                 else{state="WaitingRefill";if(!waitForRefill)throw new IOException("没有有效入口，且未配置补池器。");}
                 wait=changed.Task;
@@ -149,7 +155,10 @@ public sealed class ExpiringProxyPool
         internal Entry Node=>node;
         internal Lease(ExpiringProxyPool owner,Entry node){this.owner=owner;this.node=node;}
         public LiveProxyEntry Value=>node.Value;
+        // Valid is for an already-claimed account: retirement does not interrupt it.
         public bool Valid { get {var pool=owner;if(pool is null)return false;lock(pool.sync)return node.Expires>pool.Timestamp;} }
+        // Admission uses the same freshness boundary as refill/Usable (50s for TTL60).
+        public bool CanStartAccount { get {var pool=owner;if(pool is null)return false;lock(pool.sync){var now=pool.Timestamp;return !node.Retiring&&node.RetryAfter<=now&&node.Expires>now+pool.lead;}} }
         public void Dispose(){var pool=Interlocked.Exchange(ref owner,null);if(pool is null)return;lock(pool.sync){var active=pool.entries.TryGetValue(Value.Address,out var current)&&ReferenceEquals(node,current);if(active)pool.ready.Remove(node);node.InUse--;if(active&&node.Retiring&&node.InUse==0)pool.entries.Remove(Value.Address);else if(active&&!node.Retiring&&node.RetryAfter<=pool.Timestamp)pool.ready.Add(node);pool.Pulse();}}
     }
 }

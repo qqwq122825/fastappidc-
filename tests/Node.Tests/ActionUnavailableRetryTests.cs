@@ -45,8 +45,8 @@ internal static class ActionUnavailableRetryTests
     static async Task Deferred()
     {
         using var f=new Fixture();var done=await f.Run(3,5);var row=f.Row(done);Console.WriteLine("OBS deferred "+f.Stats(done,row));
-        Check(row.Status=="Timeout"&&row.BusinessCode==MessageCode&&f.Verify.Calls==6&&row.TimeoutCount==5&&done.BusinessTimeouts==6,"deferred timeout ceiling not honored");
-        Check(done.DeferredTimeoutsQueued==1&&done.DeferredRetriesCompleted==1&&row.AppleRawReason.Length==0,"deferred status/raw retention incorrect");
+        Check(row.Status=="Timeout"&&row.BusinessCode==MessageCode&&f.Verify.Calls==4&&row.TimeoutCount==3&&done.BusinessTimeouts==4,"ordinary retry cap must not be extended by a fresh-device queue");
+        Check(done.DeferredTimeoutsQueued==0&&done.DeferredRetriesCompleted==0&&row.AppleRawReason.Length==0,"deferred status/raw retention incorrect");
     }
     static async Task Recovery()
     {

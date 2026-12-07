@@ -10,6 +10,7 @@ internal static class Program
     private static void Main(string[] args)
     {
         var recoveryAt=Array.IndexOf(args,"--recovery-export-task");
+        AppDomain.CurrentDomain.ProcessExit+=(_,_)=>RunLog.FlushAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
         RunLog.Initialize(recoveryAt>=0?"recovery-export":args.Contains("--serve",StringComparer.Ordinal)?"backend":"launcher");
         AppDomain.CurrentDomain.UnhandledException+=(_,e)=>RunLog.Error("runtime","unhandled",e.ExceptionObject as Exception??new Exception("non-exception"),$"terminating={e.IsTerminating}");
         TaskScheduler.UnobservedTaskException+=(_,e)=>{RunLog.Error("runtime","unobserved-task",e.Exception);e.SetObserved();};

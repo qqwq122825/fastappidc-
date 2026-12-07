@@ -7,6 +7,14 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Node.Tests/Node.Tests.csproj" />
+    <Project Path="tests/ClaimedHeaders.Tests/ClaimedHeaders.Tests.csproj" />
+    <Project Path="tests/RuntimePolicy.Tests/RuntimePolicy.Tests.csproj" />
+    <Project Path="tests/PreparationPolicy.Tests/PreparationPolicy.Tests.csproj" />
   </Folder>
   <Project Path="tests/Tools.Tests/Tools.Tests.csproj" />
+  <Project Path="tests/Diagnostics.Tests/Diagnostics.Tests.csproj" />
+  <Project Path="tests/LockFix.Tests/LockFix.Tests.csproj" />
+  <Project Path="tests/OrderedProgress.Tests/OrderedProgress.Tests.csproj" />
+  <Project Path="tests/HeaderRetry.Tests/HeaderRetry.Tests.csproj" />
+  <Project Path="tests/UnifiedRetry.Tests/UnifiedRetry.Tests.csproj" />
 </Solution>

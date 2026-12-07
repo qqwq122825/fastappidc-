@@ -27,7 +27,9 @@ public sealed partial class DataFileWorkspace
         if (!Guid.TryParseExact(id, "N", out _)) throw new ArgumentException();
         return Path.Combine(OwnerRoot(owner), "exports", id);
     }
-    public FileExportView StartExport(string owner, string fileId, string category,string format="original")
+    public FileExportView StartExport(string owner,string fileId,string category,string format="original")
+    {lock(maintenanceSync)return StartExportCore(owner,fileId,category,format);}
+    private FileExportView StartExportCore(string owner,string fileId,string category,string format)
     {
         if(format is not ("original" or "accountPassword" or "accountPasswordBundle" or "details"))throw new ArgumentException("Unknown export format.");
         Category(category); var source = Find(owner, fileId); var file = Get(owner, fileId);if(file.SqliteResultsVersion==0||format=="original")VerifySource(source);if(format=="details"&&file.SqliteResultsVersion==0)throw new InvalidOperationException("旧历史没有结构化阶段字段；不伪造详情。");
@@ -53,23 +55,23 @@ public sealed partial class DataFileWorkspace
             var view = new FileExportView { Id = id, FileId = fileId,Format=format, Name = name, Category = category, State = "Running",
                 TotalRows = totalRows, ExpectedBytes = format=="original"&&file.State == "Completed" && category == "all" && file.StartRow<=1 ? file.TotalBytes : 0 };
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
-            lock (sync) { exports[owner + ":" + id] = (view, cancel); Store(Path.Combine(folder, "export.json"), view); }
+            lock(sync)exports[owner+":"+id]=(view,cancel);Store(Path.Combine(folder,"export.json"),view);
             _ = Task.Run(() => BuildExport(owner, view, cancel.Token)); return view;
         }
         catch { exportGate.Release(); throw; }
     }
     public FileExportView GetExport(string owner, string id)
     {
-        lock (sync)
+        lock(sync)if(exports.TryGetValue(owner+":"+id,out var found))return found.View;
+        lock(maintenanceSync)
         {
-            if (exports.TryGetValue(owner + ":" + id, out var found)) return found.View;
-            var view = Load<FileExportView>(Path.Combine(ExportFolder(owner, id), "export.json"));
-            return view.State == "Running" ? view with { State = "Interrupted", Error = "导出进程中断，请重新生成；.partial不作为完成文件。" } : view;
+            var view=Load<FileExportView>(Path.Combine(ExportFolder(owner,id),"export.json"));
+            return view.State=="Running"?view with{State="Interrupted",Error="导出进程中断，请重新生成；.partial不作为完成文件。"}:view;
         }
     }
     public FileExportView CancelExport(string owner, string id)
     {
-        lock (sync) { if (exports.TryGetValue(owner + ":" + id, out var found)) found.Cancel.Cancel(); }
+        CancellationTokenSource? cancel;lock(sync)cancel=exports.TryGetValue(owner+":"+id,out var found)?found.Cancel:null;cancel?.Cancel();
         return GetExport(owner, id);
     }
     public string ExportDownloadPath(string owner, string id)
@@ -87,7 +89,9 @@ public sealed partial class DataFileWorkspace
             view = view with { BytesWritten = bytes, RowsWritten = rows, State = state, Error = error, Sha256 = sha, ElapsedMs = clock.Elapsed.TotalMilliseconds,
                 MiBPerSecond = clock.Elapsed.TotalSeconds > 0 ? bytes / 1048576d / clock.Elapsed.TotalSeconds : 0,
                 Percent = state == "Completed" ? 100 : initial.ExpectedBytes > 0 ? bytes * 100d / initial.ExpectedBytes : initial.TotalRows > 0 ? rows * 100d / initial.TotalRows : 0 };
-            lock (sync) { exports[owner + ":" + initial.Id] = (view, exports[owner + ":" + initial.Id].Cancel); Store(Path.Combine(folder, "export.json"), view); if (state != "Running") { exportGate.Release(); gateReleased = true; } }
+            Store(Path.Combine(folder,"export.json"),view);
+            lock(sync)exports[owner+":"+initial.Id]=(view,exports[owner+":"+initial.Id].Cancel);
+            if(state!="Running"){exportGate.Release();gateReleased=true;}
             last = clock.ElapsedMilliseconds;
         }
         try
@@ -180,7 +184,7 @@ public sealed partial class DataFileWorkspace
             await output.WriteAsync(line.AsMemory(skip,separator),token);await output.WriteAsync(delimiterBytes,token);var passwordAt=skip+separator+delimiter;await output.WriteAsync(line.AsMemory(passwordAt,(int)length-passwordAt),token);await output.WriteAsync(newlineBytes,token);
             written+=(int)length-skip-delimiter+6;progress(written,selected+1);
         }
-        lock(sync){job.View=job.View with{LastExportBytes=written,LastExportRows=total,LastExportCategory=category,LastExportMs=clock.Elapsed.TotalMilliseconds};Save(job);}
+        lock(sync)job.View=job.View with{LastExportBytes=written,LastExportRows=total,LastExportCategory=category,LastExportMs=clock.Elapsed.TotalMilliseconds};Save(job);
         return written;
     }
     private sealed class HashingOutput(Stream inner, IncrementalHash hash) : Stream

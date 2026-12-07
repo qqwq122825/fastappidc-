@@ -1,3 +1,4 @@
+using Node.Engine.Verification;
 using Node.Contracts;
 namespace Node.Engine;
 public sealed partial class DataFileWorkspace
@@ -10,16 +11,15 @@ public sealed partial class DataFileWorkspace
         if(!exportGate.Wait(0)){scanGate.Release();throw new InvalidOperationException("请先停止导出。");}
         try
         {
-            Task[] finishing;
+            Task[] finishing;Job[] closing;DevicePool[] pools;
             lock(sync)
             {
                 if(jobs.Values.Any(job=>job.View.Mode=="PreflightOnly_NoBusinessValidation"&&job.Runner is { IsCompleted:false }))throw new InvalidOperationException("文件总数仍在后台分片读取，请稍后清理。");
-                finishing=jobs.Values.Where(job=>job.Runner is not null).Select(job=>job.Runner!).ToArray();
+                closing=jobs.Values.ToArray();pools=devicePools.Values.ToArray();finishing=closing.Where(job=>job.Runner is not null).Select(job=>job.Runner!).ToArray();
             }
-            AwaitClosed(finishing);
-            lock(sync)
+            AwaitClosed(finishing);AwaitClosed([DrainCheckpoints(closing)]);
+            lock(maintenanceSync)
             {
-                if(jobs.Values.Any(job=>job.View.Mode=="PreflightOnly_NoBusinessValidation"&&job.Runner is { IsCompleted:false }))throw new InvalidOperationException("文件总数仍在后台分片读取，请稍后清理。");
                 var expected=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(history.Path)!,"file-cache"));
                 if(!string.Equals(Path.GetFullPath(root),expected,StringComparison.OrdinalIgnoreCase))throw new IOException("缓存目录不匹配。");
                 void CheckTree(string path)
@@ -33,10 +33,10 @@ public sealed partial class DataFileWorkspace
                 var suffix=".clear-"+Guid.NewGuid().ToString("N");var retired=root+suffix;var retiredTasks=tasksRoot+suffix;
                 Directory.Move(root,retired);try{Directory.Move(tasksRoot,retiredTasks);}catch{Directory.Move(retired,root);throw;}
                 Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);
-                try{foreach(var pool in devicePools.Values)pool.ClearIdleAsync().GetAwaiter().GetResult();history.Clear();}
+                try{foreach(var pool in pools)pool.ClearIdleAsync().GetAwaiter().GetResult();history.Clear();}
                 catch{Directory.Delete(root);Directory.Delete(tasksRoot);Directory.Move(retired,root);Directory.Move(retiredTasks,tasksRoot);throw;}
-                foreach(var job in jobs.Values)job.Cancellation?.Dispose();jobs.Clear();
-                foreach(var export in exports.Values)export.Cancel.Dispose();exports.Clear();historyImported.Clear();uploadLocks.Clear();
+                foreach(var job in closing)job.Cancellation?.Dispose();
+                lock(sync){foreach(var export in exports.Values)export.Cancel.Dispose();jobs.Clear();exports.Clear();historyImported.Clear();uploadLocks.Clear();}
                 Directory.Delete(retired,true);Directory.Delete(retiredTasks,true);
                 return new{cleared=true,cacheEntries=0,historyTasks=0,proxyEntries=0,preserved="外部原始TXT与代理设置"};
             }
@@ -59,32 +59,45 @@ public sealed partial class DataFileWorkspace
     }
     public TaskHistoryPage History(string owner,int offset=0,int limit=50,bool resultsOnly=false)
     {
-        lock(sync)
+        lock(maintenanceSync)
         {
-            if(historyImported.Add(owner))
+            bool import;lock(sync)import=!historyImported.Contains(owner);
+            if(import)
+            {
                 foreach(var file in (Directory.Exists(OwnerRoot(owner))?Directory.EnumerateFiles(OwnerRoot(owner),"job.json",SearchOption.AllDirectories):Enumerable.Empty<string>()).Concat(Directory.EnumerateFiles(tasksRoot,"job.json",SearchOption.AllDirectories)))
                 {
-                    try{var saved=Load<Persisted>(file);if(file.StartsWith(tasksRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&saved.Owner!=owner)continue;history.Upsert(owner,saved.View,saved.SourcePath,File.GetCreationTimeUtc(file),true);}catch(Exception e)when(e is IOException or System.Text.Json.JsonException or ArgumentException){ }
+                    try{var saved=Load<Persisted>(file);if(file.StartsWith(tasksRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&saved.Owner!=owner)continue;history.Upsert(owner,saved.View,saved.SourcePath,File.GetCreationTimeUtc(file),true);}catch(Exception e)when(e is IOException or System.Text.Json.JsonException or ArgumentException){}
                 }
+                lock(sync)historyImported.Add(owner);
+            }
             var page=history.List(owner,offset,limit,resultsOnly);
-            return page with{Items=page.Items.Select(item=>item.State=="Running"&&!jobs.ContainsKey(owner+":"+item.Id)?item with{State="Interrupted",View=item.View with{State="Interrupted"}}:item).ToList()};
+            lock(sync)return page with{Items=page.Items.Select(item=>item.State=="Running"&&!jobs.ContainsKey(owner+":"+item.Id)?item with{State="Interrupted",View=item.View with{State="Interrupted"}}:item).ToList()};
         }
     }
     public DataFileView SelectHistory(string owner,string id)
     {
-        lock(sync){if(IsBusy)throw new InvalidOperationException("任务运行中不能切换历史。");var job=Find(owner,id);Store(Path.Combine(OwnerRoot(owner),"current.json"),id);Save(job);return job.View;}
+        lock(maintenanceSync)
+        {
+            var job=Find(owner,id);lock(sync)if(IsBusy)throw new InvalidOperationException("任务运行中不能切换历史。");
+            Store(Path.Combine(OwnerRoot(owner),"current.json"),id);Save(job);return Get(owner,id);
+        }
     }
     private static void AwaitClosed(IEnumerable<Task> runners)
-    {try{Task.WhenAll(runners).GetAwaiter().GetResult();}catch(Exception error)when(error is not (OutOfMemoryException or AccessViolationException)){} }
+    {
+        try{Task.WhenAll(runners).WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();}
+        catch(TimeoutException error){throw new InvalidOperationException("后台写入尚未关闭，未执行删除/清理；请稍后重试。",error);}
+        catch(Exception error)when(error is not (OutOfMemoryException or AccessViolationException)){}
+    }
     public object DeleteHistory(string owner,string id)
     {
-        Task? finishing;
-        lock(sync){var terminal=Find(owner,id);if(terminal.View.State=="Running")throw new InvalidOperationException("运行中的任务不能删除；请先终止。");finishing=terminal.Runner;}
-        if(finishing is not null)AwaitClosed([finishing]); // Never wait while holding sync.
-        lock(sync)
+        var terminal=Find(owner,id);Task? finishing;
+        lock(sync){if(terminal.View.State=="Running"||terminal.Finalizing)throw new InvalidOperationException("运行中的任务不能删除；请先终止。");finishing=terminal.Runner;}
+        if(finishing is not null)AwaitClosed([finishing]);AwaitClosed([DrainCheckpoints([terminal])]);
+        lock(maintenanceSync)
         {
             var job=Find(owner,id);
-            if(!job.View.ValidationStarted||job.View.State=="Running"||exports.Values.Any(x=>x.View.FileId==id&&x.View.State=="Running"))throw new InvalidOperationException("运行/暂停/导出中的任务不能删除；请先终止。");
+            bool busy;lock(sync)busy=!job.View.ValidationStarted||job.View.State=="Running"||job.Finalizing||exports.Values.Any(x=>x.View.FileId==id&&x.View.State=="Running");
+            if(busy)throw new InvalidOperationException("运行/暂停/导出中的任务不能删除；请先终止。");
             var folder=Path.GetFullPath(job.Folder);
             if(!folder.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&!folder.StartsWith(tasksRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("目录不匹配。");
             if((File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)throw new IOException("任务目录为链接，未删除。");
@@ -109,9 +122,12 @@ public sealed partial class DataFileWorkspace
                 history.Delete(owner,id);
             }
             catch{foreach(var item in moved.AsEnumerable().Reverse())Directory.Move(item.Retired,item.Original);throw;}
-            foreach(var export in exports.Where(item=>item.Key.StartsWith(owner+":",StringComparison.Ordinal)&&item.Value.View.FileId==id).ToArray())
-            {export.Value.Cancel.Dispose();exports.Remove(export.Key);}
-            jobs.Remove(owner+":"+id);var pointer=Path.Combine(OwnerRoot(owner),"current.json");if(File.Exists(pointer)&&Load<string>(pointer)==id)File.Delete(pointer);
+            lock(sync)
+            {
+                foreach(var export in exports.Where(item=>item.Key.StartsWith(owner+":",StringComparison.Ordinal)&&item.Value.View.FileId==id).ToArray())
+                {export.Value.Cancel.Dispose();exports.Remove(export.Key);}jobs.Remove(owner+":"+id);
+            }
+            var pointer=Path.Combine(OwnerRoot(owner),"current.json");if(File.Exists(pointer)&&Load<string>(pointer)==id)File.Delete(pointer);
             foreach(var item in moved)Directory.Delete(item.Retired,true);
             return new{deleted=true,id,originalSourcePreserved=true};
         }

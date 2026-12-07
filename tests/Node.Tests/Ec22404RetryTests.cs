@@ -46,7 +46,7 @@ internal static class Ec22404RetryTests
     static async Task Deferred()
     {
         using var f=new Fixture();var done=await f.Run(retries:3,deferred:5);var row=f.Row(done);Console.WriteLine("OBS deferred "+f.Stats(done,row));
-        Check(f.Verify.Calls==6&&row.Status=="Timeout"&&row.TimeoutCount==5&&done.BusinessTimeouts==6&&done.DeferredTimeoutsQueued==1&&done.DeferredRetriesCompleted==1,"deferred timeout budget not enforced");
+        Check(f.Verify.Calls==4&&row.Status=="Timeout"&&row.TimeoutCount==3&&done.BusinessTimeouts==4&&done.DeferredTimeoutsQueued==0&&done.DeferredRetriesCompleted==0,"legacy deferred setting must not extend the account retry cap or replace device");
         Check(row.AppleRawReason.Length==0&&row.BusinessCode=="EC:-22404","final deferred code lost or non-debug raw reason retained");
     }
     sealed class Fixture:IDisposable

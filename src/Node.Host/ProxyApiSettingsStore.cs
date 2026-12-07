@@ -1,3 +1,4 @@
+using Node.Engine;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -9,7 +10,7 @@ namespace Node.Host;
 /// <summary>Fixed-directory per-owner plaintext JSON; no account/result/log data moved. DPAPI is read only for legacy migration.</summary>
 public sealed class ProxyApiSettingsStore
 {
-    private readonly object sync = new();
+    private readonly KeyedMonitor ownerGates=new();
     private readonly string directory;
     private readonly string legacyDirectory;
     private readonly string portableDirectory;
@@ -50,7 +51,7 @@ public sealed class ProxyApiSettingsStore
 
     public ProxyApiSettings Load(string owner)
     {
-        lock (sync)
+        using(ownerGates.Enter(owner))
         {
             var path = FilePath(owner);
             if (File.Exists(path)) return ReadSettings(File.ReadAllBytes(path));
@@ -78,7 +79,7 @@ public sealed class ProxyApiSettingsStore
     {
         Validate(settings);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(settings, JsonOptions);
-        lock (sync)
+        using(ownerGates.Enter(owner))
         {
             Directory.CreateDirectory(directory);
             var path = FilePath(owner);

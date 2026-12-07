@@ -12,7 +12,7 @@ internal static class RawReasonPolicyTests
         yield return ("Non-debug Timeout omits raw reason from SQLite, preview and details export",()=>Stored(false,false,false));
         yield return ("Debug Timeout retains sanitized original reason",()=>Stored(true,false,false));
         yield return ("Non-debug Other retains sanitized original reason",()=>Stored(false,true,false));
-        yield return ("Non-debug deferred Timeout also omits raw reason",()=>Stored(false,false,true));
+        yield return ("Non-debug Timeout with legacy deferred setting still caps attempts and omits raw reason",()=>Stored(false,false,true));
         yield return ("Non-debug live Timeout hides both raw column and raw error payload",()=>Live(false));
         yield return ("Debug live Timeout retains original reason",()=>Live(true));
     }
@@ -20,7 +20,7 @@ internal static class RawReasonPolicyTests
     static async Task Stored(bool debug,bool other,bool deferred)
     {
         using var f=new Fixture(debug,other,false);var done=await f.Done(f.Start(deferred));var row=f.Lab.Page("self",done.Id,"all",1,100).Rows.Single();var retain=debug||other;
-        var expectedStatus=other?"Other":"Timeout";var expectedCount=other?0:deferred?5:1;
+        var expectedStatus=other?"Other":"Timeout";var expectedCount=other?0:1;
         Console.WriteLine($"OBS stored debug={debug} other={other} deferred={deferred} status={row.Status} timeouts={row.TimeoutCount} raw-present={row.AppleRawReason.Length>0}");
         Check(row.Status==expectedStatus&&row.TimeoutCount==expectedCount&&row.HttpStatus==200,"category/counter/basic response fields changed");
         Check((row.AppleRawReason==Raw)==retain&&(!retain?row.AppleRawReason.Length==0:true),"raw reason retention disagrees with debug/category policy");
@@ -30,7 +30,7 @@ internal static class RawReasonPolicyTests
         while(export.State=="Running"){Check(DateTime.UtcNow<until,"export deadline");await Task.Delay(5);export=f.Lab.GetExport("self",export.Id);}Check(export.State=="Completed",export.Error);
         var text=await File.ReadAllTextAsync(f.Lab.ExportDownloadPath("self",export.Id));Check(text.Contains(Raw)==retain,"details export bypassed retention policy");
         if(!retain)Check(!File.ReadAllText(Path.Combine(folder,"evidence.jsonl")).Contains(Raw),"normal evidence sidecar persisted raw text");
-        if(deferred)Check(done.DeferredTimeoutsQueued==1&&done.DeferredRetriesCompleted==1,"deferred fixture did not test UpdateDeferred");
+        if(deferred)Check(done.DeferredTimeoutsQueued==0&&done.DeferredRetriesCompleted==0,"legacy deferred setting appended forbidden fresh-device attempts");
     }
     static async Task Live(bool debug)
     {

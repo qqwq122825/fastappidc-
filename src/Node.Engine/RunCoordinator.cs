@@ -106,19 +106,14 @@ public sealed class RunCoordinator : IDisposable
 
     public RunSnapshot? Cancel()
     {
-        lock (sync)
+        CancellationTokenSource? cancel=null;
+        lock(sync)
         {
-            if (current is null) return null;
-            if (!current.Finished)
-            {
-                current.State = "Cancelling";
-                AddLog(current, "Cancellation requested; queued work will not start.");
-                // Cancellation callbacks can finish the whole batch synchronously.
-                // Publish Cancelling BEFORE callbacks so terminal Cancelled is never overwritten.
-                current.Cancellation.Cancel();
-            }
-            return ToSnapshot(current);
+            if(current is null)return null;
+            if(!current.Finished){current.State="Cancelling";AddLog(current,"Cancellation requested; queued work will not start.");cancel=current.Cancellation;}
         }
+        // Publish first, then invoke arbitrary synchronous callbacks with NO monitor held.
+        cancel?.Cancel();return Snapshot();
     }
 
     private async Task ExecuteBatchAsync(RunData data)
@@ -271,10 +266,8 @@ public sealed class RunCoordinator : IDisposable
 
     public void Dispose()
     {
-        lock (sync)
-        {
-            foreach (var entry in history.Values) entry.Data.Cancellation.Cancel();
-        }
+        CancellationTokenSource[] sources;lock(sync)sources=history.Values.Select(entry=>entry.Data.Cancellation).ToArray();
+        foreach(var source in sources)source.Cancel();
     }
 
     private static ProbeRequest Freeze(ProbeRequest request) => request with

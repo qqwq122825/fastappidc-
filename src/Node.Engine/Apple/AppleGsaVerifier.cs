@@ -27,6 +27,26 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
     public int ReuseLimit { get; }
     public int Uses => Volatile.Read(ref uses);
 
+    public bool IsReadyForAccount(TimeSpan lifetime)
+        =>Volatile.Read(ref uses)<ReuseLimit&&Stopwatch.GetElapsedTime(Volatile.Read(ref stamp))<lifetime;
+    private async Task RefreshAsync(AppleAnisetteClient anisette,CancellationToken token,RequestStageRunner? stages)
+    {
+        var identity=anisette.Store.LoadOrCreate(Slot);
+        var route=PublicHeadersThroughProxy?AppleProxyRoute.Parse(ProxyAddress):null;
+        var fresh=await anisette.GetHeadersAsync(Slot,identity,route,token,stages).ConfigureAwait(false);
+        headers=fresh;Volatile.Write(ref stamp,Stopwatch.GetTimestamp());Volatile.Write(ref uses,0);generation++;
+    }
+    public async Task PrepareForAccountAsync(AppleAnisetteClient anisette,TimeSpan lifetime,CancellationToken token,RequestStageRunner? stages=null)
+    {
+        if(IsReadyForAccount(lifetime))return;
+        await gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if(!IsReadyForAccount(lifetime))await RefreshAsync(anisette,token,stages).ConfigureAwait(false);
+            if(stages is not null)await stages.TraceAsync("公共头/领号前就绪",$"use={uses}/{ReuseLimit}; generation={generation}");
+        }
+        finally{gate.Release();}
+    }
     public async Task<ApplePublicHeaders> GetAsync(AppleAnisetteClient anisette, TimeSpan lifetime, CancellationToken token,RequestStageRunner? stages=null)
     {
         await gate.WaitAsync(token).ConfigureAwait(false);
@@ -34,14 +54,24 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
         {
             if (uses < ReuseLimit && Stopwatch.GetElapsedTime(stamp) < lifetime)
             { uses++; if(stages is not null)await stages.TraceAsync("公共头/缓存领取",$"use={uses}/{ReuseLimit}; generation={generation}; refreshed=false");return headers; }
-            var identity = anisette.Store.LoadOrCreate(Slot);
-            var route = PublicHeadersThroughProxy ? AppleProxyRoute.Parse(ProxyAddress) : null;
-            headers = await anisette.GetHeadersAsync(Slot, identity, route, token,stages).ConfigureAwait(false);
-            stamp = Stopwatch.GetTimestamp(); uses = 1;generation++;
+            await RefreshAsync(anisette,token,stages).ConfigureAwait(false);
+            uses = 1;
             if(stages is not null)await stages.TraceAsync("公共头/缓存领取",$"use=1/{ReuseLimit}; generation={generation}; refreshed=true");
             return headers;
         }
         finally { gate.Release(); }
+    }
+
+    public async Task<ApplePublicHeaders> ClaimPreparedAsync(CancellationToken token,RequestStageRunner stages)
+    {
+        await gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            uses=uses==int.MaxValue?uses:uses+1;
+            await stages.TraceAsync("公共头/账号绑定",$"use={uses}/{ReuseLimit}; generation={generation}; admissionSnapshot=true");
+            return headers; // TTL/quota were checked before admission. Retry uses the Session snapshot.
+        }
+        finally{gate.Release();}
     }
 
     public async Task RebindProxyAsync(AppleAnisetteClient anisette,string proxyAddress,CancellationToken token,RequestStageRunner? stages=null)
@@ -73,6 +103,8 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
 /// the task runs without a device pool.</summary>
 public interface IAppleHeadersSource
 {
+    Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)=>Task.CompletedTask;
+    bool IsReadyForAccount(RegisteredDevice? device)=>true;
     Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device, CancellationToken token);
     Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
         =>stages.RunAsync("公共头/get_headers",ct=>GetAsync(device,ct),token);
@@ -80,6 +112,10 @@ public interface IAppleHeadersSource
 
 public sealed class AppleHeadersSource(AppleAnisetteClient anisette, AppleVerificationSettings settings) : IAppleHeadersSource
 {
+    public Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
+        =>device?.State is AppleDeviceContext context?context.PrepareForAccountAsync(anisette,settings.HeaderLifetime,token,stages):Task.CompletedTask;
+    public bool IsReadyForAccount(RegisteredDevice? device)
+        =>device?.State is not AppleDeviceContext context||context.IsReadyForAccount(settings.HeaderLifetime);
     public async Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
     {
         if(device?.State is AppleDeviceContext context)return await context.GetAsync(anisette,settings.HeaderLifetime,token,stages).ConfigureAwait(false);
@@ -98,7 +134,7 @@ public sealed class AppleHeadersSource(AppleAnisetteClient anisette, AppleVerifi
 
 /// <summary>Real GSA SRP verification: init (no password proof) then complete (M1/M2).
 /// Network or environment failures never become a password verdict.</summary>
-public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSessionFactory
+public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSessionFactory, IAccountVerifierPreparation
 {
     private readonly IAppleHeadersSource headersSource;
     private readonly AppleVerificationSettings settings;
@@ -115,6 +151,9 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         this.headersSource = headersSource;
     }
 
+    public Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
+        =>headersSource.PrepareForAccountAsync(device,stages,token);
+    public bool IsReadyForAccount(RegisteredDevice? device)=>headersSource.IsReadyForAccount(device);
     public IAccountVerifierSession CreateSession() => new Session(this);
 
     public async Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request, CancellationToken token)
@@ -131,8 +170,9 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         try
         {
             credentials = await stages.RunAsync("读取账号", ct => request.Record.ReadCredentialsAsync(ct).AsTask(), token).ConfigureAwait(false);
-            headers = await headersSource.GetAsync(request.Device,stages,token).ConfigureAwait(false);
+            headers = await session.HeadersAsync(request,stages,token).ConfigureAwait(false);
         }
+        catch (AccountPreparationStoppedException) { throw; }
         catch (RequestStageTimeoutException) { throw; }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception error) { return Failure(error); }
@@ -162,7 +202,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         try
         {
             (status, response) = await stages.RunAsync("GSA/init",
-                ct => PostAsync(http, settings.GsaEndpoint, initBody, headers, ct), token).ConfigureAwait(false);
+                ct => PostAsync(http, settings.GsaEndpoint, initBody, headers, ct,request.RouteIsValid), token).ConfigureAwait(false);
         }
         catch (RequestStageTimeoutException) { throw; }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
@@ -206,7 +246,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         {
             int finalStatus;
             (finalStatus, final) = await stages.RunAsync("GSA/complete",
-                ct => PostAsync(http, settings.GsaEndpoint, completeBody, headers, ct), token).ConfigureAwait(false);
+                ct => PostAsync(http, settings.GsaEndpoint, completeBody, headers, ct,request.RouteIsValid), token).ConfigureAwait(false);
             status = finalStatus;
         }
         catch (RequestStageTimeoutException) { throw; }
@@ -245,10 +285,79 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         return Timed(Result(AccountOutcome.PasswordCorrect, "EC:0", "", status));
     }
 
-    private sealed class Session(AppleGsaVerifier owner) : IAccountVerifierSession
+    private sealed class Session(AppleGsaVerifier owner) : IAccountVerifierSession,IAccountVerifierPreparation
     {
         private HttpClient? http;
         private string routeKey="";
+        private AccountRecord? headerRecord;
+        private RegisteredDevice? headerDevice;
+        private ApplePublicHeaders? accountHeaders;
+        private ApplePublicHeaders? preparedHeaders;
+        private RegisteredDevice? preparedDevice;
+        private long preparedAt;
+        public async Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
+        {
+            await owner.headersSource.PrepareForAccountAsync(device,stages,token).ConfigureAwait(false);
+            if(device?.State is AppleDeviceContext)return;
+            if(IsReadyForAccount(device))return;
+            preparedHeaders=await owner.headersSource.GetAsync(device,stages,token).ConfigureAwait(false);
+            preparedDevice=device;preparedAt=Stopwatch.GetTimestamp();
+        }
+        public bool IsReadyForAccount(RegisteredDevice? device)
+            =>device?.State is AppleDeviceContext?owner.headersSource.IsReadyForAccount(device):
+              preparedHeaders is not null&&ReferenceEquals(preparedDevice,device)&&
+              Stopwatch.GetElapsedTime(preparedAt)<owner.settings.HeaderLifetime&&owner.headersSource.IsReadyForAccount(device);
+
+        // One logical account owns one header generation through all route-only retries.
+        // The next account still goes through normal TTL/quota admission and acquisition.
+        public async Task<ApplePublicHeaders> HeadersAsync(AccountVerificationRequest request,RequestStageRunner stages,CancellationToken token)
+        {
+            if(headerRecord!=request.Record||!ReferenceEquals(headerDevice,request.Device))
+            {
+                accountHeaders=null;headerRecord=request.Record;headerDevice=request.Device;
+            }
+            token.ThrowIfCancellationRequested();
+            if(accountHeaders is not null)
+            {
+                await stages.TraceAsync("公共头/当前账号复用","保留当前账号的公共头；不重复领取、不消耗使用次数");
+                return accountHeaders;
+            }
+            if(request.PreparedAdmission)
+            {
+                if(request.Device?.State is AppleDeviceContext preparedContext)
+                    return accountHeaders=await preparedContext.ClaimPreparedAsync(token,stages).ConfigureAwait(false);
+                if(preparedHeaders is not null&&ReferenceEquals(preparedDevice,request.Device))
+                {accountHeaders=preparedHeaders;preparedHeaders=null;return accountHeaders;}
+            }
+            // Compatibility callers without the ordinary Worker's preparation gate.
+            for(var failures=0;;failures=Math.Min(failures+1,9))
+            {
+                if(request.PreparationStop.IsCancellationRequested)throw new AccountPreparationStoppedException();
+                try
+                {
+                    return accountHeaders=await owner.headersSource.GetAsync(request.Device,stages,token).ConfigureAwait(false);
+                }
+                catch(Exception error)when(!token.IsCancellationRequested&&!SoftwareDiagnostics.IsUnrecoverable(error))
+                {
+                    if(request.PreparationStop.IsCancellationRequested)throw new AccountPreparationStoppedException();
+                    using var retryStop=CancellationTokenSource.CreateLinkedTokenSource(token,request.PreparationStop);
+                    // Header preparation is not an account request and cannot consume its
+                    // retry budget or manufacture an account Timeout. Preserve device/route.
+                    await stages.TraceAsync("公共头/已领号退避重试",RequestStageRunner.SafeReason(error));
+                    var remaining=Math.Min(5000,500*(failures+1))+Random.Shared.Next(100,501);
+                    while(remaining>0)
+                    {
+                        var slice=Math.Min(250,remaining);
+                        try{await Task.Delay(slice,retryStop.Token).ConfigureAwait(false);}
+                        catch(OperationCanceledException)when(request.PreparationStop.IsCancellationRequested&&!token.IsCancellationRequested)
+                        {throw new AccountPreparationStoppedException();}
+                        remaining-=slice;
+                        // This is intentional preparation wait, not a lost account worker.
+                        await stages.TraceAsync("公共头/已领号等待","退避等待中；当前账号尚未发起业务请求");
+                    }
+                }
+            }
+        }
 
         public HttpClient Client(AppleProxyRoute? route,string proxyAddress,string userAgent)
         {
@@ -264,13 +373,15 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
 
         public ValueTask DisposeAsync()
         {
-            http?.Dispose();http=null;routeKey="";
+            http?.Dispose();http=null;routeKey="";accountHeaders=null;headerDevice=null;headerRecord=null;preparedHeaders=null;preparedDevice=null;
             return ValueTask.CompletedTask;
         }
     }
 
-    private static async Task<(int Status, PlDict Response)> PostAsync(HttpClient http, Uri endpoint, byte[] body, ApplePublicHeaders headers, CancellationToken token)
+    private static async Task<(int Status, PlDict Response)> PostAsync(HttpClient http, Uri endpoint, byte[] body, ApplePublicHeaders headers, CancellationToken token,Func<bool>? routeIsValid=null)
     {
+        token.ThrowIfCancellationRequested();
+        if(routeIsValid?.Invoke()==false)throw new ProxyLeaseExpiredException();
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = new ByteArrayContent(body) };
         request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/x-xml-plist");
         request.Headers.TryAddWithoutValidation("X-MMe-Client-Info", headers.ClientInfo);
@@ -292,6 +403,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
     private static AccountVerificationResult Failure(Exception error)
     {
         var evidence=SoftwareDiagnostics.FromException(error);
+        if(error is ProxyLeaseExpiredException)return new(AccountOutcome.Timeout,Evidence:evidence with{BusinessCode="PROXY_LEASE_EXPIRED",Reason="入口租约已过期，本次请求未发送；等待新入口。"},Retryable:true,Recovery:RecoveryAction.ReplaceIp);
         if(error is GsaResponseException response)evidence=evidence with{HttpStatus=response.Status,SoftwareError=evidence.SoftwareError! with{Category="Protocol",RawError=response.Raw,RawErrorTruncated=response.Raw.Length>2048}};
         var verdict=AppleVerdict.FromTransport(error);
         if(error is InvalidOperationException)return new(AccountOutcome.Timeout,RetireDevice:true,Evidence:evidence with{BusinessCode="ANISETTE"},Retryable:true);
@@ -310,7 +422,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         };
         return new AccountVerificationResult(AccountOutcome.Timeout,
             Evidence: new VerificationEvidence(status, kind, "未执行", $"HTTP {status}；未获得 Apple 业务结论。"){SoftwareError=new(){Category="HTTP",ErrorType="HttpResponse",Reason=$"HTTP {status}；未获得 Apple 业务结论。",RawError=raw??"",RawErrorTruncated=raw?.Length>2048}}, Retryable: status is 407 or 429 or >=500,
-            Recovery:status==503?RecoveryAction.ReplaceIpAndDevice:RecoveryAction.None);
+            Recovery:status==503?RecoveryAction.ReplaceIp:RecoveryAction.None);
     }
 
     private static AccountVerificationResult Result(AccountOutcome outcome, string code, string detail, int status, string? appleMessage = null)

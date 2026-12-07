@@ -30,6 +30,7 @@ internal sealed partial class LauncherForm
     private string resultQuery="";
     private readonly Button saveTaskConfiguration=new(){Text="保存任务配置（全局目录）",AutoSize=true};
     private bool fileStarting;
+    private CancellationTokenSource? fileStartCancellation;
     private ProgressBar fileProcessBar => runProgress;
     private ProgressBar fileExportBar => runProgress;
     private Label fileExportInfo => stageCaption;
@@ -95,6 +96,7 @@ internal sealed partial class LauncherForm
     private async Task StartDataSimulationAsync()
     {
         if (viewingHistory || clearingData || fileInputFailed || fileStarting || registeringFile || fileExporting || currentDataFile is null || currentDataFile.State == "Running" || string.IsNullOrEmpty(baseUrl)) return;
+        using var startStop=new CancellationTokenSource();fileStartCancellation=startStop;
         fileStarting = true;RunLog.Info("task","start-click",$"fileId={currentDataFile.Id} startRow={(long)startRow.Value} concurrency={(int)mockConcurrency.Value}");UpdateButtons();
         try
         {
@@ -109,12 +111,13 @@ internal sealed partial class LauncherForm
             var requestedConcurrency=(int)mockConcurrency.Value;
             operationResult.Text = lowIpMode.Checked?"正在提取目标200个IP；准备连续失败3次才摘除，业务503仅换IP…":$"正在提取目标{requestedConcurrency:N0}个IP；准备连续失败3次才摘除，业务503仅换IP…";
             currentDataFile = await ApiAsync<DataFileView>("/files/" + currentDataFile.Id + "/simulate", HttpMethod.Post,
-                new FileSimulationRequest { KeepPreparingDevices=true,StartRow=(long)startRow.Value,PublicHeadersThroughProxy=publicHeadersThroughProxy.Checked,PublicHeaderReuse=(int)publicHeaderReuse.Value,ProxyMaxUses=0,LowIpMode=lowIpMode.Checked,Concurrency = requestedConcurrency, UseProxyFlow = true, ValidateRowFormat=false,SkipAfterAccountSuccess=skipAfterAccountSuccess.Checked,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 });
+                new FileSimulationRequest { KeepPreparingDevices=true,StartRow=(long)startRow.Value,PublicHeadersThroughProxy=publicHeadersThroughProxy.Checked,PublicHeaderReuse=(int)publicHeaderReuse.Value,ProxyMaxUses=0,LowIpMode=lowIpMode.Checked,Concurrency = requestedConcurrency, UseProxyFlow = true, ValidateRowFormat=false,SkipAfterAccountSuccess=skipAfterAccountSuccess.Checked,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 },startStop.Token);
             if(currentDataFile is not null){operationResult.Text=FilePhaseText(currentDataFile)+(currentDataFile.Concurrency<requestedConcurrency?$" · 已按账号数将并发 {requestedConcurrency} 降为 {currentDataFile.Concurrency}":"");RunLog.Info("task","started",$"taskId={currentDataFile.Id} concurrency={currentDataFile.Concurrency}");}
             dataPage = 1; fileRowsStamp = ""; await PollDataFileAsync();
         }
+        catch(OperationCanceledException)when(startStop.IsCancellationRequested){operationResult.Text="已取消启动请求；请确认当前任务状态。";}
         catch(Exception error){RunLog.Error("task","start-failed",error);operationResult.Text = "未开始：请检查代理API、白名单、文件状态和当前任务。"; }
-        finally { fileStarting = false; UpdateButtons(); }
+        finally { if(ReferenceEquals(fileStartCancellation,startStop))fileStartCancellation=null;fileStarting = false; UpdateButtons(); }
     }
     private async Task RegisterLocalDataFileAsync(string path)
     {
@@ -166,7 +169,7 @@ internal sealed partial class LauncherForm
                 ?"验证中；瞬时代理/公共头异常由当前 Worker 自动重试，不会终止任务。"
                 :FilePhaseText(view);
             fileSimulate.Enabled = !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && view.State != "Running";
-            cancelBatch.Enabled = activeExportId.Length > 0 || (!fileExporting && view.State == "Running"); fileExport.Enabled = !fileInputFailed && !fileExporting && view.State != "Running" && view.RowsCommitted > 0;
+            cancelBatch.Enabled = activeExportId.Length > 0 || fileStarting || (!fileExporting && view.State == "Running"); fileExport.Enabled = !fileInputFailed && !fileExporting && view.State != "Running" && view.RowsCommitted > 0;
             var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)]; var stamp = $"{view.Id}/{view.State}/{view.RowsCommitted}/{view.RowsFinished}/{dataPage}/{category}/{resultQuery}";
             if (stamp != fileRowsStamp)
             {

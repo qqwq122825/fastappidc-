@@ -8,6 +8,25 @@ namespace Node.Host;
 
 internal static class DataFileEndpoints
 {
+    private sealed class StatusPollObservation
+    {
+        private int active;private long oldest,completed,lastTicks,lastCompleted,webObserved;private double webMs=-1,webAge=-1;
+        internal void Begin(HttpContext c)
+        {
+            if(Interlocked.Increment(ref active)==1)Interlocked.Exchange(ref oldest,System.Diagnostics.Stopwatch.GetTimestamp());
+            if(c.Request.Headers["X-Node-Client"]=="web")
+            {
+                static double Number(string? value)=>double.TryParse(value,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var n)&&double.IsFinite(n)&&n>=0?Math.Min(n,86400000):-1;
+                Volatile.Write(ref webMs,Number(c.Request.Headers["X-Node-UI-Poll-Ms"]));Volatile.Write(ref webAge,Number(c.Request.Headers["X-Node-UI-Render-Age-Ms"]));Interlocked.Exchange(ref webObserved,System.Diagnostics.Stopwatch.GetTimestamp());
+            }
+        }
+        internal void End(long started){Interlocked.Exchange(ref lastTicks,System.Diagnostics.Stopwatch.GetTimestamp()-started);Interlocked.Exchange(ref lastCompleted,System.Diagnostics.Stopwatch.GetTimestamp());Interlocked.Increment(ref completed);Interlocked.Decrement(ref active);}
+        internal StatusPollSample Capture()
+        {
+            var count=Volatile.Read(ref active);var done=Interlocked.Read(ref lastCompleted);var web=Interlocked.Read(ref webObserved);var ms=Volatile.Read(ref webMs);var age=Volatile.Read(ref webAge);
+            return new(){Completed=Interlocked.Read(ref completed),Active=count,OldestActiveMs=count==0?0:System.Diagnostics.Stopwatch.GetElapsedTime(Interlocked.Read(ref oldest)).TotalMilliseconds,LastServerMs=Interlocked.Read(ref lastTicks)*1000d/System.Diagnostics.Stopwatch.Frequency,LastCompletedAgeMs=done==0?null:System.Diagnostics.Stopwatch.GetElapsedTime(done).TotalMilliseconds,PreviousWebRoundTripMs=ms<0?null:ms,PreviousWebRenderAgeMs=age<0?null:age,WebObservationAgeMs=web==0?null:System.Diagnostics.Stopwatch.GetElapsedTime(web).TotalMilliseconds};
+        }
+    }
     private sealed class LocalOpenJob(string owner,LocalFileOpenView view)
     {
         private readonly object sync=new();
@@ -27,26 +46,76 @@ internal static class DataFileEndpoints
         // Keep preparation/upload mutations serialized, but never hold the control
         // gate while streaming. Cleanup fails fast while a download owns its files.
         var fileRequestGate=new SemaphoreSlim(1,1);var activeDownloads=0;
-        app.Use(async (c,next)=>
+        var fileGateWaiting=0;var fileGateActive=0;long fileGateHeldSince=0;
+        var lifecycleSync=new object();var activeRequests=0;var maintenance=false;
+        var pendingStarts=new ConcurrentDictionary<string,CancellationTokenSource>();
+        var statusPolls=new ConcurrentDictionary<string,StatusPollObservation>();
+        app.Use(async(c,next)=>
+        {
+            if(!HttpMethods.IsGet(c.Request.Method)||c.Request.Path!="/files/current"){await next(c);return;}
+            var observation=statusPolls.GetOrAdd((string)c.Items["owner"]!,_=>new());var started=System.Diagnostics.Stopwatch.GetTimestamp();
+            observation.Begin(c);
+            try{await next(c);}finally{observation.End(started);}
+        });
+        void GateReleased(){Volatile.Write(ref fileGateActive,0);Interlocked.Exchange(ref fileGateHeldSince,0);fileRequestGate.Release();}
+        app.Use(async(c,next)=>
         {
             var download=c.Request.Path.StartsWithSegments("/file-download")||c.Request.Path.StartsWithSegments("/file-export-download");
             if(!c.Request.Path.StartsWithSegments("/files")&&!c.Request.Path.StartsWithSegments("/file-exports")&&!download){await next(c);return;}
-            await fileRequestGate.WaitAsync(c.RequestAborted);
-            if(download)
+            var path=c.Request.Path.Value?.TrimEnd('/')??"";
+            var destructive=path.Equals("/files/clear",StringComparison.OrdinalIgnoreCase)||path.EndsWith("/delete",StringComparison.OrdinalIgnoreCase);
+            var admitted=false;
+            lock(lifecycleSync)
             {
-                activeDownloads++;fileRequestGate.Release();
-                try{await next(c);}
-                finally{await fileRequestGate.WaitAsync();try{activeDownloads--;}finally{fileRequestGate.Release();}}
-                return;
+                if(!maintenance&&(!destructive||activeRequests==0))
+                {if(destructive)maintenance=true;else activeRequests++;admitted=true;}
             }
+            if(!admitted){c.Response.StatusCode=409;await c.Response.WriteAsJsonAsync(new{error="文件操作或维护仍在进行，请稍后重试；未清理或删除数据。"});return;}
             try
             {
-                var path=c.Request.Path.Value?.TrimEnd('/')??"";
-                if(activeDownloads>0&&(path.Equals("/files/clear",StringComparison.OrdinalIgnoreCase)||path.EndsWith("/delete",StringComparison.OrdinalIgnoreCase)))
-                {c.Response.StatusCode=409;await c.Response.WriteAsJsonAsync(new{error="仍有下载进行中，请结束下载后再清理或删除。"});return;}
-                await next(c);
+                if(destructive&&localOpens.Values.Any(open=>open.Snapshot().State is not ("Completed" or "Failed" or "Cancelled")))
+                {c.Response.StatusCode=409;await c.Response.WriteAsJsonAsync(new{error="文件仍在识别/转码，未清理数据。"});return;}
+                var control=path.EndsWith("/pause",StringComparison.OrdinalIgnoreCase)||path.EndsWith("/resume",StringComparison.OrdinalIgnoreCase)||path.EndsWith("/cancel",StringComparison.OrdinalIgnoreCase);
+                // Reads/control never sit behind an unrelated upload, export or provider request.
+                // Lifecycle admission still excludes destructive maintenance from ALL live requests.
+                if(HttpMethods.IsGet(c.Request.Method)||control||download)
+                {
+                    if(download)Interlocked.Increment(ref activeDownloads);
+                    try{await next(c);}finally{if(download)Interlocked.Decrement(ref activeDownloads);}
+                    return;
+                }
+                Interlocked.Increment(ref fileGateWaiting);
+                try{await fileRequestGate.WaitAsync(c.RequestAborted);}finally{Interlocked.Decrement(ref fileGateWaiting);}
+                Interlocked.Exchange(ref fileGateHeldSince,System.Diagnostics.Stopwatch.GetTimestamp());Volatile.Write(ref fileGateActive,1);
+                try{await next(c);}finally{GateReleased();}
             }
-            finally{fileRequestGate.Release();}
+            finally{lock(lifecycleSync){if(destructive)maintenance=false;else activeRequests--;}}
+        });
+        // Intentionally outside /files and /file-exports: diagnostics must not queue
+        // behind the very file operation the operator is trying to diagnose.
+        app.MapGet("/diagnostics/stall",(HttpContext c)=>
+        {
+            if(c.Items["admin"] is not true)return Results.StatusCode(403);
+            var handlerStarted=System.Diagnostics.Stopwatch.GetTimestamp();
+            using var process=System.Diagnostics.Process.GetCurrentProcess();process.Refresh();
+            var workingSet=process.WorkingSet64;var cpu=process.TotalProcessorTime.TotalMilliseconds;var threads=process.Threads.Count;
+            var processMs=System.Diagnostics.Stopwatch.GetElapsedTime(handlerStarted).TotalMilliseconds;
+            var workStarted=System.Diagnostics.Stopwatch.GetTimestamp();var work=lab.CaptureStallSnapshot(Owner(c),c.Request.Query["id"].ToString());
+            var workMs=System.Diagnostics.Stopwatch.GetElapsedTime(workStarted).TotalMilliseconds;
+            var held=Interlocked.Read(ref fileGateHeldSince);
+            return Results.Json(new StallBackendSnapshot
+            {
+                BuildVersion=typeof(DataFileEndpoints).Assembly.GetName().Version?.ToString()??"",
+                ProcessProbeMs=processMs,WorkProbeMs=workMs,HandlerMs=System.Diagnostics.Stopwatch.GetElapsedTime(handlerStarted).TotalMilliseconds,
+                StatusPoll=statusPolls.TryGetValue(Owner(c),out var status)?status.Capture():null,
+                Pid=Environment.ProcessId,WorkingSetBytes=workingSet,
+                CpuTotalMs=cpu,ProcessThreads=threads,
+                ThreadPoolThreads=ThreadPool.ThreadCount,ThreadPoolPending=ThreadPool.PendingWorkItemCount,
+                ManagedBytes=GC.GetTotalMemory(false),Gen2Collections=GC.CollectionCount(2),
+                FileGateWaiting=Volatile.Read(ref fileGateWaiting),FileGateActive=Volatile.Read(ref fileGateActive)!=0,
+                FileGateHeldMs=held==0?0:System.Diagnostics.Stopwatch.GetElapsedTime(held).TotalMilliseconds,
+                Work=work
+            });
         });
         static string Owner(HttpContext c) => (string)c.Items["owner"]!;
         static IResult Safe(Func<IResult> action)
@@ -124,8 +193,15 @@ internal static class DataFileEndpoints
                 // Check file ownership and cheap parameters before any provider call.
                 if(lab.Get(Owner(c), id).ValidationStarted)return Results.Conflict(new{error="历史/已启动任务不支持重新校验，请重新选择TXT。"});
                 if (request.StartRow<0 || request.DeviceCooldownSeconds is <0 or >3600 || request.DeviceMaxUses<1 || request.PublicHeaderReuse<1 || request.ProxyTtlSeconds is <1 or >3600 || request.Concurrency is < 1 or > 8192 || request.MinDelayMs < 1 || request.MaxDelayMs < request.MinDelayMs || request.MaxDelayMs > 60000 || request.ProxyTimeoutSeconds is < 1 or > 60 || request.DelayMs is < 0 or > 60000 || request.SuccessPercent is < 0 or > 100 || request.ProxyRetryCount is < 0 or > 5 || request.DeferredTimeoutLimit is <0 or >20) return Results.BadRequest();
-                var started = await startProxyFlow(c, id, request);
-                return Results.Json(started);
+                using var startStop=CancellationTokenSource.CreateLinkedTokenSource(c.RequestAborted,app.Lifetime.ApplicationStopping);
+                var key=Owner(c)+":"+id;pendingStarts[key]=startStop;c.Items["file-start-token"]=startStop.Token;
+                try
+                {
+                    var started=await startProxyFlow(c,id,request);
+                    if(startStop.IsCancellationRequested){lab.Cancel(Owner(c),started.Id);throw new OperationCanceledException();}
+                    return Results.Json(started);
+                }
+                finally{pendingStarts.TryRemove(key,out _);}
             }
             catch (ArgumentException) { return Results.BadRequest(new { error = "请先保存有效代理API与参数；文件不自动提取。" }); }
             catch (Exception e) when (e is InvalidOperationException or IOException or OperationCanceledException) { return Results.Conflict(new { error = "代理提取未完成：" + e.Message }); }
@@ -136,7 +212,11 @@ internal static class DataFileEndpoints
         app.MapPost("/files/history/{id}/select", (string id,HttpContext c) => Safe(()=>Results.Json(lab.SelectHistory(Owner(c),id))));
         app.MapGet("/files/{id}/debug-attempts",(string id,HttpContext c)=>Safe(()=>Results.Json(lab.DebugTrace(Owner(c),id,int.TryParse(c.Request.Query["offset"],out var offset)?offset:0,int.TryParse(c.Request.Query["limit"],out var limit)?limit:100))));
         app.MapGet("/files/{id}", (string id, HttpContext c) => Safe(() => Results.Json(lab.Get(Owner(c), id))));
-        app.MapPost("/files/{id}/cancel", (string id, HttpContext c) => Safe(() => Results.Json(lab.Cancel(Owner(c), id))));
+        app.MapPost("/files/{id}/cancel",(string id,HttpContext c)=>
+        {
+            if(pendingStarts.TryGetValue(Owner(c)+":"+id,out var startStop))try{startStop.Cancel();}catch(ObjectDisposedException){}
+            return Safe(()=>Results.Json(lab.Cancel(Owner(c),id)));
+        });
         app.MapPost("/files/{id}/pause",(string id,HttpContext c)=>Safe(()=>Results.Json(lab.Pause(Owner(c),id,true))));
         app.MapPost("/files/{id}/resume",(string id,HttpContext c)=>
         {

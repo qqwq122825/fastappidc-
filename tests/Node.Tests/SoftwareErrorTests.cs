@@ -58,7 +58,7 @@ internal static class SoftwareErrorTests
                     Check(job.State=="Failed","fatal program exception stops the task: "+job.State);
                 }
                 var path=Path.Combine(folder,"errors.txt");Check(File.Exists(path),"fatal log created");var log=await File.ReadAllTextAsync(path);var lines=log.Split('\n',StringSplitOptions.RemoveEmptyEntries);
-                Check(lines.Length==2&&log.Contains("Fatal")&&log.Contains("IndexOutOfRangeException"),"one fatal record plus header");
+                Check(lines.Length==2&&lines[1].Split('\t').Length==16&&lines[1].Split('\t')[2]=="0"&&lines[1].Split('\t')[4].StartsWith("TaskFailure/")&&log.Contains("IndexOutOfRangeException")&&log.Contains("synthetic fatal bounds fault"),"one task-failure record plus header retains actual fatal type and cause");
                 Check(!log.Contains("fatal2@example.test")&&!log.Contains("Secret-2"),"fatal log contains no account/password");
                 Check(SoftwareDiagnostics.IsUnrecoverable(new IndexOutOfRangeException())&&!SoftwareDiagnostics.IsUnrecoverable(new IOException("recoverable")),"fatal classifier boundary");
             }

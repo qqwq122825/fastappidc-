@@ -12,6 +12,7 @@
     <!-- The delivered dist contains only NodeController.exe. Bundle SQLite's
          e_sqlite3 native runtime into the single-file extraction payload. -->
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Node.Probes/Node.Probes.csproj" />

@@ -1,0 +1,65 @@
+v21 业务流程评审交接（2026-12-07，Asia/Shanghai）
+
+请评审实际源码，而不是只复述这份说明。默认只读评审，不访问真实账号、Apple、注入服务器或代理供应商；不上传账号 TXT、results.sqlite、settings 或凭据。发现问题请给出严重度、文件/符号/行号、可复现路径、最小修复建议和回归用例，区分已证实缺陷、风险与需要产品确认的策略。
+
+一、对象与边界
+当前源码版本：2026.12.6.21；基于 v20（父源码提交 774ae4dbdd15ffbedcb027c13e109ac2a06170fa）修改。
+本次是源码修订，没有生成或替换 Windows EXE；不能用旧 v20 EXE 验收 v21，也没有真实业务或 Windows 原生运行验收。
+交接目录中的 VERIFICATION.txt 保存实际命令、输入、stdout/stderr、退出码与历史失败；BASELINE/MODIFIED/ROLLBACK 对照及清单哈希是证据，不等于线上故障根因已查明。
+
+二、预期业务流程
+IP池接收批次（从请求提取时刻计龄）
+ -> Worker领取新鲜入口，TCP/SOCKS greeting检查
+ -> Worker取得/注册设备
+ -> 公共头准备就绪（不领账号、不消耗账号重试次数）
+ -> 暂停/停止、设备、头就绪、入口新鲜度的最终领号门
+ -> 领取一个账号
+ -> 该账号首次消费一次设备/公共头使用次数
+ -> 当前账号验证会话固定设备和公共头
+ -> 发起业务 init/complete
+    [HTTP503] 保留账号/设备/头，只换入口；沿用现有账号请求重试上限
+    [NET_PROXY/代理认证失败] 反馈共享池失败计数，换入口；不换设备/头
+    [确实需要补头但失败] 保留当前账号/设备/入口，独立退避等待；不产生账号超时结论、不消耗账号请求重试次数
+    [明确业务结论或业务请求重试耗尽] 仅回传一次结果，走有序持久化
+ -> 当前账号结束后才释放/删除用尽的设备
+ -> 下一账号重新检查公共头限次/TTL和入口新鲜度
+
+尚未领号的准备失败：独立Worker退避、换入口，不领账号，不制造业务结果。
+截图 NET_PROXY + init + HTTP“—”只证明业务建隧道失败；不能据此断言注册/取头失败，也不能等同 HTTP503。原入口没有切换也可能后来失效，换过入口更不能把之前的准备成功当成新入口业务连通性保证。
+
+三、IP池实际策略
+默认 ProxyTtlSeconds=60，不是硬编码50秒TTL。lead=min(10,TTL/6)，TTL60时50秒起不再接新账号/新租约，并进入提前补池窗口；60秒硬过期，不得再用该租约发起下一次请求。已在进行的网络请求不被池清理强制断开。
+补池为异步循环，每约1秒、非暂停时检查 RefillDemand；领取、快照、补池需求/合并也会在锁内触发Trim。不是单一“IP池线程”独占清理，也不是每个Worker各有一份池。
+Lease.Valid用于已经领号的工作，允许退休但尚未硬过期的租约完成当前账号；Lease.CanStartAccount用于新账号门禁，排除软过期、退休、冷却。
+删除池目录项与销毁其他Worker的TCP/HTTP连接不同：持有者仍有Entry对象引用；Dispose按对象身份核对，不能误删后来同地址的新Entry。
+共享失败计数阈值为连续3次，其他Worker成功可清零；不是一个Worker单次失败就全局删除，也没有实现“定期按全局最低分排行删除”的新算法。NET_PROXY/NET_PROXY_AUTH现纳入该计数；拿到业务HTTP响应（含503）说明本次隧道已通，不以503作为坏入口证据。
+TCP/SOCKS greeting硬失败沿用既有摘除策略。池退休停止新分配，不强制中断其他已领号的Worker。
+
+四、请重点找这些问题
+1. 领号门是否真正原子？准备、暂停/恢复、停止、软过期交错时，是否可能在入口50秒边界后领新账号？确认FreshPreparationProxy和最终门禁都检查CanStartAccount；已有账号仍用Valid。
+2. 账号/设备/头是否在503的整个重试链上固定？请沿实际AppleGsaVerifier.Session追踪，不只看模拟Verifier。头使用次数恰好到限、TTL跨界、公共头走代理/直连两种情况均检查；下一账号必须恢复正常限次/TTL规则。
+3. 是否有绕开Session的调用路径？直接VerifyAsync每次会新建Session；普通Worker、无设备池、末尾队列、异常重启路径是否需要额外的显式账号会话标识？
+4. 已领号补头超时是否只进入准备退避？检查取消、Trace写入失败、行无进展监测、RowDeadline小于单次取头预算时的交错，是否仍可能制造占位行、误算账号超时或永远阻塞有序提交。已有专项覆盖退避超过短行监测阈值；请另测长时间正在执行的取头请求。
+5. NET_PROXY来自结构化HttpRequestError还是文本误判？TLS、DNS、上游HTTP503、注入服务503不能混为同一种坏入口；代理认证错误应否按地址还是供应商凭据整体告警？
+6. 同地址多个Worker并发成功/失败时，共享失败计数是否公平？是否双计数、成功过早清零、重复计数“已退休”入口？请检查注册错误已上报与外层准备catch的healthReported。
+7. 已退休/软过期/硬过期入口，在Acquire、held租约复用、Dispose、Merge和Trim中是否一致？删除池项能否影响其他在途请求、错误修改InUse、误删新一代同地址Entry？
+8. 相同地址被供应商重复返回时，Merge会续写Expires。供应商是否承诺这是新的有效期？若只是重复旧入口，是否会被错误续命？请明确这是需要供应商契约确认的边界，勿凭假设宣称已解决。
+9. 50秒停止新分配并不保证某个已领号账号的整条验证在60秒前完成。请评审原请求预算、跨期换入口、设备冷却和头保留的相互影响；不得为清池而强杀在途请求。
+10. 没有替代入口、补池失败、全部入口冷却时，现有有限账号重试可能保留最后业务失败并结束本行。是否符合产品期望，还是应该持有账号等待入口？这是策略确认点，不应擅自改为无限账号请求重试。
+11. “公共头次数”当前按逻辑账号领取计数，503重试不重复消耗。若上游按每次HTTP请求限制，是否与供应商契约冲突？保留当前账号已有头是本次明确要求，不能悄悄在重试中换头。
+12. 结果是否仍严格一次、按原物理行顺序入库？用户停止/宿主取消/真实fatal异常是否仍区分？不能把未提交结果谎称已保存，不能把网络基础设施错误当密码结论。
+
+五、定位入口
+src/Node.Engine/Apple/AppleGsaVerifier.cs：
+ AppleDeviceContext.GetAsync/PrepareForAccountAsync；AppleGsaVerifier.Session.HeadersAsync/Client/VerifyAsync。
+src/Node.Engine/DataFileWorkspace.Simulation.cs：
+ FreshPreparationProxy；EnsureDeviceForRow；RotateProxyAsync；Worker领号门、准备失败catch、业务结果健康反馈；RefillAsync；有序提交和行无进展恢复。
+src/Node.Engine/ExpiringProxyPool.cs：
+ AcquireAsync；UsableCount；RefillDemand；Trim；Merge；ReportPreparationFailure/Success；BeginRetire；Lease.Valid/CanStartAccount/Dispose。
+src/Node.Contracts/FileModels.cs：ProxyTtlSeconds默认值。
+tests/ClaimedHeaders.Tests：本次专项，运行：
+ /Users/xxx/.dotnet/dotnet run --project tests/ClaimedHeaders.Tests/ClaimedHeaders.Tests.csproj -c Release
+其他回归：Node.Tests、HeaderRetry.Tests、UnifiedRetry.Tests、OrderedProgress.Tests、Storage.Tests。
+
+六、评审输出
+先给“能否合并”的结论与阻断项；再按P0/P1/P2列缺陷（没有就明确没有），每项附证据和复现用例；最后列未覆盖边界及需产品/供应商确认的问题。不要把全部待审问题当成已存在的bug，也不要仅凭离线通过就宣称线上问题根治。

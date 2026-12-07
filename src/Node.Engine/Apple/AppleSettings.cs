@@ -143,6 +143,7 @@ public sealed class AppleDeviceStateStore
     private readonly string root;
     private readonly object sync = new();
     private readonly Dictionary<string,AppleDeviceIdentity> identityCache=new(StringComparer.Ordinal);
+    private readonly KeyedMonitor slotGates=new();
     private readonly Lazy<DeviceLifetimeStore> lifetimes;
     internal DeviceLifetimeStore Lifetimes=>lifetimes.Value;
     public string LifecycleDatabasePath=>Path.Combine(root,"device-lifetimes.sqlite");
@@ -161,7 +162,6 @@ public sealed class AppleDeviceStateStore
     /// devices even when the new task has a smaller effective worker count.</summary>
     public string[] ExistingSlots()
     {
-        lock (sync)
         {
             return Directory.EnumerateDirectories(root, "slot-*", SearchOption.TopDirectoryOnly)
                 .Select(path => (Path: path, Name: Path.GetFileName(path)))
@@ -177,14 +177,14 @@ public sealed class AppleDeviceStateStore
 
     public IReadOnlyList<(string Slot,bool Provisioned)> InventorySlots()
     {
-        lock(sync)
         {
             var result=new List<(string,bool)>();
             foreach(var path in Directory.EnumerateDirectories(root,"slot-*",SearchOption.TopDirectoryOnly))
             {
                 var name=Path.GetFileName(path);
+                using var slotLease=slotGates.Enter(name);
                 if(!int.TryParse(name.AsSpan(5),NumberStyles.None,CultureInfo.InvariantCulture,out var number)||number<0)continue;
-                if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)continue;
+                try{if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)continue;}catch(Exception error)when(error is DirectoryNotFoundException or FileNotFoundException){continue;}
                 var ready=false;var identity=Path.Combine(path,"anisette-v3.json");
                 try
                 {
@@ -196,7 +196,7 @@ public sealed class AppleDeviceStateStore
                     }
                 }
                 catch(Exception error)when(error is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidDataException){ }
-                if(ready&&!identityCache.ContainsKey(name))LoadOrCreate(name);
+                if(ready)LoadOrCreate(name);
                 result.Add((name,ready));
             }
             return result.OrderBy(item=>int.Parse(item.Item1.AsSpan(5),CultureInfo.InvariantCulture)).ToArray();
@@ -219,9 +219,9 @@ public sealed class AppleDeviceStateStore
     /// caller must provision it before asking for public headers.</summary>
     public AppleDeviceIdentity LoadOrCreate(string slot)
     {
-        lock (sync)
+        using(slotGates.Enter(slot))
         {
-            if(identityCache.TryGetValue(slot,out var cached))return cached;
+            lock(sync)if(identityCache.TryGetValue(slot,out var cached))return cached;
             var profile = AppleDeviceProfile.Parse(File.Exists(ProfilePath(slot)) ? ReadAllText(ProfilePath(slot)) : null);
             if (!File.Exists(ProfilePath(slot))) WriteAtomic(ProfilePath(slot), JsonSerializer.Serialize(profile));
             if (File.Exists(IdentityPath(slot)))
@@ -233,13 +233,16 @@ public sealed class AppleDeviceStateStore
                     var identifier = rootElement.TryGetProperty("identifier", out var id) ? id.GetString() : null;
                     var adiPb = rootElement.TryGetProperty("adi_pb", out var adi) && adi.ValueKind == JsonValueKind.String ? adi.GetString() : null;
                     if (identifier is { Length: > 0 } && TryDecodeIdentifier(identifier, out var raw))
-                        return identityCache[slot]=new AppleDeviceIdentity
+                    {
+                        var loaded=new AppleDeviceIdentity
                         {
                             Identifier = identifier,
                             AdiPb = adiPb,
                             Profile = profile,
                             DeviceId = new Guid(raw).ToString().ToUpperInvariant()
                         };
+                        lock(sync)identityCache[slot]=loaded;return loaded;
+                    }
                 }
                 catch (Exception error) when (error is JsonException or InvalidDataException or FormatException) { }
             }
@@ -257,7 +260,7 @@ public sealed class AppleDeviceStateStore
 
     public void Save(string slot, AppleDeviceIdentity identity)
     {
-        lock (sync)
+        using(slotGates.Enter(slot))
         {
             var payload = JsonSerializer.Serialize(new Dictionary<string, string?>
             {
@@ -266,7 +269,7 @@ public sealed class AppleDeviceStateStore
                 ["adi_pb"] = identity.AdiPb
             });
             WriteAtomic(IdentityPath(slot), payload);
-            identityCache[slot]=identity;
+            lock(sync)identityCache[slot]=identity;
         }
     }
 
@@ -274,12 +277,12 @@ public sealed class AppleDeviceStateStore
     {
         if (slot.Length is 0 or > 32 || slot.Any(ch => !char.IsLetterOrDigit(ch) && ch is not '-' and not '_'))
             throw new ArgumentException("Invalid device slot name.", nameof(slot));
-        lock (sync)
+        using(slotGates.Enter(slot))
         {
             var path=Path.GetFullPath(Path.Combine(root,slot));
             if(!path.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Device slot escaped root.");
             if(Directory.Exists(path))Directory.Delete(path,true);
-            identityCache.Remove(slot);
+            lock(sync)identityCache.Remove(slot);
         }
     }
 

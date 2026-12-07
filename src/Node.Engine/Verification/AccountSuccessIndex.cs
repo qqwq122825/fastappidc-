@@ -85,12 +85,19 @@ public sealed class AccountSuccessIndex : IAsyncDisposable
         var queued=false;
         try
         {
-            lock(stateSync)
+            void QueueKnown(long known)
             {
-                CheckFailure();var known=MemoryLine(key);if(known==0&&MayContain(key))known=DiskLine(key);
-                if(known>0&&known<=line){Cache(key,known);return;}
+                CheckFailure();if(known>0&&known<=line){Cache(key,known);return;}
                 if(!writes.Writer.TryWrite((key,line)))throw new IOException("成功账号索引已停止。");
                 pending[key]=line;pendingPeak=Math.Max(pendingPeak,pending.Count);if(known==0){BloomAdd(key);Interlocked.Increment(ref succeeded);}Cache(key,line);queued=true;
+            }
+            bool disk;
+            lock(stateSync){var known=MemoryLine(key);disk=known==0&&MayContain(key);if(!disk)QueueKnown(known);}
+            if(disk)
+            {
+                // Hold dbSync through the second memory check so a committed+evicted
+                // account cannot disappear between the disk lookup and admission.
+                lock(dbSync){var stored=DiskLine(key);lock(stateSync){var known=MemoryLine(key);QueueKnown(known>0?known:stored);}}
             }
         }
         finally{if(!queued)credits.Release();}

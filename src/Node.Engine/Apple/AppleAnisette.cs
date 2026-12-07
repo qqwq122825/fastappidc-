@@ -36,8 +36,7 @@ public sealed class AppleAnisetteClient
     private readonly AppleDeviceStateStore store;
     private readonly HttpClient apple;
     private readonly HttpClient provider;
-    private readonly Dictionary<string, SemaphoreSlim> slotGates = new(StringComparer.Ordinal);
-    private readonly object gateSync = new();
+    private readonly KeyedAsyncGate slotGates=new();
     private string? workingOrigin;
     private int headerActive;
     public int HeaderActive=>Volatile.Read(ref headerActive);
@@ -90,10 +89,7 @@ public sealed class AppleAnisetteClient
 
     private async Task EnsureProvisionedAsync(string slot, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token,RequestStageRunner? stages)
     {
-        SemaphoreSlim gate;
-        lock (gateSync) { if (!slotGates.TryGetValue(slot, out gate!)) slotGates[slot] = gate = new(1, 1); }
-        await gate.WaitAsync(token).ConfigureAwait(false);
-        try
+        using var gate=await slotGates.EnterAsync(slot,token).ConfigureAwait(false);
         {
             if (identity.AdiPb is not null) return; // another waiter already finished it
             var refreshed = store.LoadOrCreate(slot);
@@ -114,7 +110,6 @@ public sealed class AppleAnisetteClient
             if(last is RequestStageTimeoutException registrationTimeout)throw registrationTimeout;
             throw new InvalidOperationException("Anisette provisioning 失败（所有注入服务器均不可用）。", last);
         }
-        finally { gate.Release(); }
     }
 
     private IEnumerable<string> Origins()
