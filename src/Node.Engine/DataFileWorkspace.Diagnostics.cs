@@ -13,11 +13,11 @@ public sealed partial class DataFileWorkspace
     {
         if(!Monitor.TryEnter(sync))return new(){Availability="WorkspaceLockBusy",WorkspaceLock=workspaceLock.Capture()};
         var observed=workspaceLock.ObserveAcquired(sync,"CaptureStallSnapshot");
-        RequestStageRunner? stages;StallWorkSnapshot snapshot;
+        RequestStageRunner? stages;Func<int?>? resultQueue;StallWorkSnapshot snapshot;
         try
         {
             if(!jobs.TryGetValue(owner+":"+id,out var job))return new();
-            stages=job.RequestStages;
+            stages=job.RequestStages;resultQueue=job.StallResultQueueCount;
             var v=job.View;
             var counters=v.State=="Running"?job.StallCounters?.Invoke():null;
             snapshot=new()
@@ -36,6 +36,6 @@ public sealed partial class DataFileWorkspace
         }
         finally{observed.Dispose();}
         // Aggregation is diagnostic-only; it must not hold the business monitor.
-        return snapshot with{ActiveRequests=stages?.CaptureActiveRequests()??[],Requests=stages?.CaptureRequestTotals()??new()};
+        return snapshot with{HeadRequestsRow=snapshot.OrderedCommit?.NextPhysicalRow??0,HeadRequests=stages?.CaptureHeadRequests(snapshot.OrderedCommit?.NextPhysicalRow??0)??[],OutputChannelCount=resultQueue?.Invoke(),ActiveRequests=stages?.CaptureActiveRequests()??[],Requests=stages?.CaptureRequestTotals()??new()};
     }
 }

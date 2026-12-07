@@ -6,15 +6,15 @@ using Node.Contracts;
 namespace Node.Host;
 internal sealed partial class LauncherForm
 {
-    private readonly Button stallSampleButton=new(){Text="卡顿采样（10～15秒）",AutoSize=true};
-    private readonly Label stallSampleResult=new(){Text="卡顿时采样；仅记录计数与阶段，不含账号密码。",AutoSize=true,MaximumSize=new Size(278,0),ForeColor=Color.DimGray};
+    private readonly Button stallSampleButton=new(){Text="定向采样（单次）",AutoSize=true};
+    private readonly Label stallSampleResult=new(){Text="单次请求追踪＋队头阶段/预算；不含账号密码。",AutoSize=true,MaximumSize=new Size(278,0),ForeColor=Color.DimGray};
     private readonly CancellationTokenSource stallCaptureStop=new();
     private long uiHeartbeat=Stopwatch.GetTimestamp();
     private bool stallCaptureBusy;
     private async Task CaptureStallAsync()
     {
         if(stallCaptureBusy)return;
-        stallCaptureBusy=true;stallSampleButton.Enabled=false;stallSampleResult.Text="正在采样，请保持当前任务运行…";
+        stallCaptureBusy=true;stallSampleButton.Enabled=false;stallSampleResult.Text="已启动单次追踪；超时后仍有界等待服务端记录，请保持任务运行…";
         var expectedUrl=baseUrl;var key=adminKey;var id=currentDataFile?.Id??"";var expectedPid=child?.Id??0;
         var path=Path.Combine(AppContext.BaseDirectory,"data","diagnostics","stall-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")+".jsonl");
         try
@@ -24,15 +24,15 @@ internal sealed partial class LauncherForm
                 var configuredData=Environment.GetEnvironmentVariable("NODE_DATA_DIR");var diagnosticDirectory=string.IsNullOrWhiteSpace(configuredData)?Path.GetDirectoryName(path)!:Path.Combine(configuredData,"diagnostics");
                 try{StallSidebandWriter.Request(diagnosticDirectory,expectedPid,id);}catch(Exception failure)when(failure is IOException or UnauthorizedAccessException){/* HTTP sampling still works */}
                 using var client=new HttpClient(new SocketsHttpHandler{UseProxy=false}){Timeout=Timeout.InfiniteTimeSpan};
-                async Task<StallBackendSnapshot> Probe(CancellationToken token)
+                async Task<StallBackendSnapshot> Probe(string requestId,CancellationToken token)
                 {
                     if(string.IsNullOrEmpty(expectedUrl))throw new HttpRequestException();
                     using var request=new HttpRequestMessage(HttpMethod.Get,expectedUrl.TrimEnd('/')+"/diagnostics/stall?id="+Uri.EscapeDataString(id));
-                    request.Headers.Add("X-Node-Token",key);request.Headers.Add("X-Node-Client","native");
+                    request.Headers.Add("X-Stall-Probe",requestId);request.Headers.Add("X-Node-Token",key);request.Headers.Add("X-Node-Client","native");
                     using var response=await client.SendAsync(request,token);response.EnsureSuccessStatusCode();
                     return await response.Content.ReadFromJsonAsync<StallBackendSnapshot>(cancellationToken:token)??throw new InvalidDataException();
                 }
-                return await StallDiagnosticCapture.CaptureAsync(path,Probe,()=>Interlocked.Read(ref uiHeartbeat),token:stallCaptureStop.Token,sideband:()=>StallSidebandWriter.Read(diagnosticDirectory,expectedPid,id));
+                return await StallDiagnosticCapture.CaptureAsync(path,ct=>Probe("",ct),()=>Interlocked.Read(ref uiHeartbeat),samples:1,token:stallCaptureStop.Token,sideband:()=>StallSidebandWriter.Read(diagnosticDirectory,expectedPid,id),correlatedProbe:Probe);
             });
             if(IsDisposed||Disposing)return;
             stallSampleResult.Text=$"已采集{result.Samples}点；线索{result.Signals.Length}项（不等于根因）。文件：{result.Path}";

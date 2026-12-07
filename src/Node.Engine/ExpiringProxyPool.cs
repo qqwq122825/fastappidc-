@@ -7,9 +7,10 @@ public sealed record LiveProxyPoolView(int Target,int RefillFloor,int Available,
 public sealed class ExpiringProxyPool
 {
     public const int PreparationFailureThreshold=3;
+    public const int QualityFailureThreshold=3;
     internal sealed class Entry
     {
-        public required LiveProxyEntry Value;public long Expires,Order,RetryAfter;public int InUse,PreparationFailures;public bool Retiring;
+        public required LiveProxyEntry Value;public long Expires,Order,RetryAfter;public int InUse,PreparationFailures,QualityScore;public bool Retiring;
     }
     private readonly object sync=new();private readonly TimeProvider clock;private readonly long ttl,lead,retryDelay;private readonly int refillFloor;
     private readonly Dictionary<string,Entry> entries=new(StringComparer.Ordinal);
@@ -57,8 +58,8 @@ public sealed class ExpiringProxyPool
                 if(entries.TryGetValue(item.Address,out var existing)){if(!existing.Retiring)existing.Expires=expires;continue;}
                 if(entries.Values.Count(e=>!e.Retiring)>=Target)
                 {
-                    var retiring=entries.Values.Where(e=>e.RetryAfter>now||e.Expires<=now+lead).OrderByDescending(e=>e.RetryAfter>now).ThenBy(e=>e.Expires).FirstOrDefault();
-                    if(retiring is null)continue;ready.Remove(retiring);entries.Remove(retiring.Value.Address);
+                    var retiring=entries.Values.Where(e=>!e.Retiring&&(e.QualityScore<0||e.RetryAfter>now||e.Expires<=now+lead)).OrderBy(e=>e.QualityScore).ThenByDescending(e=>e.RetryAfter>now).ThenBy(e=>e.Expires).FirstOrDefault();
+                    if(retiring is null)continue;BeginRetire(retiring,now,"新入口替换低分或临期入口；在途请求继续完成。");
                 }
                 var node=new Entry{Value=item,Expires=expires,Order=++sequence};entries.Add(item.Address,node);ready.Add(node);
             }
@@ -91,6 +92,36 @@ public sealed class ExpiringProxyPool
         {
             var now=Timestamp;if(!entries.TryGetValue(lease.Value.Address,out var node)||!ReferenceEquals(node,lease.Node)||node.Expires<=now||node.Retiring)return;
             ready.Remove(node);node.RetryAfter=Math.Min(node.Expires,Math.Max(node.RetryAfter,now+retryDelay));state=ready.Count>0?"Ready":"Cooling";error=ready.Count>0?"":"入口质量重试冷却中；保留IP，稍后重新使用。";Pulse();
+        }
+    }
+    /// <summary>Uncertain business/transport quality signal, NOT proof of a broken tunnel.
+    /// Scores start at0; failures subtract1 and definitive responses recover1 (at most0).
+    /// Maintenance, not the Worker, chooses the worst score at/below-3 for retirement.</summary>
+    public void ReportQualityFailure(Lease lease)
+    {
+        lock(sync)
+        {
+            if(entries.TryGetValue(lease.Value.Address,out var node)&&ReferenceEquals(node,lease.Node)&&!node.Retiring&&node.Expires>Timestamp)
+                node.QualityScore=Math.Max(-100,node.QualityScore-1);
+        }
+        Defer(lease);
+    }
+    public void ReportBusinessSuccess(Lease lease)
+    {
+        lock(sync)
+            if(entries.TryGetValue(lease.Value.Address,out var node)&&ReferenceEquals(node,lease.Node)&&!node.Retiring&&node.Expires>Timestamp)
+                node.QualityScore=Math.Min(0,node.QualityScore+1);
+    }
+    /// <summary>One bounded maintenance action; retire only the worst eligible entry.
+    /// Existing leases stay valid until TTL, but may not start another account.</summary>
+    public int RetireLowestQuality()
+    {
+        lock(sync)
+        {
+            var now=Timestamp;Trim(now);
+            var worst=entries.Values.Where(e=>!e.Retiring&&e.QualityScore<=-QualityFailureThreshold).OrderBy(e=>e.QualityScore).ThenBy(e=>e.Order).FirstOrDefault();
+            if(worst is null)return 0;
+            BeginRetire(worst,now,"低分入口已停止分配；在途请求完成后清理并补池。");return 1;
         }
     }
     /// <summary>Preparation health callback. Success from any worker clears the shared
@@ -155,6 +186,7 @@ public sealed class ExpiringProxyPool
         internal Entry Node=>node;
         internal Lease(ExpiringProxyPool owner,Entry node){this.owner=owner;this.node=node;}
         public LiveProxyEntry Value=>node.Value;
+        public int QualityScore{get{var pool=owner;if(pool is null)return node.QualityScore;lock(pool.sync)return node.QualityScore;}}
         // Valid is for an already-claimed account: retirement does not interrupt it.
         public bool Valid { get {var pool=owner;if(pool is null)return false;lock(pool.sync)return node.Expires>pool.Timestamp;} }
         // Admission uses the same freshness boundary as refill/Usable (50s for TTL60).

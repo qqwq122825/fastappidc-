@@ -588,7 +588,7 @@ public sealed partial class DataFileWorkspace : IDisposable
     private sealed class Job
     {
         public int SimulationGateReleased;public bool Finalizing;public double FinalizingSpeed;public Dictionary<string,long>? DurableCounts;public OrderedCheckpointWriter<Persisted>? Checkpoints,MetadataCheckpoints;public long CheckpointVersion;public Exception? PersistenceFailure;public readonly CheckpointPersistenceObservation CheckpointObservation=new();
-        public FileSimulationRequest? RunOptions;public Task? Runner;public RequestStageRunner? RequestStages;public Func<(long Read,long Finished,int InFlight)>? StallCounters;public Func<OrderedCommitSample>? StallOrderedCounters;public System.Collections.Concurrent.ConcurrentDictionary<string,int>? LiveStages;
+        public FileSimulationRequest? RunOptions;public Task? Runner;public RequestStageRunner? RequestStages;public Func<(long Read,long Finished,int InFlight)>? StallCounters;public Func<OrderedCommitSample>? StallOrderedCounters;public Func<int?>? StallResultQueueCount;public System.Collections.Concurrent.ConcurrentDictionary<string,int>? LiveStages;
         public string Owner = "", Folder = "", SourcePath = ""; public long ModifiedTicks;public TaskCompletionSource? PauseSignal;
         public DevicePool? Devices;public DevicePoolSnapshot? DeviceBaseline;public long DeviceUses;
         public ExpiringProxyPool? LivePool;public Func<int,CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? Refill;

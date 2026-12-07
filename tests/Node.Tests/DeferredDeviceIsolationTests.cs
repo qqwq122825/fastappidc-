@@ -11,11 +11,11 @@ internal static class DeferredDeviceIsolationTests
 {
     public static IEnumerable<(string Name,Func<Task> Run)> Cases()
     {
-        yield return ("Retry exhaustion preserves original identity files without fresh-device provisioning",PreservesOriginals);
+        yield return ("Deferred phase preserves all original identity files while provisioning a fresh device",PreservesOriginals);
         yield return ("Fresh-device rent bypasses idle pool and registrar cache without deleting either",FreshRent);
-        yield return ("Retry errors never invoke a new-device header registration path",HeaderRetry);
+        yield return ("Deferred header failure retries the worker's own new identity, not original devices",HeaderRetry);
         yield return ("Cancellation during fresh registration returns unused new identity without deleting originals",StopDuringHeaders);
-        yield return ("Original pool remains reusable by next task after capped retry validation",NextTask);
+        yield return ("Original pool remains reusable by the next task after deferred validation",NextTask);
         yield return ("Normal rentals retain default cache reuse and exact lifetime counts",NormalRent);
     }
     static void Check(bool ok,string reason){if(!ok)throw new InvalidOperationException(reason);}
@@ -31,11 +31,12 @@ internal static class DeferredDeviceIsolationTests
     }
     static async Task PreservesOriginals()
     {
-        await using var run=new Run();var done=await Done(run.Lab,run.Start());var flags=run.Reg.FreshFlags.ToArray();var lookup=run.Fixture.Read<int>("LookupCalls");
-        Check(done.State=="Completed"&&done.Counts["Timeout"]==1&&done.Counts["PasswordCorrect"]==2,"configured retry cap changed other row results");
-        Check(run.Fixture.Preserved()&&lookup==0&&flags.Length==0&&run.Reg.Deleted.Count==0,"retry exhaustion provisioned/deleted device identity files");
-        Check(done.DeferredTimeoutsQueued==0&&done.DeferredRetriesCompleted==0,"fresh-device deferred queue must remain empty");
-        Console.WriteLine($"OBS no-deferred originals-preserved={run.Fixture.Preserved()} lookups={lookup} fresh-flags={flags.Length} deletes={run.Reg.Deleted.Count}");
+        await using var run=new Run();run.Verify.HoldDeferred=true;var id=run.Start();await run.Verify.DeferredStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var preserved=run.Fixture.Preserved();var fresh=run.Verify.DeferredIds.All(id=>!run.Fixture.OriginalIds.Contains(id));var lookup=run.Fixture.Read<int>("LookupCalls");var flags=run.Reg.FreshFlags.ToArray();var view=run.Lab.DevicePoolState();
+        Console.WriteLine($"OBS during-deferred originals-preserved={preserved} fresh-identity={fresh} provisioning-lookups={lookup} force-new-flags={string.Join(',',flags)} total={view.TotalDevices} leased={view.LeasedDevices}");
+        run.Verify.Release.TrySetResult();var done=await Done(run.Lab,id);Console.WriteLine($"OBS after-deferred originals-preserved={run.Fixture.Preserved()} original-deletes={run.Reg.Deleted.Count(id=>run.Fixture.OriginalIds.Contains(id))} fresh-deletes={run.Reg.Deleted.Count(id=>!run.Fixture.OriginalIds.Contains(id))} state={done.State}");
+        Check(preserved&&run.Fixture.Preserved()&&fresh&&lookup==1&&flags.All(x=>x)&&flags.Length==1,"second phase deleted/borrowed originals instead of independently provisioning");
+        Check(run.Reg.Deleted.All(id=>!run.Fixture.OriginalIds.Contains(id))&&run.Reg.Deleted.Count==1,"cleanup was not restricted to the new one-use identity");
     }
     static async Task FreshRent()
     {
@@ -49,8 +50,10 @@ internal static class DeferredDeviceIsolationTests
     static async Task HeaderRetry()
     {
         await using var run=new Run();run.Reg.FailFirstFreshHeader=true;var done=await Done(run.Lab,run.Start());
-        Check(done.State=="Completed"&&done.Counts["Timeout"]==1&&done.DeferredRetriesResolved==0&&run.Fixture.Preserved(),"retry cap or original identity files changed");
-        Check(run.Reg.FreshRequests.Count==0&&run.Fixture.Read<int>("LookupCalls")==0&&run.Reg.Deleted.Count==0,"an error triggered forbidden fresh-header/device preparation");
+        var requests=run.Reg.FreshRequests.ToArray();object Scope(DeviceRegistrationRequest r)=>r.GetType().GetProperty("FreshPreparationScope")?.GetValue(r)??r;Console.WriteLine($"OBS header-retry originals-preserved={run.Fixture.Preserved()} fresh-register-attempts={requests.Length} same-request-scope={requests.Length>=2&&ReferenceEquals(Scope(requests[0]),Scope(requests[1]))} provisioning-lookups={run.Fixture.Read<int>("LookupCalls")} prep-failures={done.DevicePreparationFailures}");
+        Check(done.State=="Completed"&&done.DeferredRetriesResolved==1&&run.Fixture.Preserved(),"header retry stopped task or erased original files");
+        Check(requests.Length==2&&ReferenceEquals(Scope(requests[0]),Scope(requests[1]))&&run.Fixture.Read<int>("LookupCalls")==1,"header retry created more identities or borrowed unrelated cache instead of retrying own new preparation");
+        Check(run.Reg.Deleted.All(id=>!run.Fixture.OriginalIds.Contains(id)),"header failure deleted original identity");
     }
     static async Task StopDuringHeaders()
     {
@@ -70,7 +73,7 @@ internal static class DeferredDeviceIsolationTests
         await using var run=new Run();var first=await Done(run.Lab,run.Start());var lookups=run.Fixture.Read<int>("LookupCalls");
         var second=await Done(run.Lab,run.Start());var rows=run.Lab.Page("self",second.Id,"all",1,100).Rows;
         Console.WriteLine($"OBS next-task originals-preserved={run.Fixture.Preserved()} reused={second.DevicesReused} new-registrations={second.DevicesRegistered} provisioning-delta={run.Fixture.Read<int>("LookupCalls")-lookups}");
-        Check(first.DeferredRetriesResolved==0&&first.DeferredTimeoutsQueued==0&&second.State=="Completed"&&run.Fixture.Preserved()&&rows.All(row=>run.Fixture.OriginalIds.Contains(row.DeviceId)),"next task lost original pool or reused second-phase throwaway device");
+        Check(first.DeferredRetriesResolved==1&&second.State=="Completed"&&run.Fixture.Preserved()&&rows.All(row=>run.Fixture.OriginalIds.Contains(row.DeviceId)),"next task lost original pool or reused second-phase throwaway device");
         Check(second.DevicesReused>0&&second.DevicesRegistered==0&&run.Fixture.Read<int>("LookupCalls")==lookups,"next task provisioned replacements for erased originals");
     }
     static async Task NormalRent()

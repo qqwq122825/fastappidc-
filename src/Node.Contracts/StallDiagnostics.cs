@@ -4,10 +4,17 @@ namespace Node.Contracts;
 // device identities, exception messages or request/response bodies in this report.
 public sealed record ActiveRequestSample(string Stage,int Count,double OldestMs);
 public sealed record RequestActivityTotals(long Started=0,long Ended=0,long Failed=0,long TimedOut=0,long Cancelled=0);
+public sealed record HeadRequestSample(string Stage,int Attempt,double ElapsedMs,double BudgetMs);
+public sealed record DiagnosticProbeTiming(string RequestId,int ServerPid,DateTimeOffset ServerReceivedUtc,
+    DateTimeOffset? ServerHandlerStartedUtc=null,DateTimeOffset? ServerReadyUtc=null,DateTimeOffset? ServerResponseStartingUtc=null,DateTimeOffset? ServerResponseCompletedUtc=null,
+    double? ServerBeforeHandlerMs=null,double? ServerHandlingMs=null,double? ServerReceiveToResponseStartMs=null,double? ServerReceiveToCompletedMs=null,int? ResponseStatus=null,string ReceivePoint="");
 public sealed record StallWorkSnapshot
 {
     public WorkspaceLockSample? WorkspaceLock {get;init;}
     public OrderedCommitSample? OrderedCommit {get;init;}
+    public long HeadRequestsRow {get;init;}
+    public List<HeadRequestSample> HeadRequests {get;init;}=[];
+    public int? OutputChannelCount {get;init;}
     public string Availability {get;init;}="NoTask";
     public string State {get;init;}="";
     public bool Paused {get;init;}
@@ -33,6 +40,7 @@ public sealed record StallWorkSnapshot
 }
 public sealed record StallBackendSnapshot
 {
+    public DiagnosticProbeTiming? ProbeTiming {get;init;}
     public DateTimeOffset Utc {get;init;}=DateTimeOffset.UtcNow;
     public string BuildVersion {get;init;}="";
     public double ProcessProbeMs {get;init;}
@@ -88,6 +96,7 @@ public sealed record StatusPollSample
 
 public sealed record StallSidebandFrame
 {
+ public List<DiagnosticProbeTiming> ProbeTimings {get;init;}=[];
  public DateTimeOffset Utc {get;init;}public int Pid {get;init;}public string BuildVersion {get;init;}="";
  public string TaskCorrelationId {get;init;}="";public StallWorkSnapshot Work {get;init;}=new();
  public double? ProcessCpuPercent {get;init;}public double? MachineCpuPercent {get;init;}public double? EffectiveCpuCores {get;init;}

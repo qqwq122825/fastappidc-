@@ -21,7 +21,7 @@ internal static class TimeoutRecoveryTests
         yield return ("EC:-22405 spends the current retry budget and retains raw reason only in debug",Ec22405RetryBudget);
         yield return ("EC:-22404 spends the timeout retry budget and obeys raw-reason debug policy",Ec22404RetryBudget);
         yield return ("EC:-3000303 stays Other and does not spend either retry queue",Ec3000303StaysOther);
-        yield return ("Retry exhaustion stops on the original device without an extra fresh-device queue",DeferredTimeoutResolves);
+        yield return ("Exhausted first-stage timeout is queued then resolved with a fresh one-use device and public header",DeferredTimeoutResolves);
     }
 
     private static async Task MultiIpModeKeepsBusinessRetry()
@@ -98,11 +98,11 @@ internal static class TimeoutRecoveryTests
         var ready=lab.StartLocal("self",source,true);
         var running=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ProxyRetryCount=3,ValidateRowFormat=false});
         var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
-        Check(verifier.Calls==4,"first attempt plus3 retries must be the complete budget: "+verifier.Calls);
+        Check(verifier.Calls==21,"first stage plus the end queue must continue until timeout count 20: "+verifier.Calls);
         Check(row.Status=="Timeout"&&row.BusinessCode=="APPLE_TRY_AGAIN"&&row.Reason.Contains("Try again"),"business try-again stays an explicit timeout result");
-        Check(row.TimeoutCount==3,"retry count must stop at configured3: "+row.TimeoutCount);
-        Check(done.BusinessTimeouts==4,"all4 ordinary attempts must remain counted: "+done.BusinessTimeouts);
-        Check(done.DeferredTimeoutsQueued==0&&done.DeferredRetriesCompleted==0&&done.DeferredRetriesResolved==0&&string.IsNullOrEmpty(done.DeferredRetryPhase),"end-queue counters are visible");
+        Check(row.TimeoutCount==20,"the end queue must stop at the explicit timeout ceiling 20: "+row.TimeoutCount);
+        Check(done.BusinessTimeouts==21,"all first-stage and end-queue attempts count as business timeouts: "+done.BusinessTimeouts);
+        Check(done.DeferredTimeoutsQueued==1&&done.DeferredRetriesCompleted==1&&done.DeferredRetriesResolved==0&&done.DeferredRetryPhase=="末尾重试完成","end-queue counters are visible");
         var budget=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ProxyRetryCount=0,ValidateRowFormat=false,DeferredTimeoutLimit=0});
         var none=await Wait(lab,budget.Id);var plain=lab.Page("self",none.Id,"all",1,100).Rows.Single();
         Check(plain.TimeoutCount==0,"retry budget 0 spends no retry and shows none: "+plain.TimeoutCount);
@@ -127,10 +127,10 @@ internal static class TimeoutRecoveryTests
         var ready=lab.StartLocal("self",source,true);
         var running=lab.StartSimulation("self",ready.Id,new(){DebugMode=debug,Concurrency=1,DelayMs=1,ProxyRetryCount=3,ValidateRowFormat=false});
         var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
-        Check(verifier.Calls==4,$"EC:{ec} must stop after first attempt plus3 retries, not an extra device queue: "+verifier.Calls);
+        Check(verifier.Calls==21,$"EC:{ec} must continue in the end queue until timeout count 20: "+verifier.Calls);
         Check(row.Status=="Timeout"&&row.BusinessCode==expectedCode,$"final EC:{ec} remains an explicit timeout result");
-        Check(row.TimeoutCount==3&&done.BusinessTimeouts==4,$"EC:{ec} end-queue retry counters are not lost");
-        Check(done.DeferredTimeoutsQueued==0&&done.DeferredRetriesCompleted==0&&done.DeferredRetriesResolved==0,$"EC:{ec} end-queue state is visible");
+        Check(row.TimeoutCount==20&&done.BusinessTimeouts==21,$"EC:{ec} end-queue retry counters are not lost");
+        Check(done.DeferredTimeoutsQueued==1&&done.DeferredRetriesCompleted==1&&done.DeferredRetriesResolved==0,$"EC:{ec} end-queue state is visible");
         Check(row.AppleRawReason==(debug?rawReason:""),$"Apple raw EC:{ec} retention must follow DebugMode={debug}: "+row.AppleRawReason);
         }
     }
@@ -160,7 +160,7 @@ internal static class TimeoutRecoveryTests
         var running=lab.StartSimulation("self",ready.Id,new(){UseProxyFlow=true,UseDevicePool=true,PublicHeadersThroughProxy=true,DeviceCooldownSeconds=0,Concurrency=1,DelayMs=1,ProxyRetryCount=0,ProxyTimeoutSeconds=10,DebugMode=true,ValidateRowFormat=false,DeferredTimeoutLimit=0},[new(){Address=first.Address},new(){Address=replacement.Address}]);
         var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
         Check(done.State=="Completed"&&done.Counts["Timeout"]==1&&row.TimeoutCount==1&&row.BusinessCode=="NET_TIMEOUT","final timeout is a row result, not InvalidOperationException");
-        Check(done.BusinessTimeouts==1&&done.ProxyEntryFailures==0&&done.ProxyPoolCooling==0,"final business timeout does not penalize the IP");
+        Check(done.BusinessTimeouts==1&&done.ProxyEntryFailures==0&&done.ProxyPoolCooling==1&&done.ProxyPoolEvicted==0,"one soft failure must lower quality/cool the IP without immediate eviction");
     }
 
     private static async Task DeferredTimeoutResolves()
@@ -171,13 +171,13 @@ internal static class TimeoutRecoveryTests
         using var lab=new DataFileWorkspace(data,registrar,verifier);var ready=lab.StartLocal("self",source,true);
         var running=lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,PublicHeaderReuse=7,DeviceCooldownSeconds=0,Concurrency=1,DelayMs=1,ProxyRetryCount=3,ValidateRowFormat=false});
         var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
-        Check(done.State=="Completed"&&row.Status=="Timeout"&&verifier.Calls==4,"retry limit must keep the final Timeout; a fifth fresh-device attempt is forbidden");
-        Check(lab.Page("self",done.Id,"PasswordCorrect",1,100).Rows.Count==0&&lab.Page("self",done.Id,"Timeout",1,100).Rows.Single().LineNumber==1,"category indexes must move the row from Timeout to PasswordCorrect");
-        Check(row.TimeoutCount==3&&done.DeferredTimeoutsQueued==0&&done.DeferredRetriesCompleted==0&&done.DeferredRetriesResolved==0,"resolved end-queue counters and original timeout count are retained");
-        Check(verifier.Devices.Distinct(StringComparer.Ordinal).Count()==1&&registrar.Registered==1&&registrar.Deleted==0,"no fresh device may be registered/deleted just because retries ran out");
-        Check(registrar.HeaderReuse.ToArray() is [7],"end queue public header must be first-use only: "+string.Join(',',registrar.HeaderReuse));
-        var folder=Path.Combine(data,done.ResultDirectory);using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite")+";Pooling=False");db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT count(*) FROM deferred_retries WHERE line=1";
-        Check((long)cmd.ExecuteScalar()! ==0,"SQLite must not enqueue an extra fresh-device retry");
+        Check(done.State=="Completed"&&row.Status=="PasswordCorrect"&&verifier.Calls==5,"end queue must replace the first-stage Timeout with the resolved outcome");
+        Check(lab.Page("self",done.Id,"Timeout",1,100).Rows.Count==0&&lab.Page("self",done.Id,"PasswordCorrect",1,100).Rows.Single().LineNumber==1,"category indexes must move the row from Timeout to PasswordCorrect");
+        Check(row.TimeoutCount==3&&done.DeferredTimeoutsQueued==1&&done.DeferredRetriesCompleted==1&&done.DeferredRetriesResolved==1,"resolved end-queue counters and original timeout count are retained");
+        Check(verifier.Devices.Distinct(StringComparer.Ordinal).Count()==2&&registrar.Registered==2&&registrar.Deleted==1,"end queue must discard only its new one-use device, not the healthy primary device");
+        Check(registrar.HeaderReuse.ToArray() is [7,1],"end queue public header must be first-use only: "+string.Join(',',registrar.HeaderReuse));
+        var folder=Path.Combine(data,done.ResultDirectory);using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite")+";Pooling=False");db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT state||':'||final_result FROM deferred_retries WHERE line=1";
+        Check((string?)cmd.ExecuteScalar()=="Completed:PasswordCorrect","SQLite end-queue ledger must be completed and parseable");
     }
 
     private static async Task<DataFileView> Wait(DataFileWorkspace lab,string id)

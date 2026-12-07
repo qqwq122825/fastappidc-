@@ -178,6 +178,12 @@ public sealed partial class DataFileWorkspace
     private static bool IsRetryableAccountException(Exception error)
         =>SoftwareDiagnostics.IsTimeout(error)||error is SocketException or IOException or HttpRequestException or System.Security.Authentication.AuthenticationException||
           (error is AggregateException group?group.InnerExceptions.Any(IsRetryableAccountException):error.InnerException is {} inner&&IsRetryableAccountException(inner));
+    private static bool IsServiceUnavailable(Exception error)
+        =>error is HttpRequestException {StatusCode:System.Net.HttpStatusCode.ServiceUnavailable}||
+          (error is AggregateException group?group.InnerExceptions.Any(IsServiceUnavailable):error.InnerException is {} inner&&IsServiceUnavailable(inner));
+    private static bool IsExplicitProxyFailure(Exception error)
+        =>AppleVerdict.KindOf(error) is "proxy" or "proxy_auth"||
+          (error is AggregateException group?group.InnerExceptions.Any(IsExplicitProxyFailure):error.InnerException is {} inner&&IsExplicitProxyFailure(inner));
     private static bool IsDeviceOrPublicHeaderFailure(Exception error)
     {
         for(Exception? current=error;current is not null;current=current.InnerException)
@@ -240,13 +246,20 @@ public sealed partial class DataFileWorkspace
         var deviceCatalogue=options.UseDevicePool?new DeviceCatalogue(history,job.Owner,job.View.Id,capacity):null;
         var trace=options.DebugMode?Channel.CreateBounded<ProxyAttemptTrace>(new BoundedChannelOptions(capacity){SingleReader=true,FullMode=BoundedChannelFullMode.Wait}):null;
         long tracesWritten=0,proxyEntryFailures=0,businessTimeouts=0,deferredQueued=0,deferredCompleted=0,deferredResolved=0;
+        bool ReportPreparationRouteFailure(ExpiringProxyPool.Lease lease,Exception error)
+        {
+            if(IsExplicitProxyFailure(error)){job.LivePool!.Evict(lease);Interlocked.Increment(ref proxyEntryFailures);return true;}
+            if(IsServiceUnavailable(error))return false;
+            job.LivePool!.ReportQualityFailure(lease);
+            var retired=job.LivePool.ReportPreparationFailure(lease);if(retired)Interlocked.Increment(ref proxyEntryFailures);return retired;
+        }
         var deferredTimeouts=new System.Collections.Concurrent.ConcurrentQueue<MockLine>();var deferredPhase="";
         var providerAttempt=0;
         using var refillStop=CancellationTokenSource.CreateLinkedTokenSource(token);
         async Task RefillAsync()
         {
-            if(job.LivePool is null||job.Refill is null)return;
-            try{while(true){await Task.Delay(1000,refillStop.Token);await WaitForResumeAsync(job,refillStop.Token);var requested=job.LivePool.RefillDemand;if(requested<=0)continue;job.LivePool.BeginRefill();var stamp=job.LivePool.Timestamp;providerAttempt++;
+            if(job.LivePool is null)return;
+            try{while(true){await Task.Delay(1000,refillStop.Token);job.LivePool.RetireLowestQuality();if(job.Refill is null)continue;await WaitForResumeAsync(job,refillStop.Token);var requested=job.LivePool.RefillDemand;if(requested<=0)continue;job.LivePool.BeginRefill();var stamp=job.LivePool.Timestamp;providerAttempt++;
                 try{var batch=await job.Refill(requested,refillStop.Token);refillStop.Token.ThrowIfCancellationRequested();var selected=batch.Take(requested).ToArray();var ids=history.RegisterProxies(job.Owner,job.View.Id,selected);job.LivePool.Merge(selected.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),stamp);if(trace is not null)await trace.Writer.WriteAsync(new(0,providerAttempt,DateTimeOffset.UtcNow,"ProxyExtraction","",$"Requested:{requested};ImportedEntries:{selected.Length}",false,0),refillStop.Token);}
                 catch(OperationCanceledException)when(refillStop.IsCancellationRequested){break;}
                 catch(Exception error){job.LivePool.RefillFailed("补池失败；保留未过期入口，缺口等待下一秒补充。");if(trace is not null)await trace.Writer.WriteAsync(new(0,providerAttempt,DateTimeOffset.UtcNow,"ProxyExtraction","","Failed:"+error.GetType().Name,true,0),refillStop.Token);}
@@ -353,7 +366,7 @@ public sealed partial class DataFileWorkspace
             // Display is aggregated by the existing periodic publisher, not on every request.
         };
         var counts = Categories.Select(_=>0L).ToArray();var liveCounts=Categories.Select(_=>0L).ToArray(); long handshakeAttempts = 0, handshakes = 0, devicePreparationFailures=0; long waitTicks = 0, waits = 0; var scheduledMin = int.MaxValue; var scheduledMax = 0; var inFlight = 0; var peak = 0; var reorderPeak = 0; var sha = "";
-        lock(sync){job.StallCounters=()=> (Interlocked.Read(ref producedRows),Interlocked.Read(ref finishedRows),Volatile.Read(ref inFlight));job.LiveStages=activeStages;}
+        lock(sync){job.StallResultQueueCount=()=>output.Reader.CanCount?output.Reader.Count:null;job.StallCounters=()=> (Interlocked.Read(ref producedRows),Interlocked.Read(ref finishedRows),Volatile.Read(ref inFlight));job.LiveStages=activeStages;}
         // Ordered commit accounting. Every claimed row must return exactly one result: otherwise the
         // ordered prefix stops at that physical row and every later finished row stays unwritten.
         long dequeuedRows=0,recoveredRows=0,commitHead=firstRow;
@@ -365,7 +378,7 @@ public sealed partial class DataFileWorkspace
         Volatile.Write(ref sidebandCapture,id=>
         {
             if(job.Owner!="self"||(id.Length!=0&&id!=job.View.Id))return new(){WorkspaceLock=workspaceLock.Capture()};
-            var view=job.View;return new StallWorkSnapshot{Availability="SidebandAggregate",State=job.Finalizing?"Saving":view.State,Paused=view.Paused,Stopping=view.Stopping,RowsRead=Interlocked.Read(ref producedRows),RowsFinished=Interlocked.Read(ref finishedRows),RowsCommitted=view.RowsCommitted,ResultsAwaitingCommit=Math.Max(0,Interlocked.Read(ref finishedRows)-view.RowsCommitted),InFlight=Volatile.Read(ref inFlight),Concurrency=view.Concurrency,WorkspaceLock=workspaceLock.Capture(),OrderedCommit=job.StallOrderedCounters?.Invoke(),Requests=requestStages.CaptureRequestTotals()};
+            var view=job.View;var ordered=job.StallOrderedCounters?.Invoke();return new StallWorkSnapshot{HeadRequestsRow=ordered?.NextPhysicalRow??0,HeadRequests=requestStages.CaptureHeadRequests(ordered?.NextPhysicalRow??0),OutputChannelCount=job.StallResultQueueCount?.Invoke(),UsesDevices=view.UseDevicePool,UsesProxy=view.ProxyFlow,DeviceIdle=view.DeviceIdle,DeviceLeased=view.DeviceLeased,DeviceRegistering=view.DeviceRegistering,ProxyAvailable=view.ProxyPoolAvailable,ProxyUsable=view.ProxyPoolUsable,ProxyCooling=view.ProxyPoolCooling,Availability="SidebandAggregate",State=job.Finalizing?"Saving":view.State,Paused=view.Paused,Stopping=view.Stopping,RowsRead=Interlocked.Read(ref producedRows),RowsFinished=Interlocked.Read(ref finishedRows),RowsCommitted=view.RowsCommitted,ResultsAwaitingCommit=Math.Max(0,Interlocked.Read(ref finishedRows)-view.RowsCommitted),InFlight=Volatile.Read(ref inFlight),Concurrency=view.Concurrency,WorkspaceLock=workspaceLock.Capture(),OrderedCommit=ordered,Requests=requestStages.CaptureRequestTotals()};
         });
         Task runningCheckpoint=Task.CompletedTask;
         var heapPeak = GC.GetTotalMemory(false); long wsPeak = 0; double cpuPeak = 0, lastCpu = initialCpu; long lastSample = 0;
@@ -700,8 +713,7 @@ public sealed partial class DataFileWorkspace
                     catch(RequestStageTimeoutException error)when(!preparingToken.IsCancellationRequested)
                     {
                         last=error;timeoutCount++;ReportDevicePreparationFailure(error);
-                        var retireRoute=options.PublicHeadersThroughProxy&&workerProxy is not null&&job.LivePool!.ReportPreparationFailure(workerProxy);
-                        if(retireRoute)Interlocked.Increment(ref proxyEntryFailures);
+                        var retireRoute=options.PublicHeadersThroughProxy&&workerProxy is not null&&ReportPreparationRouteFailure(workerProxy,error);
                         if(trace is not null)await trace.Writer.WriteAsync(new(row,attempt+1,DateTimeOffset.UtcNow,"DeviceRegistration",workerProxy?.Value.Address??"","STAGE_TIMEOUT",attempt<options.ProxyRetryCount,Stopwatch.GetElapsedTime(deviceStarted).TotalMilliseconds),CancellationToken.None);
                         if(attempt>=options.ProxyRetryCount)return (last,timeoutCount);
                         // Retry this registration on the same route. Three consecutive
@@ -829,7 +841,7 @@ public sealed partial class DataFileWorkspace
                                 // Direct device/header preparation is not evidence against the business proxy.
                                 // Header readiness can fail outside EnsureDeviceForRow.
                                 // Score it once in the shared pool before changing entry.
-                                var retireRoute=!healthReported&&job.LivePool!.ReportPreparationFailure(workerProxy);
+                                var retireRoute=!healthReported&&ReportPreparationRouteFailure(workerProxy,error);
                                 await RotatePreparationProxyAsync(0,prepareAttempt+1,"DevicePreparationRetry",preparingToken,removePrevious:retireRoute);
                             }
                             lock(sync)job.View=job.View with{LatestIssue="设备/公共头准备重试中（当前 Worker 自动重试，任务继续）："+(error is RequestStageTimeoutException exactStage?SafeTerminalMessage(exactStage):RequestStageRunner.SafeReason(error))};
@@ -934,7 +946,7 @@ public sealed partial class DataFileWorkspace
                                     {
                                         if(verification.Evidence?.BusinessCode is "NET_PROXY" or "NET_PROXY_AUTH")
                                         {
-                                            if(job.LivePool!.ReportPreparationFailure(lease))Interlocked.Increment(ref proxyEntryFailures);
+                                            job.LivePool!.Evict(lease);Interlocked.Increment(ref proxyEntryFailures);
                                         }
                                         else if(verification.Evidence?.HttpStatus is >=100)job.LivePool!.ReportPreparationSuccess(lease);
                                     }
@@ -950,6 +962,11 @@ public sealed partial class DataFileWorkspace
                                     {
                                         var measuredTimeout=verification.Evidence?.IsTimeout==true||verification.Evidence?.BusinessCode is "NET_TIMEOUT" or "STAGE_TIMEOUT"||verification.Outcome==AccountOutcome.Timeout&&verification.Evidence is null;
                                         var retry=attempt<options.ProxyRetryCount;
+                                        if(lease is not null&&verification.Evidence?.BusinessCode is not("NET_PROXY" or "NET_PROXY_AUTH")&&verification.Evidence?.HttpStatus!=503)
+                                            job.LivePool!.ReportQualityFailure(lease);
+                                        // Even with zero extra attempts, the NEXT account must not reuse
+                                        // this failed route.503 also rotates, but is not penalized as a bad IP.
+                                        rotateWorkerProxy=true;
                                         if(measuredTimeout||retry)item=item with{TimeoutCount=item.TimeoutCount+1};
                                         Interlocked.Increment(ref businessTimeouts);
                                         if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,"AccountVerification",attemptProxyAddress,verification.Evidence?.BusinessCode??"RetryableError",retry,Stopwatch.GetElapsedTime(begin).TotalMilliseconds),CancellationToken.None);
@@ -959,8 +976,9 @@ public sealed partial class DataFileWorkspace
                                         verification=verification with{Outcome=AccountOutcome.Timeout,RetireDevice=false,Recovery=RecoveryAction.ReplaceIp};
                                         if(retry&&await TryRotateRetryEntryAsync(item.Row,attempt+1,attemptProxyAddress))continue;
                                     }
+                                    if(!retryable&&lease is not null)job.LivePool!.ReportBusinessSuccess(lease);
                                     Interlocked.Add(ref waitTicks,Stopwatch.GetTimestamp()-begin);Interlocked.Increment(ref waits);
-                                    var outcome=Array.IndexOf(Categories,verification.Outcome.ToString());if(outcome<4)throw new InvalidOperationException("Verifier returned invalid outcome.");result=item with{Status=outcome,Reason=(byte)(outcome==11?8:0),Evidence=SoftwareDiagnostics.Final(verification),DeferredRetry=false,LastProxyAddress=attemptProxyAddress};
+                                    var outcome=Array.IndexOf(Categories,verification.Outcome.ToString());if(outcome<4)throw new InvalidOperationException("Verifier returned invalid outcome.");result=item with{Status=outcome,Reason=(byte)(outcome==11?8:0),Evidence=SoftwareDiagnostics.Final(verification),DeferredRetry=verification.Outcome==AccountOutcome.Timeout&&options.DeferredTimeoutLimit>0,LastProxyAddress=attemptProxyAddress};
                                     break;
                                 }
                                 catch(AccountPreparationStoppedException){throw;}
@@ -970,6 +988,12 @@ public sealed partial class DataFileWorkspace
                                     var timedOut=SoftwareDiagnostics.IsTimeout(error);
                                     var retryable=preparationFailure||IsRetryableAccountException(error);
                                     var retry=retryable&&attempt<options.ProxyRetryCount;
+                                    if(retryable)
+                                    {
+                                        rotateWorkerProxy=true;
+                                        if(lease is not null)
+                                        {if(IsExplicitProxyFailure(error)){job.LivePool!.Evict(lease);Interlocked.Increment(ref proxyEntryFailures);}else if(!IsServiceUnavailable(error))job.LivePool!.ReportQualityFailure(lease);}
+                                    }
                                     if(timedOut||retry)item=item with{TimeoutCount=item.TimeoutCount+1};
                                     if(retryable)Interlocked.Increment(ref businessTimeouts);
                                     if(preparationFailure)
@@ -981,7 +1005,7 @@ public sealed partial class DataFileWorkspace
                                     if(retry&&await TryRotateRetryEntryAsync(item.Row,attempt+1,attemptProxyAddress))continue;
                                     // Timeout here is the final retryable-error category, not a
                                     // claim that every failure was an elapsed network timeout.
-                                    result=item with{Evidence=SoftwareDiagnostics.FromException(error),Status=retryable?Array.IndexOf(Categories,"Timeout"):Array.IndexOf(Categories,"Other"),Reason=(byte)(timedOut?16:12),DeferredRetry=false,LastProxyAddress=attemptProxyAddress};break;
+                                    result=item with{Evidence=SoftwareDiagnostics.FromException(error),Status=retryable?Array.IndexOf(Categories,"Timeout"):Array.IndexOf(Categories,"Other"),Reason=(byte)(timedOut?16:12),DeferredRetry=retryable&&options.DeferredTimeoutLimit>0,LastProxyAddress=attemptProxyAddress};break;
                                 }
                                 finally{}
                             }
@@ -1055,7 +1079,7 @@ public sealed partial class DataFileWorkspace
                 lock(sync)job.View=job.View with{LatestIssue="代理入口准备重试中（当前 Worker 自动重试，任务继续）："+RequestStageRunner.SafeReason(error)};
                 throw;
             }
-            catch(Exception error)when(!dispatchToken.IsCancellationRequested&&PreparationCanRetry(error)){throw;}
+            catch(Exception error)when(!dispatchToken.IsCancellationRequested&&PreparationCanRetry(error)){if(route is not null)ReportPreparationRouteFailure(route,error);throw;}
             catch(Exception error){AbortTask(error,"WorkerPreparation");throw;}
             finally{if(prepared is not null)await prepared.DisposeAsync();route?.Dispose();}
         }
@@ -1292,7 +1316,7 @@ public sealed partial class DataFileWorkspace
         {
             var ordinal=checked(updated.Row-firstRow);if(ordinal<0||ordinal>=rows)throw new InvalidDataException("Deferred result ordinal invalid.");
             AccountCredentials? credentials=null;
-            try{credentials=await new AccountRecord(job.SourcePath,updated.Row,updated.Offset,updated.Length).ReadCredentialsAsync(token);}
+            try{credentials=await new AccountRecord(job.SourcePath,updated.Row,updated.Offset,updated.Length).ReadCredentialsAsync(CancellationToken.None);}
             catch(Exception error)when(error is FormatException or DecoderFallbackException){}
             sqlResults!.UpdateDeferred(updated.Row,credentials,Categories[updated.Status],updated.Evidence,updated.TimeoutCount,(int)Math.Clamp(Math.Round(updated.VerificationElapsedMs),0,int.MaxValue),updated.SrpComputeMicroseconds,updated.DeviceUsed,updated.DeviceLimit,updated.Reason,updated.ProxyIndex,updated.DeviceIndex);
             var record=new byte[32];BinaryPrimitives.WriteInt64LittleEndian(record,updated.Offset);BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(8),updated.Length);BinaryPrimitives.WriteInt64LittleEndian(record.AsSpan(16),updated.Span);record[24]=(byte)updated.Status;record[25]=updated.Reason;record[26]=options.UseProxyFlow?(byte)2:(byte)0;record[27]=(byte)Math.Clamp(updated.TimeoutCount,0,byte.MaxValue);BinaryPrimitives.WriteInt32LittleEndian(record.AsSpan(28),updated.ProxyIndex);
@@ -1303,7 +1327,7 @@ public sealed partial class DataFileWorkspace
             evidenceStore?.Replace(ordinal,updated.Evidence);
             if(previous.Status!=updated.Status){counts[previous.Status]--;counts[updated.Status]++;Interlocked.Decrement(ref liveCounts[previous.Status]);Interlocked.Increment(ref liveCounts[updated.Status]);}
             Interlocked.Increment(ref deferredCompleted);if(updated.Status!=Array.IndexOf(Categories,"Timeout"))Interlocked.Increment(ref deferredResolved);
-            PublishPool();if(clock.ElapsedMilliseconds-lastCommit>=500)Commit("Running");
+            PublishPool();
         }
         void RebuildCategoryIndexes()
         {
@@ -1317,63 +1341,95 @@ public sealed partial class DataFileWorkspace
             }
             records.Position=records.Length;
         }
-        async Task<MockLine> RetryDeferredAsync(MockLine original,int slot,IAccountVerifierSession? session)
+        async Task RetryDeferredAsync(MockLine original,int slot,IAccountVerifierSession? session,Func<MockLine,ValueTask> deliver)
         {
-            var item=original with{DeferredRetry=false,DeviceIndex=0,DeviceUsed=0,DeviceLimit=job.Devices is null?0:1};var usedAddresses=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var deferredAttempt=0;
-            while(item.TimeoutCount<options.DeferredTimeoutLimit)
+            var item=original with{DeferredRetry=false};var usedAddresses=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var deferredAttempt=0;
+            using var prepareStop=CancellationTokenSource.CreateLinkedTokenSource(token,job.StopRequested.Token);
+            var preparationToken=prepareStop.Token;
+            var accountPreparation=session as IAccountVerifierPreparation??verifier as IAccountVerifierPreparation;
+            var deliveryStarted=false;var hasBusinessResult=false;
+            async ValueTask Deliver()
+            {deliveryStarted=true;await deliver(item);}
+            while(item.TimeoutCount<options.DeferredTimeoutLimit&&!job.StopRequested.IsCancellationRequested)
             {
                 ExpiringProxyPool.Lease? route=null;DevicePool.Lease? freshDevice=null;var deviceCatalogId=0;var began=false;deferredAttempt++;var freshPreparationScope=new object();
                 try
                 {
+                    // Preparing a one-use group never spends the account retry budget.
+                    // EOF has already ended primary admission; only stop/host cancel ends this preparation.
                     while(true)
                     {
-                        if(options.UseProxyFlow&&job.Refill is null&&usedAddresses.Count>=job.LivePool!.Snapshot().Available)usedAddresses.Clear();
-                        token.ThrowIfCancellationRequested();route=await AcquireVerifiedProxyAsync(item.Row,options.ProxyRetryCount+1+deferredAttempt,"DeferredFreshRetry",token,excludeAddresses:usedAddresses);
+                        preparationToken.ThrowIfCancellationRequested();await WaitForResumeAsync(job,preparationToken);
                         try
                         {
+                            if(options.UseProxyFlow&&job.Refill is null&&usedAddresses.Count>=job.LivePool!.Snapshot().Available)usedAddresses.Clear();
+                            route=await AcquireVerifiedProxyAsync(item.Row,options.ProxyRetryCount+1+deferredAttempt,"DeferredFreshRetry",preparationToken,excludeAddresses:usedAddresses);
+                            using var preparationScope=requestStages.BeginScope(item.Row,options.ProxyRetryCount+1+deferredAttempt,route?.Value.Address??"");
                             if(job.Devices is not null)
-                            {
-                                using var preparationScope=requestStages.BeginScope(item.Row,options.ProxyRetryCount+1+deferredAttempt,route?.Value.Address??"");
                                 freshDevice=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,route?.Value.Address??"",options.PublicHeadersThroughProxy,1,
-                                    ForceNewIdentity:true,FreshPreparationScope:freshPreparationScope),1,token);
-                                deviceCatalogId=await deviceCatalogue!.RegisterAsync(freshDevice.Device,freshDevice.Used,1,token);
-                            }
+                                    ForceNewIdentity:true,FreshPreparationScope:freshPreparationScope),1,preparationToken);
+                            if(accountPreparation is not null)await accountPreparation.PrepareForAccountAsync(freshDevice?.Device,requestStages,preparationToken);
+                            if(freshDevice is not null)deviceCatalogId=await deviceCatalogue!.RegisterAsync(freshDevice.Device,freshDevice.Used,1,preparationToken);
                             if(route is not null)job.LivePool!.ReportPreparationSuccess(route);break;
                         }
-                        catch(Exception error)when(!token.IsCancellationRequested&&PreparationCanRetry(error))
+                        catch(Exception error)when(!preparationToken.IsCancellationRequested&&PreparationCanRetry(error))
                         {
                             if(freshDevice is not null){freshDevice.Delete();await freshDevice.DisposeAsync();freshDevice=null;}
-                            if(route is not null){job.LivePool!.Evict(route);route.Dispose();route=null;Interlocked.Increment(ref proxyEntryFailures);}
-                            Interlocked.Increment(ref devicePreparationFailures);await Task.Delay(Random.Shared.Next(100,501),token);
+                            if(route is not null){ReportPreparationRouteFailure(route,error);usedAddresses.Add(route.Value.Address);route.Dispose();route=null;}
+                            Interlocked.Increment(ref devicePreparationFailures);await Task.Delay(Random.Shared.Next(100,501),preparationToken);
                         }
                     }
+                    preparationToken.ThrowIfCancellationRequested();await WaitForResumeAsync(job,preparationToken);
                     var address=route?.Value.Address??"";if(address.Length>0)usedAddresses.Add(address);
-                    item=item with{ProxyIndex=route?.Value.CatalogId??-1,DeviceIndex=deviceCatalogId,DeviceUsed=freshDevice is null?0:await freshDevice.BeginUseAsync(token),DeviceLimit=freshDevice is null?0:1,LastProxyAddress=address};began=freshDevice is not null;if(began)Interlocked.Increment(ref job.DeviceUses);
-                    var delay=options.DelayMs>0?options.DelayMs:Random.Shared.Next(options.MinDelayMs,options.MaxDelayMs+1);var request=new AccountVerificationRequest(new(job.SourcePath,item.Row,item.Offset,item.Length),freshDevice?.Device,address,delay,options.Seed,options.SuccessPercent,requestStages);
+                    if(route is not null&&!route.CanStartAccount)continue; // Preparation crossed the50s soft cutoff.
+                    item=item with{ProxyIndex=route?.Value.CatalogId??-1,DeviceIndex=deviceCatalogId,DeviceUsed=freshDevice is null?0:await freshDevice.BeginUseAsync(preparationToken),DeviceLimit=freshDevice is null?0:1,LastProxyAddress=address};began=freshDevice is not null;if(began)Interlocked.Increment(ref job.DeviceUses);
+                    var delay=options.DelayMs>0?options.DelayMs:Random.Shared.Next(options.MinDelayMs,options.MaxDelayMs+1);var request=new AccountVerificationRequest(new(job.SourcePath,item.Row,item.Offset,item.Length),freshDevice?.Device,address,delay,options.Seed,options.SuccessPercent,requestStages)
+                    {PreparationStop=job.StopRequested.Token,PreparedAdmission=accountPreparation is not null,RouteIsValid=options.UseProxyFlow?()=>route?.Valid==true:null};
                     AccountVerificationResult verification;var started=Stopwatch.GetTimestamp();using(var scope=requestStages.BeginScope(item.Row,options.ProxyRetryCount+1+deferredAttempt,address))verification=await (session?.VerifyAsync(request,token)??verifier.VerifyAsync(request,token));
                     item=item with{VerificationElapsedMs=item.VerificationElapsedMs+Stopwatch.GetElapsedTime(started).TotalMilliseconds,SrpComputeMicroseconds=checked(item.SrpComputeMicroseconds+verification.SrpComputeMicroseconds)};
+                    if(verification.Evidence?.BusinessCode=="PROXY_LEASE_EXPIRED")continue; // No business request was sent.
+                    if(route is not null)
+                    {
+                        if(verification.Evidence?.BusinessCode is "NET_PROXY" or "NET_PROXY_AUTH")
+                        {job.LivePool!.Evict(route);Interlocked.Increment(ref proxyEntryFailures);}
+                        else if(IsRetryableAccountResult(verification)&&verification.Evidence?.HttpStatus!=503)job.LivePool!.ReportQualityFailure(route);
+                        else if(!IsRetryableAccountResult(verification))job.LivePool!.ReportBusinessSuccess(route);
+                    }
+                    if(IsRetryableAccountResult(verification))verification=verification with{Outcome=AccountOutcome.Timeout};
+                    hasBusinessResult=true;
                     var outcome=Array.IndexOf(Categories,verification.Outcome.ToString());if(outcome<4)throw new InvalidOperationException("Verifier returned invalid outcome.");
                     item=item with{Status=outcome,Reason=(byte)(outcome==11?8:0),Evidence=SoftwareDiagnostics.Final(verification)};
                     if(verification.Outcome!=AccountOutcome.Timeout)
                     {
+                        // The existing consumer receives the result BEFORE slow device/session cleanup.
+                        await Deliver();
                         if(verification.Outcome==AccountOutcome.PasswordCorrect&&accountSuccess is not null&&item.AccountKey is { } key)await accountSuccess.MarkSucceededAsync(key,item.Row,token);
-                        return item;
+                        return;
                     }
                     item=item with{TimeoutCount=item.TimeoutCount+1};Interlocked.Increment(ref businessTimeouts);if(route is not null&&job.Refill is not null)job.LivePool!.Defer(route);
-                    if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,options.ProxyRetryCount+1+deferredAttempt,DateTimeOffset.UtcNow,"DeferredAccountVerification",address,verification.Evidence?.BusinessCode??"BusinessTimeout",item.TimeoutCount<options.DeferredTimeoutLimit&&verification.Evidence?.HttpStatus!=503,Stopwatch.GetElapsedTime(started).TotalMilliseconds),CancellationToken.None);
-                    if(verification.Evidence?.HttpStatus==503)return item; // Do not turn a 503 into further fresh-device retries.
+                    if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,options.ProxyRetryCount+1+deferredAttempt,DateTimeOffset.UtcNow,"DeferredAccountVerification",address,verification.Evidence?.BusinessCode??"BusinessTimeout",item.TimeoutCount<options.DeferredTimeoutLimit,Stopwatch.GetElapsedTime(started).TotalMilliseconds),CancellationToken.None);
+                    // v16: every final Timeout (including503) uses another one-use group,
+                    // bounded by the existing accumulated timeout limit, never an endless loop.
+                    if(item.TimeoutCount>=options.DeferredTimeoutLimit||job.StopRequested.IsCancellationRequested){await Deliver();return;}
                 }
-                catch(Exception error)when(!token.IsCancellationRequested&&PreparationCanRetry(error))
+                catch(Exception error)when(!deliveryStarted&&!token.IsCancellationRequested&&job.StopRequested.IsCancellationRequested&&error is OperationCanceledException or AccountPreparationStoppedException)
                 {
-                    var timedOut=SoftwareDiagnostics.IsTimeout(error);item=item with{Status=timedOut?Array.IndexOf(Categories,"Timeout"):Array.IndexOf(Categories,"Other"),Reason=(byte)(timedOut?16:12),Evidence=SoftwareDiagnostics.FromException(error)};
-                    if(!timedOut)return item;item=item with{TimeoutCount=item.TimeoutCount+1};Interlocked.Increment(ref businessTimeouts);if(route is not null&&job.Refill is not null)job.LivePool!.Defer(route);
+                    // No new business call: preserve the original pending row, not a fabricated recheck.
+                    if(hasBusinessResult)await Deliver();return;
+                }
+                catch(Exception error)when(!deliveryStarted&&!token.IsCancellationRequested&&PreparationCanRetry(error))
+                {
+                    hasBusinessResult=true;var retryable=IsRetryableAccountException(error);item=item with{Status=retryable?Array.IndexOf(Categories,"Timeout"):Array.IndexOf(Categories,"Other"),Reason=(byte)(SoftwareDiagnostics.IsTimeout(error)?16:12),Evidence=SoftwareDiagnostics.FromException(error)};
+                    if(!retryable){await Deliver();return;}
+                    item=item with{TimeoutCount=item.TimeoutCount+1};Interlocked.Increment(ref businessTimeouts);if(route is not null){if(IsExplicitProxyFailure(error)){job.LivePool!.Evict(route);Interlocked.Increment(ref proxyEntryFailures);}else if(!IsServiceUnavailable(error))job.LivePool!.ReportQualityFailure(route);}
+                    if(item.TimeoutCount>=options.DeferredTimeoutLimit||job.StopRequested.IsCancellationRequested){await Deliver();return;}
                 }
                 finally
                 {
                     if(began)freshDevice?.CompleteUse();if(freshDevice is not null){freshDevice.Delete();await freshDevice.DisposeAsync();}route?.Dispose();
                 }
             }
-            return item with{Status=Array.IndexOf(Categories,"Timeout"),DeferredRetry=false};
+            if(hasBusinessResult||!job.StopRequested.IsCancellationRequested)await Deliver();
         }
         async Task RunDeferredRetries(int concurrency)
         {
@@ -1385,7 +1441,22 @@ public sealed partial class DataFileWorkspace
             deferredPhase="末尾重试中（全新IP/设备/公共头首次使用）";PublishPool();
             var degree=Math.Max(1,Math.Min(concurrency,deferredTimeouts.Count));
             var updates=Channel.CreateBounded<(MockLine Previous,MockLine Updated)>(new BoundedChannelOptions(Math.Max(32,degree*2)){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
-            var updateWriter=Task.Run(async()=>{await foreach(var pair in updates.Reader.ReadAllAsync(token))await ApplyDeferredUpdate(pair.Previous,pair.Updated);});
+            var updateWriter=Task.Run(async()=>
+            {
+                try
+                {
+                    var saved=Interlocked.Read(ref deferredCompleted);
+                    void Checkpoint(){var completed=Interlocked.Read(ref deferredCompleted);if(completed!=saved&&clock.ElapsedMilliseconds-lastCommit>=500){Commit("Running");saved=completed;}}
+                    while(true)
+                    {
+                        var ready=updates.Reader.WaitToReadAsync(CancellationToken.None).AsTask();
+                        while(!ready.IsCompleted){await Task.WhenAny(ready,Task.Delay(100));Checkpoint();}
+                        if(!await ready)break;
+                        while(updates.Reader.TryRead(out var pair)){await ApplyDeferredUpdate(pair.Previous,pair.Updated);Checkpoint();}
+                    }
+                }
+                catch(Exception error){updates.Writer.TryComplete(error);AbortTask(error,"DeferredResultWriter");throw;}
+            });
             var retryWorkers=Enumerable.Range(0,degree).Select(async slot=>
             {
                 var session=(verifier as IAccountVerifierSessionFactory)?.CreateSession();
@@ -1393,13 +1464,16 @@ public sealed partial class DataFileWorkspace
                 {
                     while(!job.StopRequested.IsCancellationRequested&&deferredTimeouts.TryDequeue(out var previous))
                     {
-                        await WaitForResumeAsync(job,dispatchToken);var updated=await RetryDeferredAsync(previous,slot,session);await updates.Writer.WriteAsync((previous,updated),token);
+                        await WaitForResumeAsync(job,dispatchToken);await RetryDeferredAsync(previous,slot,session,updated=>updates.Writer.WriteAsync((previous,updated),token));
                     }
                 }
                 catch(OperationCanceledException)when(job.StopRequested.IsCancellationRequested&&!token.IsCancellationRequested){}
+                catch(Exception error){AbortTask(error,"DeferredWorker");throw;}
                 finally{if(session is not null)await session.DisposeAsync();}
             }).ToArray();
-            try{await Task.WhenAll(retryWorkers);}finally{updates.Writer.TryComplete();}await updateWriter;RebuildCategoryIndexes();deferredPhase=job.StopRequested.IsCancellationRequested?"末尾重试已停止":"末尾重试完成";PublishPool();
+            try{await Task.WhenAll(retryWorkers);}
+            finally{updates.Writer.TryComplete();await updateWriter;RebuildCategoryIndexes();}
+            deferredPhase=job.StopRequested.IsCancellationRequested?"末尾重试已停止":"末尾重试完成";PublishPool();
         }
         try
         {
@@ -1434,9 +1508,12 @@ public sealed partial class DataFileWorkspace
             if(!stopped)await RunDeferredRetries(effectiveConcurrency);
             stopped=job.StopRequested.IsCancellationRequested;
             await DrainSidecars();sqlResults?.Flush();evidenceStore?.Flush(true);deviceIndex?.Flush(true);durationIndex?.Flush(true);records.Flush(true); foreach (var stream in categoryStreams) stream.Flush(true);
-            Commit(stopped?"Cancelled":"Completed",stopped?(preparationStoppedRows==0&&unreturnedRows==0
+            var stopMessage=stopped?(preparationStoppedRows==0&&unreturnedRows==0
                 ?"停止完成：已停止领取新账号，停止前已领取的账号均已完成并入库。"
-                :$"停止完成：已返回处理结果{rows-preparationStoppedRows-unreturnedRows}行；用户停止未验证{preparationStoppedRows}行；未回传占位{unreturnedRows}行。已保存可导出结果，请重跑未完成行。") : "");
+                :$"停止完成：已返回处理结果{rows-preparationStoppedRows-unreturnedRows}行；用户停止未验证{preparationStoppedRows}行；未回传占位{unreturnedRows}行。已保存可导出结果，请重跑未完成行。") : "";
+            if(stopped&&Interlocked.Read(ref deferredQueued)>Interlocked.Read(ref deferredCompleted)&&preparationStoppedRows==0&&unreturnedRows==0)stopMessage="停止完成：已停止新业务，第一阶段结果已保存。";
+            if(stopped&&Interlocked.Read(ref deferredQueued)>0)stopMessage+=$" 第二阶段已复检{Interlocked.Read(ref deferredCompleted)}/{Interlocked.Read(ref deferredQueued)}行，未复检{Interlocked.Read(ref deferredQueued)-Interlocked.Read(ref deferredCompleted)}行保留原结果。";
+            Commit(stopped?"Cancelled":"Completed",stopMessage);
         }
         catch (Exception error)
         {
@@ -1500,7 +1577,7 @@ public sealed partial class DataFileWorkspace
                 WriteTerminalDiagnostics("Failed",job.View.Error,primary.Error);
                 try{Save(job);}catch(Exception saveError){LogTerminalFailure(saveError,"CleanupTerminalSave");}
             }
-            lock(sync){job.RequestStages=null;job.StallCounters=null;job.LiveStages=null;if(!gateReleased)ReleaseSimulationGate(job);job.Finalizing=false;}
+            lock(sync){job.RequestStages=null;job.StallCounters=null;job.StallResultQueueCount=null;job.LiveStages=null;if(!gateReleased)ReleaseSimulationGate(job);job.Finalizing=false;}
         }
     }
 }

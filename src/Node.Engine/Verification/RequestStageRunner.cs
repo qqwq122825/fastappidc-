@@ -19,7 +19,7 @@ public sealed class RequestStageRunner(TimeSpan timeout)
     public Func<RequestStageObservation,ValueTask>? Observer {get;set;}
     public Action<string,int>? ActivityChanged {get;set;}
     public Action<long>? Progress {get;set;}
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<long,(long Row,string Stage,long Started)> activeRequests=new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long,(long Row,int Attempt,string Stage,long Started)> activeRequests=new();
     private long nextRequest,requestsStarted,requestsEnded,requestsFailed,requestsTimedOut,requestsCancelled;
     public Node.Contracts.RequestActivityTotals CaptureRequestTotals()=>new(
         Interlocked.Read(ref requestsStarted),Interlocked.Read(ref requestsEnded),
@@ -45,6 +45,14 @@ public sealed class RequestStageRunner(TimeSpan timeout)
         return activeRequests.Values.GroupBy(x=>DiagnosticStage(x.Stage))
             .Select(g=>new Node.Contracts.ActiveRequestSample(g.Key,g.Count(),Math.Max(0,(now-g.Min(x=>x.Started))*1000d/Stopwatch.Frequency)))
             .OrderByDescending(x=>x.OldestMs).ToList();
+    }
+    // Manual diagnostic only: reuse existing active-request tracking, no per-request log.
+    public List<Node.Contracts.HeadRequestSample> CaptureHeadRequests(long row)
+    {
+        if(row<=0)return [];
+        var now=Stopwatch.GetTimestamp();
+        return activeRequests.Values.Where(x=>x.Row==row).OrderBy(x=>x.Started).Take(8)
+            .Select(x=>new Node.Contracts.HeadRequestSample(DiagnosticStage(x.Stage),x.Attempt,Math.Max(0,Stopwatch.GetElapsedTime(x.Started,now).TotalMilliseconds),Timeout.TotalMilliseconds)).ToList();
     }
     private sealed class Scope(RequestStageRunner owner,Context? previous):IDisposable
     {public void Dispose()=>owner.context.Value=previous;}
@@ -75,7 +83,7 @@ public sealed class RequestStageRunner(TimeSpan timeout)
         var timer=Stopwatch.StartNew();var outcome="Success";var detail="请求完成";Exception? failure=null;
         var requestId=Interlocked.Increment(ref nextRequest);
         var row=context.Value?.Line??0;
-        activeRequests[requestId]=(row,stage,Stopwatch.GetTimestamp());NotifyProgress(row);
+        activeRequests[requestId]=(row,context.Value?.Attempt??1,stage,Stopwatch.GetTimestamp());NotifyProgress(row);
         Interlocked.Increment(ref requestsStarted);
         try{ActivityChanged?.Invoke(stage,1);}catch{}
         try{var result=await request(budget.Token);budget.Token.ThrowIfCancellationRequested();return result;}
