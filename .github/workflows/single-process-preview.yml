@@ -4,6 +4,7 @@ on:
     branches: [feature/single-process-ui]
     paths:
       - 'samples/SingleProcessPreview/**'
+      - 'src/Node.Contracts/**'
 permissions:
   contents: read
 jobs:
@@ -16,12 +17,19 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             samples/SingleProcessPreview
+            src/Node.Contracts
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
       - name: Build the independent preview only
         shell: pwsh
         run: |
+          $sample = (Resolve-Path samples/SingleProcessPreview/SingleProcessPreview.csproj).Path
+          $contracts = (Resolve-Path src/Node.Contracts/Node.Contracts.csproj).Path
+          $refs = dotnet msbuild $sample -nologo -getItem:ProjectReference | Out-String | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not evaluate sample project references' }
+          $direct = @($refs.Items.ProjectReference)
+          if ($direct.Count -ne 1 -or $direct[0].FullPath -ne $contracts) { throw 'The preview must reference only Node.Contracts' }
           dotnet publish samples/SingleProcessPreview/SingleProcessPreview.csproj -c Release -r win-x64 --self-contained true -o dist
           if ($LASTEXITCODE -ne 0) { throw "Publish failed" }
           $files = @(Get-ChildItem dist -File -Recurse)
@@ -42,6 +50,7 @@ jobs:
           foreach ($check in @('header_actions=1','left_debug=1','history_ui=0')) {
             if ($summary -notmatch [regex]::Escape($check)) { throw "Desktop layout test missing: $check" }
           }
+          if ($summary -notmatch 'row_view_contract=1') { throw 'Missing HTTP RowView contract test' }
           Write-Output $summary
           (Get-FileHash -Algorithm SHA256 $exe).Hash
       - name: Verify --debug startup traces survive abrupt termination
@@ -83,7 +92,7 @@ jobs:
   publish-preview:
     if: >-
       github.ref == 'refs/heads/feature/single-process-ui' &&
-      github.event.head_commit.message == 'release(preview): single-preview-0.7.2'
+      github.event.head_commit.message == 'release(preview): single-preview-0.7.3'
     needs: preview
     runs-on: windows-2022
     timeout-minutes: 5
@@ -100,15 +109,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $exe = "dist/SingleProcessPreview.exe"
-          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike '0.7.2*') { throw 'Incorrect preview version' }
+          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike '0.7.3*') { throw 'Incorrect preview version' }
           $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
           "$hash  SingleProcessPreview.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
           $notes = @"
-          Windows x64 单进程离线模拟。数据在 EXE 旁边，以实际文件名（不含 .exe）建目录。每次任务在 data/task 中生成独立 SQLite 文件。
-          同一 EXE 双开时，第二个进程使用同名目录中的 instances/2。改名后的 EXE 使用各自的同名目录。运行和调试日志也按实例隔离。
-          打开时不会读取旧任务，不搬移或删除旧 AppData 数据。没有同目录写权限时会给出提示。
-          右上角只保留设置，调试在左侧，已移除本次历史。当前结果和分类 TXT/全量 ZIP 导出保留。Windows 自测见 benchmark.txt。
+          Windows x64 单进程离线模拟。桌面和网页共用精简后的 10 列结果表；每条结果仅通过 RowView 发布。
+          新增 Node.Contracts.Ui.ITaskFacade，样例项目只引用 Node.Contracts。Windows 自测校验真实 HTTP 响应的字段，以及设备用量和尝试次数。
+          本次未更改便携目录、实例隔离、模拟调度、SQLite 或导出行为。验证报告见 benchmark.txt。
           SHA-256: $hash
           "@
-          gh release create single-preview-0.7.2 $exe dist/SHA256SUMS.txt dist/benchmark.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "单进程本地模拟 0.7.2 · Windows x64" --notes "$notes"
+          gh release create single-preview-0.7.3 $exe dist/SHA256SUMS.txt dist/benchmark.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "单进程本地模拟 0.7.3 · Windows x64" --notes "$notes"
           if ($LASTEXITCODE -ne 0) { throw "Preview release failed" }
