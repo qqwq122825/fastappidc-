@@ -50,7 +50,7 @@ internal sealed class WebAccessDialog : Form
         interfaces.Items.Add(new Choice("仅本机    127.0.0.1", IPAddress.Loopback));
         interfaces.SelectedIndex = 0;
         layout.Controls.Add(interfaces, 0, 1);
-        layout.Controls.Add(Line("局域网使用未加密的 HTTP，仅用于可信网络中的合成数据演示。持有完整链接的人可以切换示例视图。请勿公开链接。"), 0, 2);
+        layout.Controls.Add(Line("局域网使用未加密的 HTTP。持有链接的人可以查看匿名模拟统计和切换示例视图。仅在可信网络使用，请勿公开链接。"), 0, 2);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         actions.Controls.AddRange([toggle, copy]);
         copy.Enabled = false;

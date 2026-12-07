@@ -11,18 +11,29 @@ internal static class Program
     private static int Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        if (args is ["--self-test"])
+        if (args is ["--self-test"] or ["--self-test", "--report"])
         {
             using var preview = new PreviewForm();
             preview.CreateControl();
             if (PreviewState.Current.State != "idle") return 9;
             int ui = LocalDemoUiTest.Run();
             if (ui != 0) return ui;
+            int dashboard = DashboardUiTest.Run();
+            if (dashboard != 0) return dashboard;
+            int scale = Task.Run(SimulationTests.Run).GetAwaiter().GetResult();
+            if (scale != 0) return scale;
+            if (args.Length == 2)
+            {
+                using var stream = new FileStream(Path.Combine(AppContext.BaseDirectory, "benchmark.txt"),
+                    FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                using var report = new StreamWriter(stream);
+                report.WriteLine(SimulationTests.Summary);
+            }
             int local = Task.Run(LocalDemoTests.RunAsync).GetAwaiter().GetResult();
             return local != 0 ? local : Task.Run(PreviewSelfTest.RunAsync).GetAwaiter().GetResult();
         }
 
-        using var form = new PreviewForm();
+        using var form = new DashboardForm();
         try { Application.Run(form); }
         finally { WebAccessDialog.Shutdown(); }
         return Environment.ExitCode;
@@ -176,7 +187,7 @@ internal sealed class PreviewForm : Form
         var view = screen switch
         {
             Screen.Idle => ("本次会话   /   空闲", "尚未选择文档",
-                "点“本地 TXT 模拟”打开离线演示。网页只同步本窗口的示例视图。",
+                "这里可双向切换网页示例视图。离线压测的汇总在网页上方单独显示。",
                 "0", "0", "0", "每次打开均从空闲页开始。", Teal),
             Screen.Progress => ("本次会话   /   示例进度", "文档整理示例",
                 "静态示例展示一组文档的整理进度，数字不会自动变化。",

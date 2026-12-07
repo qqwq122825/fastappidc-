@@ -135,13 +135,19 @@ internal sealed class PreviewServer : IAsyncDisposable
             return;
         }
         bool change = r.Path == "/view" && HttpMethods.IsPost(r.Method);
-        if (!change && !(r.Path == "/snapshot" && HttpMethods.IsGet(r.Method)))
+        if (!change && !((r.Path == "/snapshot" || r.Path == "/simulation") && HttpMethods.IsGet(r.Method)))
         { response.StatusCode = 404; return; }
         var supplied = r.Headers["X-Preview-Key"].ToString();
         if (supplied.Length != secret.Length ||
             !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(supplied), secret))
         { response.StatusCode = 401; return; }
 
+        if (r.Path == "/simulation")
+        {
+            response.ContentType = "application/json; charset=utf-8";
+            await JsonSerializer.SerializeAsync(response.Body, SimulationView.Current, Json, context.RequestAborted);
+            return;
+        }
         if (change)
         {
             if (!string.Equals(r.Headers["Origin"].ToString(), origin, StringComparison.Ordinal))

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="same-origin">
 <meta name="color-scheme" content="light">
-<title>本次会话 · 会话预览</title>
+<title>本次会话 · 离线模拟</title>
 <style>
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -14,7 +14,7 @@ body{margin:0;min-height:100vh;background:var(--field);font:15px/1.6 system-ui,"
 body[data-tone="warning"]{--accent:#965018;--tint:#fff2dc}
 body[data-tone="muted"]{--accent:#4c6575;--tint:#edf2f6}
 header{background:#fff;border-bottom:1px solid var(--line)}
-.wrap{max-width:1010px;padding-inline:clamp(18px,5vw,52px);margin-inline:auto}
+.wrap{max-width:1160px;padding-inline:clamp(16px,4vw,44px);margin-inline:auto}
 .row{display:flex;align-items:center;gap:12px}
 .spread{justify-content:space-between}
 .top{height:74px}
@@ -23,7 +23,7 @@ header{background:#fff;border-bottom:1px solid var(--line)}
 svg{display:block;flex:none}
 .caption,.foot,.time,dt,.subtle{color:var(--muted);font-size:14px}
 .caption{gap:7px}
-main{padding-top:clamp(28px,6.5vh,76px);padding-bottom:36px}
+main{padding-top:clamp(20px,3.5vh,38px);padding-bottom:36px}
 h1,h2,p,dl,dd{margin:0}
 h1{font-size:clamp(28px,4.8vw,36px);font-weight:720;letter-spacing:-.02em;line-height:1.4}
 .intro{margin-top:7px}
@@ -32,13 +32,13 @@ button:hover:enabled{background:#f9fffd;border-color:#54958c}
 button:focus-visible{outline:3px solid #177b70;outline-offset:4px}
 button:disabled{cursor:default;opacity:.63}
 .card{background:#fff;border:1px solid var(--line);border-radius:20px;box-shadow:0 12px 28px -22px #1d3d5438;margin-top:27px;overflow:hidden}
-.content{display:grid;grid-template-columns:minmax(156px,29%) minmax(0,1fr);align-items:center;gap:clamp(20px,4vw,55px);padding:clamp(28px,5vw,54px) clamp(24px,5vw,56px)}
-.ring{position:relative;display:grid;place-items:center;aspect-ratio:1;width:min(100%,215px);margin:auto;color:var(--accent)}
+.content{display:grid;grid-template-columns:minmax(130px,20%) minmax(0,1fr);align-items:center;gap:clamp(20px,4vw,55px);padding:24px clamp(20px,4vw,36px)}
+.ring{position:relative;display:grid;place-items:center;aspect-ratio:1;width:min(100%,155px);margin:auto;color:var(--accent)}
 .ring-bg{position:absolute;inset:0;width:100%;height:100%}
 .center{position:relative;display:flex;align-items:center;justify-content:center;flex-direction:column}
-#percent{font:700 clamp(25px,3.5vw,38px)/1.3 system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+#percent{font:700 28px/1.3 system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
 #percentLabel{font-size:13px;color:var(--muted)}
-#picture{width:76px;height:76px}
+#picture{width:58px;height:58px}
 #picture.off{display:none}
 .controls{margin-top:20px;padding:24px clamp(20px,4vw,36px)}
 .controls h2{margin:0;font-size:18px}
@@ -58,7 +58,7 @@ details p{font-size:14px;color:var(--muted);margin-top:10px}
 .pill:before{content:"";height:7px;width:7px;border-radius:50%;background:currentColor}
 h2{font-size:clamp(22px,3.3vw,29px);letter-spacing:-.03em;line-height:1.4;margin:12px 0 7px;font-weight:690}
 #message{color:var(--muted);max-width:35em}
-.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding-top:23px;border-top:1px solid var(--line);margin-top:26px}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding-top:14px;border-top:1px solid var(--line);margin-top:16px}
 .metrics>div:not(:first-child){border-left:1px solid var(--line);padding-left:clamp(12px,2vw,26px)}
 dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:tabular-nums;margin-top:5px;overflow-wrap:anywhere}
 #completed{color:var(--accent)}
@@ -68,7 +68,31 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
 #delivery{font-size:13px;color:var(--muted)}
 .foot{font-size:13px;margin-top:22px;gap:9px;align-items:flex-start}
 .foot svg{margin-top:2px}
+.dashboard{padding:clamp(18px,3vw,32px);margin-top:20px;border-radius:12px}
+.dashboard h2,.section-heading{font-size:19px;font-weight:700;margin:0}
+.dashboard .row{flex-wrap:wrap}
+.dashboard .pill{background:#e4f6ef;color:#086b63}
+.dashboard[data-missing] .pill{background:#f1f5f7;color:var(--muted)}
+.totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px 14px;margin:25px 0 23px}
+.totals dd{color:#0d2537;font:700 clamp(21px,2.5vw,29px)/1.25 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.totals dt{font-size:14px}
+.dashboard progress{display:block;width:100%;height:8px;border:0;background:#e5ebf0;border-radius:6px;overflow:hidden;accent-color:#087268}
+.dashboard progress::-webkit-progress-bar{background:#e5ebf0}
+.dashboard progress::-webkit-progress-value{background:#087268}
+.dashboard progress::-moz-progress-bar{background:#087268}
+.sim-info{display:grid;gap:6px;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:15px}
+#simSummary{font-weight:600;color:#21465c}
+.section-heading{margin-top:32px}
+.section-heading+.intro{margin:5px 0 15px}
+.section-heading+.intro+.card{margin-top:0}
+#title{font-size:21px}
+.metrics dd{font-size:23px}
 @media(max-width:650px){
+ .totals{grid-template-columns:repeat(2,minmax(0,1fr));gap:13px 10px;margin:19px 0}
+ .totals dd{font-size:clamp(18px,5.4vw,24px);margin-top:2px}
+ .totals dt,.sim-info{font-size:13px}
+ .dashboard h2,.section-heading{font-size:17px}
+ .dashboard .row{gap:8px}
  .content{grid-template-columns:1fr;gap:20px;text-align:center;padding:26px 20px}
  .ring{width:136px}
  #picture{width:56px;height:56px}
@@ -101,7 +125,7 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
       <svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
         <path d="M2 12q10-15 20 0Q12 27 2 12Z"/><circle cx="12" cy="12" r="3.2"/>
       </svg>
-      会话预览
+      离线模拟
     </div>
   </div>
 </header>
@@ -109,7 +133,7 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
   <div class="row spread">
     <div>
       <h1>本次会话</h1>
-      <p class="intro subtle">与桌面端同步的文档示例</p>
+      <p class="intro subtle">只读统计 · 合成序号 · 不连接登录服务</p>
     </div>
     <button type="button" class="row" id="refresh" disabled>
       <svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -118,6 +142,34 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
       刷新
     </button>
   </div>
+  <section class="card dashboard" id="dashboard" data-missing aria-labelledby="simTitle">
+    <div class="row spread">
+      <h2 id="simTitle">进度与结果</h2>
+      <span class="pill" id="simStatus" role="status">等待连接</span>
+    </div>
+    <dl class="totals">
+      <div><dt>总数</dt><dd id="sim-total">—</dd></div>
+      <div><dt>完成</dt><dd id="sim-completed">—</dd></div>
+      <div><dt>剩余</dt><dd id="sim-remaining">—</dd></div>
+      <div><dt>速度（条 / 虚拟秒）</dt><dd id="sim-rate">—</dd></div>
+      <div><dt>密码正确</dt><dd id="sim-correct">—</dd></div>
+      <div><dt>密码错误</dt><dd id="sim-incorrect">—</dd></div>
+      <div><dt>未激活</dt><dd id="sim-inactive">—</dd></div>
+      <div><dt>锁定</dt><dd id="sim-locked">—</dd></div>
+      <div><dt>双重验证</dt><dd id="sim-twoFactor">—</dd></div>
+      <div><dt>不存在</dt><dd id="sim-missing">—</dd></div>
+      <div><dt>超时</dt><dd id="sim-timedOut">—</dd></div>
+      <div><dt>其他</dt><dd id="sim-other">—</dd></div>
+    </dl>
+    <progress id="simProgress" hidden value="0" max="1" aria-label="离线模拟进度"></progress>
+    <div class="sim-info">
+      <p id="simSummary">等待桌面端提供模拟统计。</p>
+      <p id="simStages"></p>
+      <p id="simEvents"></p>
+    </div>
+  </section>
+  <h2 class="section-heading">桌面视图演示</h2>
+  <p class="intro subtle">下方文档示例与上方模拟统计独立。切换示例只会改变演示画面。</p>
   <section class="card" aria-labelledby="title">
     <div class="content">
       <div class="ring" aria-hidden="true">
@@ -184,7 +236,7 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
       <path d="M12 2 3 6v5c0 5.4 4.5 9 9 11 4.5-2 9-5.6 9-11V6Z"/><path d="m8 11 3 3 5-5"/>
     </svg>
-    仅同步示例视图。文档内容和历史记录留在桌面端。
+    网页只读取匿名模拟统计并同步演示视图。TXT 内容和历史记录留在桌面端。
   </p>
 </main>
 <script>
@@ -205,6 +257,44 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
   const names = {idle:'空闲',sample:'示例进度',stale:'状态过期'};
   let lastGood = null, session = null, timer = null, active = null, denied = false;
   let pending = null, fileVersion = 0;
+  const categories = ['correct','incorrect','inactive','locked','twoFactor','missing','timedOut','other'];
+  const counters = ['total','completed','remaining',...categories];
+  const stages = ['preparing','headers','waiting','backoff'];
+  const rateFormat = new Intl.NumberFormat('zh-CN',{minimumFractionDigits:1,maximumFractionDigits:1});
+  function resetSimulation(status,description) {
+    el('dashboard').setAttribute('data-missing','');
+    for (const name of [...counters,'rate']) text('sim-'+name,'—');
+    el('simProgress').value = 0;
+    el('simProgress').hidden = true;
+    text('simStatus',status);
+    text('simSummary',description);
+    text('simStages','');
+    text('simEvents','');
+  }
+  function showSimulation(data) {
+    const fields = [...counters,...stages,'concurrency','active','retries','timeoutEvents','elapsedMs'];
+    const sum = names => names.reduce((value,name) => value + data[name],0);
+    if (!data || typeof data.status !== 'string' || !data.status.trim() ||
+        !Number.isFinite(data.rate) || data.rate < 0 ||
+        fields.some(name => !Number.isSafeInteger(data[name]) || data[name] < 0) ||
+        data.total !== data.completed + data.remaining || data.completed !== sum(categories) ||
+        data.active > data.concurrency || data.active !== sum(stages)) throw Error('simulation');
+    el('dashboard').removeAttribute('data-missing');
+    for (const name of counters) text('sim-'+name,number.format(data[name]));
+    text('sim-rate',rateFormat.format(data.rate));
+    text('simStatus',data.status);
+    const bar = el('simProgress');
+    bar.max = data.total || 1;
+    bar.value = data.completed;
+    bar.hidden = false;
+    const pct = data.total ? Math.floor(data.completed*1000/data.total)/10 : 0;
+    text('simSummary','完成 '+rateFormat.format(pct)+'% · 模拟并发 '+data.active+' / '+data.concurrency+
+      ' · 虚拟用时 '+rateFormat.format(data.elapsedMs/1000)+' 秒');
+    text('simStages','模拟阶段　设备准备 '+data.preparing+' · 领取公共头 '+data.headers+
+      ' · 等待结果 '+data.waiting+' · 等待重试 '+data.backoff);
+    text('simEvents','累计超时 '+number.format(data.timeoutEvents)+' 次 · 已重试 '+
+      number.format(data.retries)+' 次 · 更新于 '+clock.format(new Date()));
+  }
   function lock(locked) {
     const busy = locked || denied;
     button.disabled = busy;
@@ -219,6 +309,7 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
     pending = null;
     fileVersion++;
     el('controls').hidden = true;
+    resetSimulation('访问已失效','请重新打开桌面提供的完整链接。');
     lock(true);
     render('warning','访问已失效','请重新打开桌面提供的完整链接','访问链接仅供本次会话使用。');
     text('delivery','已暂停刷新');
@@ -244,7 +335,7 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
     text('percent',fraction === null ? '' : number.format(Math.floor(fraction*10)/10)+'%');
     text('timeLabel','上次成功刷新');
     text('last',lastGood ? clock.format(lastGood) : '—');
-    text('delivery','每 5 秒自动刷新');
+    text('delivery','每 2 秒自动刷新');
   }
   function idle() {
     render('normal','空闲','尚未选择文档','桌面端目前没有活动的示例。',[0,0]);
@@ -305,8 +396,23 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
           text('fileSummary','已导入示例视图。');
         }
       }
+      // One refresh at a time. The read-only counters share the same timeout and key.
+      try {
+        const stats = await fetch('./simulation',{
+          headers:{'X-Preview-Key':key},credentials:'omit',mode:'same-origin',cache:'no-store',
+          redirect:'error',referrerPolicy:'same-origin',signal:controller.signal
+        });
+        if (active !== controller) return;
+        if ([401,403,410].includes(stats.status)) { expire(); return; }
+        if (!stats.ok) throw Error('unavailable');
+        const simulation = await stats.json();
+        if (active === controller) showSimulation(simulation);
+      } catch {
+        if (active === controller) resetSimulation('统计未更新','无法确认当前进度。已隐藏旧值，稍后自动重试。');
+      }
     } catch {
       if (active === controller) {
+        resetSimulation('未连接','无法确认当前进度。已隐藏旧值，稍后自动重试。');
         for (const name of Object.keys(names)) el(name).setAttribute('aria-pressed','false');
         text('notice',changing ? '未确认切换结果，请等待刷新后核对。' : '');
         render('warning','未连接','暂时无法刷新','当前进度未知。旧数字已隐藏，稍后将自动重试。');
@@ -316,11 +422,12 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
       if (active === controller) {
         active = null;
         lock(false);
-        if (!denied && !document.hidden) timer = setTimeout(() => refresh(),5000);
+        if (!denied && !document.hidden) timer = setTimeout(() => refresh(),2000);
       }
     }
   }
   if (local) {
+    resetSimulation('离线预览','请在桌面端开启网页访问，使用完整链接查看统计。');
     idle();
     text('delivery','离线预览');
     button.hidden = true;
@@ -377,6 +484,7 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
     active = null;
     controller?.abort();
     if (!denied) {
+      resetSimulation('等待刷新','正在确认桌面端的模拟状态。');
       render('muted','等待刷新','正在确认会话状态','');
       text('delivery','等待桌面响应');
     }

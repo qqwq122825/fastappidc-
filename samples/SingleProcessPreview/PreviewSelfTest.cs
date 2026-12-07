@@ -94,6 +94,29 @@ internal static class PreviewSelfTest
                     if (!Matches(await SendAsync(client, read, key), mode)) return step;
                     step++;
                 }
+                step = 43;
+                var stats = origin + "/simulation";
+                if (!Denied((await SendAsync(client, stats)).Status) ||
+                    !Denied((await SendAsync(client, stats, badKey)).Status)) return step;
+                step = 44;
+                if ((await SendAsync(client, stats, key, Sample, origin)).Status != 404) return step;
+                var numbers = new VirtualSimulation(3, 1, 1000, 1, 7);
+                numbers.Advance(60000, 100);
+                SimulationView.Publish(numbers, "已完成");
+                step = 45;
+                var summary = await SendAsync(client, stats, key);
+                if (summary.Status != 200 || !page.Body.Contains("./simulation", StringComparison.Ordinal)) return step;
+                using (var body = JsonDocument.Parse(summary.Body))
+                {
+                    var view = body.RootElement;
+                    if (view.EnumerateObject().Count() != 22 || view.GetProperty("completed").GetInt32() != 3 ||
+                        view.GetProperty("retries").GetInt32() != 3 || view.GetProperty("timeoutEvents").GetInt32() != 6 ||
+                        view.GetProperty("timedOut").GetInt32() != 3 || view.GetProperty("active").GetInt32() != 0) return step;
+                }
+                step = 46;
+                SimulationView.Clear();
+                using (var cleared = JsonDocument.Parse((await SendAsync(client, stats, key)).Body))
+                    if (cleared.RootElement.GetProperty("total").GetInt32() != 0) return step;
                 step = 37; // clean shutdown of first listener
             }
 
