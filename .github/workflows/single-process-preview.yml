@@ -1,0 +1,42 @@
+name: Single-process UI preview
+on:
+  push:
+    branches: [feature/single-process-ui]
+    paths:
+      - 'samples/SingleProcessPreview/**'
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            samples/SingleProcessPreview
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build the independent preview only
+        shell: pwsh
+        run: |
+          dotnet publish samples/SingleProcessPreview/SingleProcessPreview.csproj -c Release -r win-x64 --self-contained true -o dist
+          if ($LASTEXITCODE -ne 0) { throw "Publish failed" }
+          $files = @(Get-ChildItem dist -File -Recurse)
+          if ($files.Count -ne 1 -or $files[0].Name -ne 'SingleProcessPreview.exe') { throw "Expected exactly one EXE" }
+      - name: Exercise the packaged EXE on loopback
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path dist/SingleProcessPreview.exe).Path
+          $p = Start-Process -FilePath $exe -ArgumentList '--self-test' -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Self-test timeout" }
+          if ($p.ExitCode -ne 0) { throw "Self-test failed ($($p.ExitCode))" }
+          (Get-FileHash -Algorithm SHA256 $exe).Hash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SingleProcessPreview-win-x64
+          path: dist/SingleProcessPreview.exe
+          if-no-files-found: error
+          retention-days: 7
