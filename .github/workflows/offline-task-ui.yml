@@ -3,6 +3,7 @@ on:
   push:
     branches: [feature/offline-task-ui-contracts]
     paths:
+      - '.github/workflows/offline-task-ui.yml'
       - 'samples/OfflineTaskUi/**'
       - 'samples/SingleProcessPreview/**'
       - 'src/Node.Contracts/**'
@@ -41,7 +42,7 @@ jobs:
       - name: Compile and run on Windows with a suspended WinForms message pump
         shell: pwsh
         run: |
-          dotnet publish tests/OfflineTaskUi.Tests/OfflineTaskUi.Tests.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugSymbols=false -p:DebugType=None -o test-dist
+          dotnet publish tests/OfflineTaskUi.Tests/OfflineTaskUi.Tests.csproj -c Release -r win-x64 --self-contained true -p:Version=0.8.0 -p:PublishSingleFile=true -p:DebugSymbols=false -p:DebugType=None -o test-dist
           if ($LASTEXITCODE -ne 0) { throw "Test project build failed" }
           $exe = (Resolve-Path test-dist/OfflineTaskUi.Tests.exe).Path
           & $exe | Tee-Object -FilePath validation.txt
@@ -68,7 +69,8 @@ jobs:
             validation.txt
             SHA256SUMS.txt
   release:
-    if: github.event.head_commit.message == 'release(ui): offline-task-ui-0.8.0'
+    if: >-
+      github.event.head_commit.message == 'release(ui): offline-task-ui-0.8.0'
     needs: check
     runs-on: windows-2022
     permissions:
