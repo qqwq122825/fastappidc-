@@ -35,6 +35,7 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Self-test failed ($($p.ExitCode))" }
           $summary = Get-Content -Raw dist/benchmark.txt
           if ($summary -notmatch 'virtual_completed=10000000 ') { throw 'Missing full-size run' }
+          if ($summary -notmatch 'sqlite_rows=10000000 sqlite_unique=10000000 sqlite_state=1') { throw 'Missing verified database' }
           Write-Output $summary
           (Get-FileHash -Algorithm SHA256 $exe).Hash
       - uses: actions/upload-artifact@v4
@@ -70,9 +71,10 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
           "$hash  SingleProcessPreview.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
           $notes = @"
-          下载 SingleProcessPreview.exe，Windows x64 单进程离线模拟器。点「千万行预设」和「生成样例」，再拖入生成的 TXT，点「开始模拟」后才会读取文件。
-          主页使用匿名虚拟序号，模拟并发、随机等待、超时与重试。样例只含匿名连续序号，千万行约 124 MiB。采用内存预算预读，按分类分别缓存最近 100 条。benchmark.txt 为自动测试数据。
-          「本地 TXT 模拟」仅接受 demo001----mock001 格式的合成数据。所有设备、IP、握手和结果均为离线标签或模拟数值，不联网验证。网页默认关闭，仅分享匿名汇总和示例视图。
+          Windows x64 单进程离线模拟。下载 SingleProcessPreview.exe，无需另装 .NET。
+          主页拖入 UTF-8 演示 TXT，每行如 demo001----mock001，点「开始模拟」才解析。千万行可先点「千万行预设」，再拖入样例。也可点「生成样例」生成匿名序号文件。
+          八类结果沿用 .28 的分类，每类缓存 100 条。所有已完成行的匿名序号、分类、重试数和模拟耗时写入独立 SQLite。文件保存在 %LOCALAPPDATA%/SingleProcessPreview/results，清空界面保留数据库。
+          不支持真实凭据或在线校验。设备、IP、公共头和连接结果仅为虚拟标签与动画。网页默认关闭，可选分享匿名汇总和示例视图。benchmark.txt 包含全量测试实测结果。
           SHA-256: $hash
           "@
           gh release create single-preview-0.4.0 $exe dist/SHA256SUMS.txt dist/benchmark.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "单进程本地模拟 0.4.0 · Windows x64" --notes "$notes"
