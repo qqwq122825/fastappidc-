@@ -102,14 +102,19 @@ internal static class PreviewSelfTest
                 if ((await SendAsync(client, stats, key, Sample, origin)).Status != 404) return step;
                 var numbers = new VirtualSimulation(3, 1, 1000, 1, 7);
                 numbers.Advance(60000, 100);
-                SimulationView.Publish(numbers, "已完成");
+                try { SimulationView.Capture(numbers, "模拟中", 2, 2000); return step; }
+                catch (InvalidDataException) { }
+                var verified = SimulationView.Capture(numbers, "已完成", 3, 2000);
+                SimulationView.Failed(verified);
+                if (SimulationView.Current is not { Status: "写入中断", Completed: 3, TimedOut: 3, Active: 0 }) return step;
+                SimulationView.Publish(verified);
                 step = 45;
                 var summary = await SendAsync(client, stats, key);
                 if (summary.Status != 200 || !page.Body.Contains("./simulation", StringComparison.Ordinal)) return step;
                 using (var body = JsonDocument.Parse(summary.Body))
                 {
                     var view = body.RootElement;
-                    if (view.EnumerateObject().Count() != 22 || view.GetProperty("completed").GetInt32() != 3 ||
+                    if (view.GetProperty("rate").GetDouble() != 1.5 || view.EnumerateObject().Count() != 22 || view.GetProperty("completed").GetInt32() != 3 ||
                         view.GetProperty("retries").GetInt32() != 3 || view.GetProperty("timeoutEvents").GetInt32() != 6 ||
                         view.GetProperty("timedOut").GetInt32() != 3 || view.GetProperty("active").GetInt32() != 0) return step;
                 }

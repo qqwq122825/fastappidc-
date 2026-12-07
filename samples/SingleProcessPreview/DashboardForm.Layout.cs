@@ -142,7 +142,7 @@ internal sealed partial class DashboardForm : Form
         counters.RowCount = 3;
         counters.RowStyles.Clear();
         for (int i = 0; i < 3; i++) counters.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 3));
-        string[] titles = ["总数", "完成", "剩余", "速度", "密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"];
+        string[] titles = ["总数", "完成", "剩余", "落盘速度（条/秒）", "密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"];
         for (int i = 0; i < titles.Length; i++)
         {
             var pair = Stack(24, 0);

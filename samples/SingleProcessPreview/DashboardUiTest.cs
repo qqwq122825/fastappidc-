@@ -221,7 +221,8 @@ internal static class DashboardUiTest
                 result = 270;
                 form.SelectSample(path);
                 int thread = Environment.CurrentManagedThreadId;
-                int heartbeats = 0, lastCount = 0;
+                int heartbeats = 0, lastCount = 0, observedUpdates = 0;
+                SimulationView? lastRunView = null;
                 long lastBeat = 0, maxGap = 0;
                 var elapsed = Stopwatch.StartNew();
                 start.PerformClick();
@@ -238,10 +239,16 @@ internal static class DashboardUiTest
                     var tick = SimulationView.Current;
                     if (tick.Completed < lastCount || tick.Completed > FullSize || !stop.Enabled) return;
                     lastCount = tick.Completed;
+                    if (tick.Status == "模拟中" && !ReferenceEquals(tick, lastRunView))
+                    {
+                        lastRunView = tick;
+                        observedUpdates++;
+                    }
                 }
                 elapsed.Stop();
                 result = 271;
-                if (heartbeats < 3 || maxGap > 8500 || stop.Enabled ||
+                if (heartbeats < 3 || observedUpdates < 1 || observedUpdates > 1 + elapsed.ElapsedMilliseconds / 1000 ||
+                    maxGap > 8500 || stop.Enabled ||
                     SimulationView.Current is not { Total: FullSize, Completed: FullSize, Remaining: 0,
                         Active: 0, Concurrency: 256 } || grid.Rows.Count != 100) return;
 
@@ -274,7 +281,7 @@ internal static class DashboardUiTest
                 result = 275;
                 temp.Delete(true);
                 temp = null;
-                Summary = FormattableString.Invariant($"synthetic_gui_rows={done.Completed} gui_input_bytes={inputBytes} gui_wall_ms={elapsed.ElapsedMilliseconds} gui_heartbeat_count={heartbeats} gui_max_heartbeat_gap_ms={maxGap} gui_categories={outcomes.Length} gui_rows_per_category=100")
+                Summary = FormattableString.Invariant($"synthetic_gui_rows={done.Completed} gui_input_bytes={inputBytes} gui_wall_ms={elapsed.ElapsedMilliseconds} gui_progress_snapshots={observedUpdates} gui_heartbeat_count={heartbeats} gui_max_heartbeat_gap_ms={maxGap} gui_categories={outcomes.Length} gui_rows_per_category=100")
                     + FormattableString.Invariant($" sqlite_categories_match=8 sqlite_rows={persisted.Count} sqlite_unique={persisted.DistinctNumbers} sqlite_state={persisted.State} sqlite_bytes={databaseBytes}");
                 result = 0;
             }

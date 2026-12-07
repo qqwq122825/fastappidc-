@@ -13,12 +13,18 @@ internal sealed record SimulationView(
     private static SimulationView current = Empty;
     internal static SimulationView Current => Volatile.Read(ref current);
     internal static void Parsing() => Volatile.Write(ref current, Empty with { Status = "解析中" });
-    internal static void Failed() => Volatile.Write(ref current, Empty with { Status = "写入中断" });
+    internal static void Failed(SimulationView confirmed) => Publish(confirmed with
+        { Status = "写入中断", Active = 0, Preparing = 0, Headers = 0, Waiting = 0, Backoff = 0, Rate = 0 });
     internal static void Clear() => Volatile.Write(ref current, Empty);
 
-    internal static void Publish(VirtualSimulation run, string state) =>
-        Volatile.Write(ref current, new SimulationView(state, run.Total, run.Completed, run.Remaining,
-            run.NowMs > 0 ? run.Completed * 1000d / run.NowMs : 0, run.Correct, run.Incorrect, run.Inactive,
+    internal static void Publish(SimulationView snapshot) => Volatile.Write(ref current, snapshot);
+
+    internal static SimulationView Capture(VirtualSimulation run, string status, long committed, long activeMs)
+    {
+        if (committed != run.Completed) throw new InvalidDataException("已提交数与完成数不符。");
+        return new SimulationView(status, run.Total, (int)committed, run.Remaining,
+            activeMs > 0 ? committed * 1000d / activeMs : 0, run.Correct, run.Incorrect, run.Inactive,
             run.Locked, run.TwoFactor, run.Missing, run.TimedOut, run.Other, run.Active, run.Concurrency,
-            run.Preparing, run.Headers, run.Waiting, run.Backoff, run.Retries, run.TimeoutEvents, run.NowMs));
+            run.Preparing, run.Headers, run.Waiting, run.Backoff, run.Retries, run.TimeoutEvents, run.NowMs);
+    }
 }

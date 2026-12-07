@@ -5,6 +5,9 @@ namespace SingleProcessPreview;
 
 internal sealed partial class DashboardForm
 {
+    private const int RefreshIntervalMs = 1_000;
+    private int previewCount = -1;
+    private VirtualSimulation? previewSource;
     private static readonly int[] Factors = [1, 100, 10_000, 100_000, 0];
     private readonly Queue<string> finished = new();
     private readonly SimulatedResult[][] pages = Enumerable.Range(0, 9)
@@ -15,6 +18,7 @@ internal sealed partial class DashboardForm
     private CancellationTokenSource? disk;
     private bool simulating, paused, stopping, exitPending, disposed;
     private bool Busy => simulating || disk is not null;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal string ResultDirectory { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SingleProcessPreview", "results");
     internal string? LastDatabase { get; private set; }
@@ -139,16 +143,23 @@ internal sealed partial class DashboardForm
         simulating = true;
         filter.SelectedIndex = 0;
         Buttons();
-        info.Text = "每次等待 3–5 个虚拟秒。速度按虚拟时间计算，结果仅为模拟。";
+        info.Text = "每次等待 3–5 个虚拟秒。速度按真实落盘行数和实际运行时间计算。";
         var clock = new Stopwatch();
         var paint = Stopwatch.StartNew();
         SimulationStore? store = null;
+        var confirmed = SimulationView.Capture(model, "模拟中", 0, 0);
+        void ShowState(string status)
+        {
+            confirmed = SimulationView.Capture(model, status, store?.Committed ?? 0, clock.ElapsedMilliseconds);
+            SimulationView.Publish(confirmed);
+            Render(model);
+            paint.Restart();
+        }
         LastDatabase = null;
         PreviewLog.App.Record(PreviewEvent.SimulationStarted, model.Total);
         try
         {
-            SimulationView.Publish(model, "模拟中");
-            Render(model);
+            ShowState("模拟中");
             string root = ResultDirectory;
             store = await Task.Run(() => new SimulationStore(root, model.Total));
             LastDatabase = store.FilePath;
@@ -159,13 +170,11 @@ internal sealed partial class DashboardForm
                 if (paused)
                 {
                     clock.Stop();
-                    SimulationView.Publish(model, "已暂停");
-                    Render(model);
+                    ShowState("已暂停");
                     while (paused && !stopping) await Task.Delay(35);
                     if (stopping) break;
                     clock.Start();
-                    SimulationView.Publish(model, "模拟中");
-                    Render(model);
+                    ShowState("模拟中");
                 }
                 long until = factor == 0 ? 1_000_000_000_000L : clock.ElapsedMilliseconds * factor;
                 await Task.Run(() =>
@@ -173,13 +182,11 @@ internal sealed partial class DashboardForm
                     int count = model.AdvanceBatch(until, 100_000, batch);
                     if (count > 0) store.Append(batch, count);
                 });
+                // Retain the last committed totals even between visible UI updates.
+                if (store.Committed != confirmed.Completed)
+                    confirmed = SimulationView.Capture(model, "模拟中", store.Committed, clock.ElapsedMilliseconds);
                 if (stopping || paused || model.Finished) continue;
-                if (paint.ElapsedMilliseconds >= 180)
-                {
-                    SimulationView.Publish(model, "模拟中");
-                    Render(model);
-                    paint.Restart();
-                }
+                if (paint.ElapsedMilliseconds >= RefreshIntervalMs) ShowState("模拟中");
                 if (factor != 0) await Task.Delay(40);
                 else await Task.Yield();
             }
@@ -188,8 +195,7 @@ internal sealed partial class DashboardForm
             if (store.Committed != model.Completed) throw new InvalidDataException();
             await Task.Run(() => store.Finish(model.Finished));
             clock.Stop();
-            SimulationView.Publish(model, message);
-            Render(model);
+            ShowState(message);
             if (finished.Count == 10) finished.Dequeue();
             finished.Enqueue($"{DateTime.Now:HH:mm:ss}  {message}    {model.Completed:N0} / {model.Total:N0}    {Path.GetFileName(store.FilePath)}");
             PreviewLog.App.Record(model.Finished ? PreviewEvent.Completed : PreviewEvent.Stopped, model.Total, model.Completed);
@@ -200,7 +206,7 @@ internal sealed partial class DashboardForm
         {
             int safe = (int)(store?.Committed ?? 0);
             model.Stop();
-            SimulationView.Failed();
+            SimulationView.Failed(confirmed);
             Render(null);
             PreviewLog.App.Record(PreviewEvent.SimulationError, model.Total, safe, ex);
             info.Text = "模拟已中断，未确认的结果不计入完成。请检查磁盘空间和权限。";
@@ -267,11 +273,17 @@ internal sealed partial class DashboardForm
             $"匿名模拟  ·  {s.Status}  ·  {ratio:P2}  ·  SQLite 已提交 {s.Completed:N0} 行  ·  虚拟用时 {Duration(s.ElapsedMs)}";
         stages.Text = $"模拟并发 {s.Active}/{s.Concurrency}    设备准备 {s.Preparing}    领取公共头 {s.Headers}    等待返回 {s.Waiting}    等待重试 {s.Backoff}";
         string eta = s.Rate > 0 && s.Status == "模拟中" ? Duration((long)(s.Remaining / s.Rate * 1000)) : "—";
-        tail.Text = $"累计重试 {s.Retries:N0} 次    超时事件 {s.TimeoutEvents:N0} 次    最终超时 {s.TimedOut:N0} 行    预计剩余（虚拟） {eta}";
+        tail.Text = $"累计重试 {s.Retries:N0} 次    超时事件 {s.TimeoutEvents:N0} 次    最终超时 {s.TimedOut:N0} 行    预计剩余（实际） {eta}";
         resources.Text = model is null ? "设备和 IP 仅为演示标签，不连接外部服务。" :
             $"演示设备标签    预置 {model.FixtureLabels}    新建 {model.GeneratedLabels:N0}    退役 {model.RetiredLabels:N0}    ·    IP 和设备均为虚拟标签";
-        for (int i = 0; i < pages.Length; i++) pages[i] = model?.Recent(i) ?? [];
-        ShowPage();
+        // Outcome previews only change on a committed completion or a new run.
+        if (previewSource != model || previewCount != s.Completed)
+        {
+            for (int i = 0; i < pages.Length; i++) pages[i] = model?.Recent(i) ?? [];
+            previewSource = model;
+            previewCount = s.Completed;
+            ShowPage();
+        }
     }
 
     private void ShowPage()
