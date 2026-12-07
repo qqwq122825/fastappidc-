@@ -7,6 +7,9 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Node.Tests/Node.Tests.csproj" />
+    <Project Path="tests/ClaimedHeaders.Tests/ClaimedHeaders.Tests.csproj" />
+    <Project Path="tests/RuntimePolicy.Tests/RuntimePolicy.Tests.csproj" />
+    <Project Path="tests/PreparationPolicy.Tests/PreparationPolicy.Tests.csproj" />
   </Folder>
   <Project Path="tests/Tools.Tests/Tools.Tests.csproj" />
   <Project Path="tests/Diagnostics.Tests/Diagnostics.Tests.csproj" />

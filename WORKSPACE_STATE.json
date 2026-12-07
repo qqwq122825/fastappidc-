@@ -1,25 +1,24 @@
 {
-  "active_object": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/MODIFIED_FILE",
+  "active_object": "/Users/xxx/Documents/并发c#/fastappidc-",
   "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
   "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
-  "current_task": "v18统一可重试错误：换入口保留可用公共头和本线程设备，按界面重试上限结束",
-  "last_confirmed_result": "v18通过230项回归（旧换设备队列预期按新规则更新）、48组统一重试矩阵、14组头/设备/检查点边界、锁13组、46项核心审计；EXE65,690,405B内部压缩401成员，ZIP59,983,207B；2只是测试例子，重试N最多N+1轮",
-  "next_executable_action": "正常停止旧任务并等最终保存，关闭旧进程，备份保留data后替换v18；Windows实机新采样验收；当前进程未替换",
+  "current_task": "V22_SIMPLE_RUNTIME_POLICY_MAIN_MERGE",
+  "last_confirmed_result": "v22 source: main tests230/230; claimed-header10/10; runtime-policy6/6; preparation/sticky-device9/9 passed with local synthetic fixtures. Canonical merge verified by Git ancestry and exact source hash in external verification ledger.",
+  "next_executable_action": "Read V22_BUSINESS_MODEL_AND_REVIEW.txt against canonical main; continue independent business-flow review. Deploy only after explicit user request.",
   "input_paths": [
-    "src",
-    "tests",
-    "tools",
-    "Directory.Build.props"
+    "/Users/xxx/Documents/并发c#/fastappidc-/src",
+    "/Users/xxx/Documents/并发c#/fastappidc-/tests",
+    "/Users/xxx/Documents/并发c#/fastappidc-/V22_BUSINESS_MODEL_AND_REVIEW.txt"
   ],
-  "acceptance_event": "v18内部压缩EXE/ZIP通过PE/全成员解压SHA/CRC，原始和v17独立回滚、补丁精确重建及五类EC同配置行为复核",
+  "acceptance_event": "Local main contains original main, v20/v21 and v22 history; source manifests match reviewed copy; baseline rollback hashes match; existing packages unchanged.",
   "runtime_activation": "not activated: cross-published only; running Windows task/data not replaced",
   "modified_exe_sha256": "28d5c011fb16776f1b9a63937b0633f49d2554563069ee33f8d625026e8f984d",
-  "roles": {
-    "MODIFIED_FILE": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/MODIFIED_FILE",
-    "DIFF_FILE": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/DIFF_FILE.patch",
-    "VERIFICATION": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/VERIFICATION.txt",
-    "ROLLBACK": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/ROLLBACK.sh"
-  },
+  "roles": [
+    "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/result-flush-v20-sticky503-vp35_n8r/MODIFIED_FILE",
+    "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/result-flush-v20-sticky503-vp35_n8r/DIFF_FILE.patch",
+    "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/result-flush-v20-sticky503-vp35_n8r/VERIFICATION.txt",
+    "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/result-flush-v20-sticky503-vp35_n8r/ROLLBACK.sh"
+  ],
   "http_prompt_contract": {
     "baseline": {
       "native": true,
@@ -947,5 +946,8 @@
       "checkpoint acknowledgements and ordered commit"
     ],
     "windowsRuntimeVerified": false
-  }
+  },
+  "windows_runtime_accepted": false,
+  "new_package_published": false,
+  "legacy_fields_below_are_historical": true
 }

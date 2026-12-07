@@ -60,7 +60,7 @@ await using(var route=new SocksFixture())
 {
  var path=Path.Combine(root,"proxy-faults-"+http503+".txt");File.WriteAllLines(path,Enumerable.Range(1,3).Select(i=>$"fixture{i}----mock"));
  var verifier=new ProxyFaultVerifier(http503);using var workspace=new DataFileWorkspace(Path.Combine(root,"proxy-workspace-"+http503),deviceRegistrar:new FixedRegistrar(),accountVerifier:verifier);
- var ready=workspace.StartLocal("self",path,true);var job=workspace.StartSimulation("self",ready.Id,new(){Concurrency=1,UseDevicePool=true,DeviceMaxUses=100,DeviceCooldownSeconds=0,UseProxyFlow=true,ProxyRetryCount=0,ProxyTimeoutSeconds=1,ProxyTtlSeconds=60,DeferredTimeoutLimit=0,DelayMs=1,ValidateRowFormat=false},[new(){Address=route.Address,ProxyKind=Node.Contracts.ProxyKind.Socks5}]);
+ var ready=workspace.StartLocal("self",path,true);var job=workspace.StartSimulation("self",ready.Id,new(){Concurrency=1,UseDevicePool=true,DeviceMaxUses=100,DeviceCooldownSeconds=0,UseProxyFlow=true,PublicHeadersThroughProxy=true,ProxyRetryCount=0,ProxyTimeoutSeconds=1,ProxyTtlSeconds=60,DeferredTimeoutLimit=0,DelayMs=1,ValidateRowFormat=false},[new(){Address=route.Address,ProxyKind=Node.Contracts.ProxyKind.Socks5}]);
  var watch=Stopwatch.StartNew();while(workspace.Get("self",job.Id).State=="Running"){if(watch.Elapsed>TimeSpan.FromSeconds(12))throw new TimeoutException("proxy scoring");await Task.Delay(20);}
  var final=workspace.Get("self",job.Id);
  Check(http503?"business_503_does_not_retire_proxy":"init_proxy_tunnel_failures_feed_shared_pool_score_and_retire_at_three",final.RowsCommitted==3&&final.ProxyPoolEvicted==(http503?0:1)&&verifier.Devices.Distinct().Count()==1,new{final.RowsCommitted,final.ProxyPoolEvicted,final.DeviceUsesStarted,deviceIds=verifier.Devices.Distinct().Count()});
@@ -72,7 +72,7 @@ await using(var b=new SocksFixture())
  var path=Path.Combine(root,"preparation.txt");File.WriteAllText(path,"fixture----mock");
  var verifier=new PrepareFaultVerifier();using var workspace=new DataFileWorkspace(Path.Combine(root,"prepare-workspace"),deviceRegistrar:new FixedRegistrar(),accountVerifier:verifier);
  var ready=workspace.StartLocal("self",path,true);
- var job=workspace.StartSimulation("self",ready.Id,new(){Concurrency=1,UseDevicePool=true,DeviceMaxUses=100,DeviceCooldownSeconds=0,UseProxyFlow=true,ProxyRetryCount=0,ProxyTimeoutSeconds=1,ProxyTtlSeconds=60,DeferredTimeoutLimit=0,DelayMs=1,ValidateRowFormat=false},[new(){Address=a.Address,ProxyKind=Node.Contracts.ProxyKind.Socks5},new(){Address=b.Address,ProxyKind=Node.Contracts.ProxyKind.Socks5}]);
+ var job=workspace.StartSimulation("self",ready.Id,new(){Concurrency=1,UseDevicePool=true,DeviceMaxUses=100,DeviceCooldownSeconds=0,UseProxyFlow=true,PublicHeadersThroughProxy=true,ProxyRetryCount=0,ProxyTimeoutSeconds=1,ProxyTtlSeconds=60,DeferredTimeoutLimit=0,DelayMs=1,ValidateRowFormat=false},[new(){Address=a.Address,ProxyKind=Node.Contracts.ProxyKind.Socks5},new(){Address=b.Address,ProxyKind=Node.Contracts.ProxyKind.Socks5}]);
  var claimedDuringPreparation=false;var watch=Stopwatch.StartNew();
  while(workspace.Get("self",job.Id).State=="Running")
  {

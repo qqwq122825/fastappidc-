@@ -43,7 +43,7 @@ internal sealed class SqliteResultStore : IDisposable
     {
         pendingWrites=true;
         evidence=DataFileWorkspace.FilterTimeoutRawReason(evidence,result,debug)??new();
-        var retainReason=debug||result is "Other" or "Timeout"||evidence.SoftwareError is not null;
+        var retainReason=debug||result is "Other" or "Timeout"||evidence.SoftwareError is not null||evidence.BusinessCode=="USER_STOPPED_UNVERIFIED";
         if(!retainReason)
         {
             var compact=evidence with{Reason="",TimeoutDetail="",SpdDiagnostic=""};
@@ -68,7 +68,7 @@ internal sealed class SqliteResultStore : IDisposable
     public void UpdateDeferred(long line,AccountCredentials? credentials,string result,VerificationEvidence? evidence,int timeouts,int elapsed,int srp,int used,int limit,int reason,int proxy,int device)
     {
         pendingWrites=true;
-        evidence=DataFileWorkspace.FilterTimeoutRawReason(evidence,result,debug)??new();var retainReason=debug||result is "Other" or "Timeout"||evidence.SoftwareError is not null;
+        evidence=DataFileWorkspace.FilterTimeoutRawReason(evidence,result,debug)??new();var retainReason=debug||result is "Other" or "Timeout"||evidence.SoftwareError is not null||evidence.BusinessCode=="USER_STOPPED_UNVERIFIED";
         evidence=SoftwareDiagnostics.Sanitize(evidence,credentials?.Account??"",credentials?.Password??"");
         var errorOffset=evidence.SoftwareError is {Category:"Fatal"} failure?Log(line,evidence,failure):null;
         var appleRawReason=DataFileWorkspace.AppleRawReason(evidence,result,debug);

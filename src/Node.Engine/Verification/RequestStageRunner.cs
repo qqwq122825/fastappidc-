@@ -18,7 +18,8 @@ public sealed class RequestStageRunner(TimeSpan timeout)
     private readonly AsyncLocal<Context?> context=new();
     public Func<RequestStageObservation,ValueTask>? Observer {get;set;}
     public Action<string,int>? ActivityChanged {get;set;}
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<long,(string Stage,long Started)> activeRequests=new();
+    public Action<long>? Progress {get;set;}
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long,(long Row,string Stage,long Started)> activeRequests=new();
     private long nextRequest,requestsStarted,requestsEnded,requestsFailed,requestsTimedOut,requestsCancelled;
     public Node.Contracts.RequestActivityTotals CaptureRequestTotals()=>new(
         Interlocked.Read(ref requestsStarted),Interlocked.Read(ref requestsEnded),
@@ -32,6 +33,12 @@ public sealed class RequestStageRunner(TimeSpan timeout)
         "设备注册/finishMachineProvisioning" => stage,
         _=>"OtherRequest"
     };
+    public bool HasActiveRequestWithinBudget(long row)
+    {
+        var now=Stopwatch.GetTimestamp();
+        return activeRequests.Values.Any(r=>r.Row==row&&Stopwatch.GetElapsedTime(r.Started,now)<Timeout);
+    }
+    private void NotifyProgress(long row){try{Progress?.Invoke(row);}catch{}}
     public List<Node.Contracts.ActiveRequestSample> CaptureActiveRequests()
     {
         var now=Stopwatch.GetTimestamp();
@@ -67,7 +74,8 @@ public sealed class RequestStageRunner(TimeSpan timeout)
         token.ThrowIfCancellationRequested();using var budget=CancellationTokenSource.CreateLinkedTokenSource(token);budget.CancelAfter(Timeout);
         var timer=Stopwatch.StartNew();var outcome="Success";var detail="请求完成";Exception? failure=null;
         var requestId=Interlocked.Increment(ref nextRequest);
-        activeRequests[requestId]=(stage,Stopwatch.GetTimestamp());
+        var row=context.Value?.Line??0;
+        activeRequests[requestId]=(row,stage,Stopwatch.GetTimestamp());NotifyProgress(row);
         Interlocked.Increment(ref requestsStarted);
         try{ActivityChanged?.Invoke(stage,1);}catch{}
         try{var result=await request(budget.Token);budget.Token.ThrowIfCancellationRequested();return result;}
@@ -76,6 +84,7 @@ public sealed class RequestStageRunner(TimeSpan timeout)
         catch(Exception error){failure=error;outcome=token.IsCancellationRequested?"Cancelled":"Failed";detail=SafeReason(error);throw;}
         finally
         {
+            NotifyProgress(row); // Close the completion/removal race before releasing the active marker.
             activeRequests.TryRemove(requestId,out _);
             if(outcome=="Timeout")Interlocked.Increment(ref requestsTimedOut);
             else if(outcome=="Cancelled")Interlocked.Increment(ref requestsCancelled);

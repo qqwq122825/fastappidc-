@@ -129,7 +129,7 @@ internal static class ProxyArchitectureTests
  static async Task PreparationRetry()
  {
   await using var first=new Socks();await using var second=new Socks();var reg=new Registrar((r,n,t)=>n<=3?Task.FromException(new RequestStageTimeoutException("设备注册/fixture",TimeSpan.FromSeconds(1),new OperationCanceledException())):Task.CompletedTask);var (lab,ready)=await Workspace(reg,new Verifier(),1);
-  using(lab){var options=Options(1) with{UseProxyFlow=true,DebugMode=true,ProxyRetryCount=3};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address}]).Id);Check(result.State=="Completed"&&result.RowsCommitted==1&&reg.Routes.Distinct().Count()==2,"three consecutive preparation failures must switch entry at accountRetry0");Check(result.ProxyPoolEvicted==1&&result.ProxyEntryFailures>=1,"low-IP registration/header score threshold must retire the failed entry");}
+  using(lab){var options=Options(1) with{UseProxyFlow=true,PublicHeadersThroughProxy=true,DebugMode=true,ProxyRetryCount=3};var result=await Done(lab,lab.StartSimulation("self",ready.Id,options,[new(){Address=first.Address},new(){Address=second.Address}]).Id);Check(result.State=="Completed"&&result.RowsCommitted==1&&reg.Routes.Distinct().Count()==2,"three consecutive preparation failures must switch entry at accountRetry0");Check(result.ProxyPoolEvicted==1&&result.ProxyEntryFailures>=1,"low-IP registration/header score threshold must retire the failed entry");}
  }
  static async Task ReplacementHeaderRetry()
  {

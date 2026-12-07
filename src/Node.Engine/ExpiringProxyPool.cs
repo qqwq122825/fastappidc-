@@ -28,9 +28,15 @@ public sealed class ExpiringProxyPool
     private void Trim(long now)
     {
         foreach(var node in entries.Values.Where(e=>e.Expires<=now).ToArray()){ready.Remove(node);entries.Remove(node.Value.Address);expired++;}
-        var restored=false;foreach(var node in entries.Values.Where(e=>e.RetryAfter>0&&e.RetryAfter<=now).ToArray()){node.RetryAfter=0;ready.Add(node);restored=true;}
-        if(restored&&ready.Count>0){state="Ready";error="";}
+        foreach(var node in entries.Values.Where(e=>!e.Retiring&&e.RetryAfter>0&&e.RetryAfter<=now).ToArray()){node.RetryAfter=0;ready.Add(node);}
+        if(state!="Extracting")UpdateAvailability(now);
         foreach(var key in quarantine.Where(p=>p.Value<=now).Select(p=>p.Key).ToArray())quarantine.Remove(key);
+    }
+    private void UpdateAvailability(long now)
+    {
+        if(UsableCount(now)>0){state="Ready";error="";return;}
+        state=entries.Values.Any(e=>!e.Retiring&&e.RetryAfter>now&&e.Expires>now+lead)?"Cooling":"WaitingRefill";
+        error=state=="Cooling"?"入口质量冷却中；等待可分配入口。":"没有新鲜可分配入口，等待补池。";
     }
     public long Timestamp=>clock.GetTimestamp();
     public int RefillFloor=>refillFloor;
@@ -65,8 +71,8 @@ public sealed class ExpiringProxyPool
         {
             Task wait;var retryMilliseconds=0;lock(sync)
             {
-                var now=Timestamp;Trim(now);var node=ready.FirstOrDefault(e=>e.Expires>now+lead&&(string.IsNullOrEmpty(excludeAddress)||!StringComparer.OrdinalIgnoreCase.Equals(e.Value.Address,excludeAddress))&&(excludeAddresses is null||!excludeAddresses.Contains(e.Value.Address)));if(node is not null){ready.Remove(node);node.InUse++;node.Order=++sequence;ready.Add(node);return new Lease(this,node);}
-                var next=entries.Values.Where(e=>e.RetryAfter>now).MinBy(e=>e.RetryAfter);
+                var now=Timestamp;Trim(now);var node=ready.FirstOrDefault(e=>!e.Retiring&&e.RetryAfter<=now&&e.Expires>now+lead&&(string.IsNullOrEmpty(excludeAddress)||!StringComparer.OrdinalIgnoreCase.Equals(e.Value.Address,excludeAddress))&&(excludeAddresses is null||!excludeAddresses.Contains(e.Value.Address)));if(node is not null){ready.Remove(node);node.InUse++;node.Order=++sequence;ready.Add(node);return new Lease(this,node);}
+                var next=entries.Values.Where(e=>!e.Retiring&&e.RetryAfter>now&&e.Expires>now+lead).MinBy(e=>e.RetryAfter);
                 if(next is not null){state="Cooling";error="入口质量重试冷却中；保留IP，稍后重新使用。";retryMilliseconds=(int)Math.Clamp((next.RetryAfter-now)*1000d/clock.TimestampFrequency,1,250);}
                 else{state="WaitingRefill";if(!waitForRefill)throw new IOException("没有有效入口，且未配置补池器。");}
                 wait=changed.Task;

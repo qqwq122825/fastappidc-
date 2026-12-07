@@ -65,7 +65,14 @@ public readonly record struct AccountRecord(string SourcePath, long LineNumber, 
         var utf8=new UTF8Encoding(false,true);return new(utf8.GetString(bytes,skip,separator),utf8.GetString(bytes,skip+separator+delimiter,bytes.Length-skip-separator-delimiter));
     }
 }
-public readonly record struct AccountVerificationRequest(AccountRecord Record, RegisteredDevice? Device, string ProxyAddress, int DelayMs, int Seed, int SuccessPercent,RequestStageRunner? Stages=null);
+public sealed class AccountPreparationStoppedException():OperationCanceledException("用户停止；尚未取得账号业务结论，可重跑此行。");
+public sealed class ProxyLeaseExpiredException():IOException("入口租约已硬过期；尚未发送本次业务请求。");
+public readonly record struct AccountVerificationRequest(AccountRecord Record, RegisteredDevice? Device, string ProxyAddress, int DelayMs, int Seed, int SuccessPercent,RequestStageRunner? Stages=null)
+{
+    public CancellationToken PreparationStop {get;init;}
+    public bool PreparedAdmission {get;init;}
+    public Func<bool>? RouteIsValid {get;init;}
+}
 public sealed record VerificationEvidence(int? HttpStatus=null,string BusinessCode="",string WebReview="未执行",string Reason="",string TimeoutDetail="",bool IsSimulated=false)
 {
     public int? Stage {get;init;}

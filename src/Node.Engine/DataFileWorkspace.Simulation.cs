@@ -101,7 +101,7 @@ public sealed partial class DataFileWorkspace
     }
     internal static string MockDetail(int code) => code switch
     {
-        1 => "代理连接/协商失败（历史记录归超时）", 2 => "代理连接超时", 3 => "空行（已自动跳过）", 4 => "UTF-8错误（归其他）", 5 => "行过长（归其他）", 6 => "格式错误（归其他）", 7 => "随机模拟超时（历史记录）", 8 => "随机模拟其他", 9 => "代理池无可用入口（非超时）", 10 => "SOCKS5协商拒绝（非超时）", 11 => "代理连接失败（非超时）", 12 => "代理读写失败（非超时）", 14=>"代理连接超时（TCP连接）",15=>"代理连接超时（SOCKS5协商）",16=>"验证阶段超时",17=>"结果未回传（工作线程已退出，未获得业务结论，可重跑该行）",18=>"超过单行时限未返回结果（未获得业务结论，可重跑该行）", _ => ""
+        1 => "代理连接/协商失败（历史记录归超时）", 2 => "代理连接超时", 3 => "空行（已自动跳过）", 4 => "UTF-8错误（归其他）", 5 => "行过长（归其他）", 6 => "格式错误（归其他）", 7 => "随机模拟超时（历史记录）", 8 => "随机模拟其他", 9 => "代理池无可用入口（非超时）", 10 => "SOCKS5协商拒绝（非超时）", 11 => "代理连接失败（非超时）", 12 => "代理读写失败（非超时）", 14=>"代理连接超时（TCP连接）",15=>"代理连接超时（SOCKS5协商）",16=>"验证阶段超时",17=>"结果未回传（工作线程已退出，未获得业务结论，可重跑该行）",18=>"超过单行时限未返回结果（未获得业务结论，可重跑该行）",19=>"用户停止／未完成（未取得账号业务结论，可重跑此行）", _ => ""
     };
     private static string SafeTerminalMessage(Exception error)
     {
@@ -307,6 +307,7 @@ public sealed partial class DataFileWorkspace
         // Only claimed rows are tracked. Progress renews the inactivity watchdog;
         // total row age is diagnostic, not a deadline for a still-retrying worker.
         var pendingRows=new System.Collections.Concurrent.ConcurrentDictionary<long,(long ClaimedAt,long ProgressAt)>();
+        long preparationStoppedRows=0;
         void TouchRow(long row)
         {
             if(pendingRows.TryGetValue(row,out var old)&&old.ProgressAt>0)
@@ -320,6 +321,7 @@ public sealed partial class DataFileWorkspace
                 if(pendingRows.TryUpdate(item.Row,(old.ClaimedAt,-1),old))break;
             await output.Writer.WriteAsync(item,cancellation);
         }
+        requestStages.Progress=TouchRow;
         requestStages.Observer=async observed=>
         {
             TouchRow(observed.LineNumber);
@@ -620,7 +622,7 @@ public sealed partial class DataFileWorkspace
         {
             DevicePool.Lease? held=prepared;var deviceCatalogId=0;var workerProxyAddress=workerProxy?.Value.Address??"";var pendingRegistrationTimeout=preparedTimeout;
             var verifierSession=(verifier as IAccountVerifierSessionFactory)?.CreateSession();
-            var accountPreparation=verifier as IAccountVerifierPreparation;
+            var accountPreparation=verifierSession as IAccountVerifierPreparation??verifier as IAccountVerifierPreparation;
             var workerProxyUses=0;var rotateWorkerProxy=false;
             MockLine? claimed=null;
             async Task<string> FreshPreparationProxy(CancellationToken ct)
@@ -680,7 +682,7 @@ public sealed partial class DataFileWorkspace
                     catch(RequestStageTimeoutException error)when(!preparingToken.IsCancellationRequested)
                     {
                         last=error;timeoutCount++;ReportDevicePreparationFailure(error);
-                        var retireRoute=workerProxy is not null&&job.LivePool!.ReportPreparationFailure(workerProxy);
+                        var retireRoute=options.PublicHeadersThroughProxy&&workerProxy is not null&&job.LivePool!.ReportPreparationFailure(workerProxy);
                         if(retireRoute)Interlocked.Increment(ref proxyEntryFailures);
                         if(trace is not null)await trace.Writer.WriteAsync(new(row,attempt+1,DateTimeOffset.UtcNow,"DeviceRegistration",workerProxy?.Value.Address??"","STAGE_TIMEOUT",attempt<options.ProxyRetryCount,Stopwatch.GetElapsedTime(deviceStarted).TotalMilliseconds),CancellationToken.None);
                         if(attempt>=options.ProxyRetryCount)return (last,timeoutCount);
@@ -801,17 +803,18 @@ public sealed partial class DataFileWorkspace
                             break;
                         }
                         catch(OperationCanceledException)when(!token.IsCancellationRequested&&preparationStop.IsCancellationRequested){return;}
-                        catch(Exception error)when(options.KeepPreparingDevices&&!preparingToken.IsCancellationRequested&&PreparationCanRetry(error))
+                        catch(Exception error)when(!preparingToken.IsCancellationRequested&&PreparationCanRetry(error))
                         {
                             var address=workerProxy?.Value.Address??workerProxyAddress;
-                            if(workerProxy is not null)
+                            if(workerProxy is not null&&options.PublicHeadersThroughProxy)
                             {
+                                // Direct device/header preparation is not evidence against the business proxy.
                                 // Header readiness can fail outside EnsureDeviceForRow.
                                 // Score it once in the shared pool before changing entry.
                                 var retireRoute=!healthReported&&job.LivePool!.ReportPreparationFailure(workerProxy);
                                 await RotatePreparationProxyAsync(0,prepareAttempt+1,"DevicePreparationRetry",preparingToken,removePrevious:retireRoute);
                             }
-                            lock(sync)job.View=job.View with{LatestIssue="设备/公共头准备重试中（当前 Worker 自动重试，任务继续）："+RequestStageRunner.SafeReason(error)};
+                            lock(sync)job.View=job.View with{LatestIssue="设备/公共头准备重试中（当前 Worker 自动重试，任务继续）："+(error is RequestStageTimeoutException exactStage?SafeTerminalMessage(exactStage):RequestStageRunner.SafeReason(error))};
                             if(trace is not null)await trace.Writer.WriteAsync(new(0,prepareAttempt+1,DateTimeOffset.UtcNow,"设备准备/退避重试",address,RequestStageRunner.SafeReason(error),true,0){FailureKind=error.GetType().Name,TimeoutSeconds=options.ProxyTimeoutSeconds});
                             // Workers remain fully independent and uncapped, but failed
                             // preparation retries must not form one synchronized wave.
@@ -895,7 +898,11 @@ public sealed partial class DataFileWorkspace
                                         rowDevice=held;if(!retryDevice)Interlocked.Increment(ref job.DeviceUses);
                                     }
                                     stage="AccountVerification";AccountVerificationResult verification;
-                                    var request=new AccountVerificationRequest(new(job.SourcePath,item.Row,item.Offset,item.Length),held?.Device,lease?.Value.Address??"",delay,options.Seed,options.SuccessPercent,requestStages);
+                                    var request=new AccountVerificationRequest(new(job.SourcePath,item.Row,item.Offset,item.Length),held?.Device,lease?.Value.Address??"",delay,options.Seed,options.SuccessPercent,requestStages)
+                                    {
+                                        PreparationStop=job.StopRequested.Token,PreparedAdmission=accountPreparation is not null,
+                                        RouteIsValid=options.UseProxyFlow?()=>lease?.Valid==true:null
+                                    };
                                     using var requestTrace=requestStages.BeginScope(item.Row,attempt+1,attemptProxyAddress);
                                     var verificationStarted=Stopwatch.GetTimestamp();
                                     try{usedWorkerProxy=options.UseProxyFlow;verification=await (verifierSession?.VerifyAsync(request,token)??verifier.VerifyAsync(request,token));item=item with{SrpComputeMicroseconds=checked(item.SrpComputeMicroseconds+verification.SrpComputeMicroseconds)};}
@@ -912,6 +919,13 @@ public sealed partial class DataFileWorkspace
                                             if(job.LivePool!.ReportPreparationFailure(lease))Interlocked.Increment(ref proxyEntryFailures);
                                         }
                                         else if(verification.Evidence?.HttpStatus is >=100)job.LivePool!.ReportPreparationSuccess(lease);
+                                    }
+                                    if(verification.Evidence?.BusinessCode=="PROXY_LEASE_EXPIRED")
+                                    {
+                                        using var routeStop=CancellationTokenSource.CreateLinkedTokenSource(token,job.StopRequested.Token);
+                                        try{await RotatePreparationProxyAsync(item.Row,attempt+1,"HardExpiryBeforeSend",routeStop.Token,removePrevious:false,deferPrevious:false);}
+                                        catch(OperationCanceledException)when(job.StopRequested.IsCancellationRequested&&!token.IsCancellationRequested){throw new AccountPreparationStoppedException();}
+                                        attempt--;continue; // Expiry/preparation is not an account request attempt.
                                     }
                                     var retryable=IsRetryableAccountResult(verification);
                                     if(retryable)
@@ -932,6 +946,7 @@ public sealed partial class DataFileWorkspace
                                     var outcome=Array.IndexOf(Categories,verification.Outcome.ToString());if(outcome<4)throw new InvalidOperationException("Verifier returned invalid outcome.");result=item with{Status=outcome,Reason=(byte)(outcome==11?8:0),Evidence=SoftwareDiagnostics.Final(verification),DeferredRetry=false,LastProxyAddress=attemptProxyAddress};
                                     if(trace is not null)await trace.Writer.WriteAsync(new(item.Row,attempt+1,DateTimeOffset.UtcNow,"MockResult",attemptProxyAddress,Categories[outcome],false,Stopwatch.GetElapsedTime(begin).TotalMilliseconds){DeviceId=held?.Device.Id??"",DeviceModel=held?.Device.Model??"",DeviceOsVersion=held?.Device.OsVersion??""},CancellationToken.None);break;
                                 }
+                                catch(AccountPreparationStoppedException){throw;}
                                 catch(Exception error)when(!token.IsCancellationRequested&&PreparationCanRetry(error))
                                 {
                                     var preparationFailure=stage=="DevicePreparation"||IsDeviceOrPublicHeaderFailure(error);
@@ -962,6 +977,14 @@ public sealed partial class DataFileWorkspace
                     await PublishResultAsync(result,token);claimed=null;
                     if(usedWorkerProxy&&workerProxy is not null&&options.ProxyMaxUses>0&&++workerProxyUses>=options.ProxyMaxUses)rotateWorkerProxy=true;
                 }
+            }
+            catch(AccountPreparationStoppedException)when(claimed is { } unfinished&&job.StopRequested.IsCancellationRequested&&!token.IsCancellationRequested)
+            {
+                // An administrative checkpoint, not an account verdict or a timeout.
+                Interlocked.Increment(ref preparationStoppedRows);
+                await PublishResultAsync(unfinished with{Status=Array.IndexOf(Categories,"Skipped"),Reason=19,
+                    Evidence=new(null,"USER_STOPPED_UNVERIFIED","未执行","用户停止／未完成：未取得账号业务结论，可重跑此行。")},CancellationToken.None);
+                claimed=null;
             }
             catch(Exception error)when(claimed is { } lost&&!token.IsCancellationRequested)
             {
@@ -1132,6 +1155,7 @@ public sealed partial class DataFileWorkspace
                 if(!terminal&&claimed)
                 {
                     if(progress.ProgressAt<0)return false; // produced, still queued for the consumer
+                    if(requestStages.HasActiveRequestWithinBudget(head))return false; // Owned, active request is not a lost row.
                     if(progress.ProgressAt>0&&Stopwatch.GetTimestamp()-progress.ProgressAt<rowDeadlineTicks)return false;
                     // A simultaneous completed stage/queued result wins over expiry.
                     if(!pendingRows.TryUpdate(head,(progress.ClaimedAt,0),progress))return false;
@@ -1380,7 +1404,9 @@ public sealed partial class DataFileWorkspace
             if(!stopped)await RunDeferredRetries(effectiveConcurrency);
             stopped=job.StopRequested.IsCancellationRequested;
             await DrainSidecars();sqlResults?.Flush();evidenceStore?.Flush(true);deviceIndex?.Flush(true);durationIndex?.Flush(true);records.Flush(true); foreach (var stream in categoryStreams) stream.Flush(true);
-            Commit(stopped?"Cancelled":"Completed",stopped?"停止完成：已停止领取新账号，停止前已领取的账号均已完成并入库。":"");
+            Commit(stopped?"Cancelled":"Completed",stopped?(Interlocked.Read(ref preparationStoppedRows)==0
+                ?"停止完成：已停止领取新账号，停止前已领取的账号均已完成并入库。"
+                :"停止完成：不再领取新账号；已返回结果已入库，未取得结论的行明确标为用户停止／未完成，可重跑。") : "");
         }
         catch (Exception error)
         {
