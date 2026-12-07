@@ -86,7 +86,7 @@ jobs:
             SHA256SUMS.txt
   release:
     if: >-
-      github.event.head_commit.message == 'release(ui): offline-task-ui-0.9.0'
+      github.event.head_commit.message == 'release(ui): offline-task-ui-0.9.1'
     needs: check
     runs-on: windows-2022
     permissions:
@@ -100,5 +100,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create offline-task-ui-0.9.0 OfflineTaskUi-kit.zip OfflineTaskUi.Checks.exe validation.txt SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "离线任务 UI 接入包 0.9.0 · Windows x64" --notes "十三种分类、可取消的 PageAsync 和固定原因文案白名单。包含合成数据 results.sqlite v2 与旧 v1 建库脚本，不自动迁移旧库。同步 Page 已移除，接入方需重新编译。Checks.exe 是 Windows 集成自测程序。"
+          gh release create offline-task-ui-0.9.1 OfflineTaskUi-kit.zip OfflineTaskUi.Checks.exe validation.txt SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "离线任务 UI 接入包 0.9.1 · Windows x64" --notes "仅收紧离线 SQLite v2 的凭据空值规则。10、11、12 两列均须 NULL；9、13 及其余分类均须为完整合成账号密码。保留 0.9.0 的 UI 契约、程序集版本、离线护栏和 checkpoint。现有库不会自动修改。"
           if ($LASTEXITCODE -ne 0) { throw "Prerelease failed" }
