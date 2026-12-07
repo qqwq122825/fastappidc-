@@ -17,7 +17,7 @@ public static class TaskWeb
     private static readonly object OwnerKey = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
-        MaxDepth = 4,
+        MaxDepth = 16,
         PropertyNameCaseInsensitive = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };

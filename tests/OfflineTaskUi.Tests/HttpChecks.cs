@@ -38,10 +38,17 @@ internal static class HttpChecks
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
+        builder.Logging.AddSimpleConsole().SetMinimumLevel(LogLevel.Error);
         builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
         await using var app = builder.Build();
         TaskWeb.Map(app, fake, ctx => ctx.Request.Headers["X-Fixture-Session"].ToString() switch
-            { "alpha" => PausedFixture.OwnerA, "beta" => PausedFixture.OwnerB, _ => (Guid?)null });
+            { "alpha" => PausedFixture.OwnerA, "beta" => PausedFixture.OwnerB, _ => (Guid?)null },
+            async (owner, input, ct) =>
+            {
+                using var reader = new StreamReader(input, Encoding.UTF8, leaveOpen: true);
+                if (await reader.ReadToEndAsync(ct) != "demo001----mock002") throw new InvalidDataException();
+                return fake.StartLocal(owner, "synthetic-test-upload.txt", true).Id;
+            });
         await app.StartAsync();
         try
         {
@@ -74,7 +81,13 @@ internal static class HttpChecks
             Program.Check(shared.GetProperty("phase").GetInt32() == (int)TaskPhase.Cancelled &&
                 shared.GetProperty("checkpoint").GetInt64() == 2, "web reads completed desktop task directly");
             var own = PausedFixture.OwnerA;
-            Guid source = fake.StartLocal(own, "synthetic-only.txt", true).Id;
+            using var upload = new HttpRequestMessage(HttpMethod.Post, "/offline/sources");
+            upload.Headers.TryAddWithoutValidation("Origin", address);
+            upload.Headers.TryAddWithoutValidation("X-Fixture-Session", "alpha");
+            upload.Content = new StringContent("demo001----mock002", Encoding.UTF8, "text/plain");
+            using var uploaded = await client.SendAsync(upload);
+            Program.Check(uploaded.StatusCode == HttpStatusCode.Created, "owner-scoped synthetic upload");
+            Guid source = (await Body(uploaded)).GetProperty("sourceId").GetGuid();
             var cmd = new { sourceId = source, options = new SimulationOptions() };
             using (var noOrigin = await Send(HttpMethod.Post, basePath, payload: cmd, sendOrigin: false))
                 Program.Check(noOrigin.StatusCode == HttpStatusCode.Forbidden, "cross-origin mutation denied");

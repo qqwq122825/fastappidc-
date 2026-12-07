@@ -46,6 +46,8 @@ internal static class Program
             start.PerformClick();
             var id = fake.LastRun;
             Check(id != Guid.Empty && fake.Starts == 1 && fake.LastSource != id && stats.Text.Contains("准备中"), "desktop returned while preparing");
+            Check(panel.CurrentTaskId == id && panel.AttachTask(id) && !panel.AttachTask(Guid.NewGuid()) &&
+                panel.CurrentTaskId == id, "attach a known owned task without losing it on a foreign/missing ID");
             fake.ReleasePreparation(PausedFixture.OwnerA, id);
             PumpUntil(() => grid.RowCount == 1 && stats.Text.Contains("待提交 1"), "desktop result refresh");
             Check(Equals(grid.Rows[0].Cells[1].Value, "demo0001") && Equals(grid.Rows[0].Cells[8].Value, "1/4") &&
