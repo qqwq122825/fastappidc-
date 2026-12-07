@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light">
+<title>本次会话 · 会话预览</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{--ink:#183447;--muted:#546d7e;--accent:#087268;--tint:#e4f6ef;--line:#dae5e9;--field:#f3f7f9}
+body{margin:0;min-height:100vh;background:var(--field);font:15px/1.6 system-ui,"Microsoft YaHei UI","PingFang SC",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+body[data-tone="warning"]{--accent:#965018;--tint:#fff2dc}
+body[data-tone="muted"]{--accent:#4c6575;--tint:#edf2f6}
+header{background:#fff;border-bottom:1px solid var(--line)}
+.wrap{max-width:1010px;padding-inline:clamp(18px,5vw,52px);margin-inline:auto}
+.row{display:flex;align-items:center;gap:12px}
+.spread{justify-content:space-between}
+.top{height:74px}
+.brand{font-weight:720;font-size:18px;letter-spacing:-.35px}
+.logo{width:35px;height:35px;flex:none}
+svg{display:block;flex:none}
+.caption,.foot,.time,dt,.subtle{color:var(--muted);font-size:14px}
+.caption{gap:7px}
+main{padding-top:clamp(28px,6.5vh,76px);padding-bottom:36px}
+h1,h2,p,dl,dd{margin:0}
+h1{font-size:clamp(28px,4.8vw,36px);font-weight:720;letter-spacing:-.02em;line-height:1.4}
+.intro{margin-top:7px}
+button{font:inherit;font-weight:600;font-size:14px;color:var(--ink);padding:10px 16px;border:1px solid #c8d7de;background:#fff;border-radius:10px;cursor:pointer;gap:8px!important;white-space:nowrap;box-shadow:0 1px 2px #0d30420a}
+button:hover:enabled{background:#f9fffd;border-color:#54958c}
+button:focus-visible{outline:3px solid #177b70;outline-offset:4px}
+button:disabled{cursor:default;opacity:.63}
+.card{background:#fff;border:1px solid var(--line);border-radius:20px;box-shadow:0 12px 28px -22px #1d3d5438;margin-top:27px;overflow:hidden}
+.content{display:grid;grid-template-columns:minmax(156px,29%) minmax(0,1fr);align-items:center;gap:clamp(20px,4vw,55px);padding:clamp(28px,5vw,54px) clamp(24px,5vw,56px)}
+.ring{position:relative;display:grid;place-items:center;aspect-ratio:1;width:min(100%,215px);margin:auto;color:var(--accent)}
+.ring-bg{position:absolute;inset:0;width:100%;height:100%}
+.center{position:relative;display:flex;align-items:center;justify-content:center;flex-direction:column}
+#percent{font:700 clamp(25px,3.5vw,38px)/1.3 system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+#percentLabel{font-size:13px;color:var(--muted)}
+#picture{width:76px;height:76px}
+#picture.off{display:none}
+.controls{margin-top:20px;padding:24px clamp(20px,4vw,36px)}
+.controls h2{margin:0;font-size:18px}
+.controls .row{flex-wrap:wrap;gap:9px}
+.view-buttons{margin:16px 0 0}
+.view-buttons button[aria-pressed=true],.confirm{background:#086b63;color:#fff;border-color:#086b63}
+.view-buttons button[aria-pressed=true]:enabled:hover,.confirm:enabled:hover{background:#06574f}
+details{border-top:1px solid var(--line);padding-top:16px;margin-top:21px}
+summary{cursor:pointer;font-weight:600;width:fit-content}
+details p{font-size:14px;color:var(--muted);margin-top:10px}
+#importForm{margin-top:14px}
+#importForm button{font-size:13px;padding:8px 13px}
+#notice{margin-top:12px;color:var(--accent);font-size:14px}
+#notice:empty,#fileSummary:empty{display:none}
+@media(max-width:430px){.view-buttons button{flex:1 1 auto;padding-inline:8px;font-size:13px}}
+.pill{display:inline-flex;align-items:center;gap:7px;background:var(--tint);border-radius:30px;color:var(--accent);font-size:13px;font-weight:650;padding:4px 12px}
+.pill:before{content:"";height:7px;width:7px;border-radius:50%;background:currentColor}
+h2{font-size:clamp(22px,3.3vw,29px);letter-spacing:-.03em;line-height:1.4;margin:12px 0 7px;font-weight:690}
+#message{color:var(--muted);max-width:35em}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding-top:23px;border-top:1px solid var(--line);margin-top:26px}
+.metrics>div:not(:first-child){border-left:1px solid var(--line);padding-left:clamp(12px,2vw,26px)}
+dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:tabular-nums;margin-top:5px;overflow-wrap:anywhere}
+#completed{color:var(--accent)}
+.meta{border-top:1px solid var(--line);padding:18px clamp(20px,4vw,36px);background:#fcfdfe;flex-wrap:wrap}
+.time{font-size:13px;gap:8px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+#last{color:var(--ink);font-weight:600}
+#delivery{font-size:13px;color:var(--muted)}
+.foot{font-size:13px;margin-top:22px;gap:9px;align-items:flex-start}
+.foot svg{margin-top:2px}
+@media(max-width:650px){
+ .content{grid-template-columns:1fr;gap:20px;text-align:center;padding:26px 20px}
+ .ring{width:136px}
+ #picture{width:56px;height:56px}
+ .metrics>div:not(:first-child){padding-left:0}
+ #message{margin:auto;font-size:14px}
+ .meta{gap:6px;flex-direction:column;align-items:flex-start}
+ .caption,.subtle,dt{font-size:13px}
+ .brand{font-size:16px;gap:8px}
+ .logo{width:31px;height:31px}
+ .top{height:62px}
+ .card{border-radius:16px;margin-top:18px}
+ .intro{margin-top:4px}
+ button{padding:9px 12px}
+}
+@media(max-width:380px){.intro{max-width:14em}.caption svg{display:none}.brand{font-size:15px}.time{gap:5px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap row spread top">
+    <div class="row brand">
+      <svg class="logo" aria-hidden="true" viewBox="0 0 36 36" fill="none">
+        <rect width="36" height="36" rx="10" fill="#086b63"/>
+        <path d="M8 20.5 18 26l10-5.5M8 16.5l10 5.4 10-5.4" stroke="#96e5d3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="m7 12.8 11-6 11 6-11 6z" fill="#fff"/>
+      </svg>
+      NodeController
+    </div>
+    <div class="row caption">
+      <svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <path d="M2 12q10-15 20 0Q12 27 2 12Z"/><circle cx="12" cy="12" r="3.2"/>
+      </svg>
+      会话预览
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="row spread">
+    <div>
+      <h1>本次会话</h1>
+      <p class="intro subtle">与桌面端同步的文档示例</p>
+    </div>
+    <button type="button" class="row" id="refresh" disabled>
+      <svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20.5 10A8.5 8.5 0 1 0 19 17M21 4v6h-6"/>
+      </svg>
+      刷新
+    </button>
+  </div>
+  <section class="card" aria-labelledby="title">
+    <div class="content">
+      <div class="ring" aria-hidden="true">
+        <svg class="ring-bg" viewBox="0 0 200 200" fill="none">
+          <circle cx="100" cy="100" r="89" fill="var(--tint)" opacity=".45"/>
+          <circle cx="100" cy="100" r="91" stroke="#e9eff2" stroke-width="9"/>
+          <circle id="arc" cx="100" cy="100" r="91" transform="rotate(-90 100 100)" stroke="currentColor" stroke-width="9" pathLength="100" stroke-dasharray="0 100"/>
+        </svg>
+        <div class="center">
+          <svg id="picture" viewBox="0 0 72 72" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+            <path d="M18 20h-3a4 4 0 0 0-4 4v35a4 4 0 0 0 4 4h29a4 4 0 0 0 4-4v-2" opacity=".45"/>
+            <path d="M27 8h19l13 13v26a5 5 0 0 1-5 5H27a5 5 0 0 1-5-5V13a5 5 0 0 1 5-5Z" fill="white"/>
+            <path d="M45 8v11a3 3 0 0 0 3 3h11M31 31h19M31 40h12"/>
+          </svg>
+          <div id="percent" hidden></div>
+          <div id="percentLabel" hidden>已整理</div>
+        </div>
+      </div>
+      <div>
+        <div role="status" aria-live="polite" aria-atomic="true">
+          <span class="pill" id="badge">等待连接</span>
+          <h2 id="title">正在读取本次会话</h2>
+          <p id="message">确认桌面状态后，将在这里显示进度。</p>
+        </div>
+        <dl class="metrics" id="metrics" hidden>
+          <div><dt>文档总数</dt><dd id="total">—</dd></div>
+          <div><dt>已整理</dt><dd id="completed">—</dd></div>
+          <div><dt>剩余</dt><dd id="remaining">—</dd></div>
+        </dl>
+      </div>
+    </div>
+    <div class="meta row spread">
+      <div class="row time">
+        <svg width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <circle cx="12" cy="12" r="9"/><path d="M12 6.5V12l4 2"/>
+        </svg>
+        <span id="timeLabel">上次成功刷新</span>
+        <time id="last">—</time>
+      </div>
+      <span id="delivery">等待桌面响应</span>
+    </div>
+  </section>
+  <section class="card controls" id="controls" aria-labelledby="controlTitle" hidden>
+    <h2 id="controlTitle">切换示例视图</h2>
+    <div class="row view-buttons" id="choices">
+      <button id="idle" type="button" aria-pressed="false" disabled>空闲</button>
+      <button id="sample" type="button" aria-pressed="false" disabled>示例进度</button>
+      <button id="stale" type="button" aria-pressed="false" disabled>状态过期</button>
+    </div>
+    <p id="notice" role="status"></p>
+    <details>
+      <summary>导入示例视图文件</summary>
+      <p>仅接受 128 字节以内的 JSON 文件，内容只能是一个 state 字段。文件在浏览器内检查，确认后仅发送重新生成的视图选项，不传文件原文或文件名。</p>
+      <div id="importForm" class="row">
+        <input id="file" type="file" accept=".json" hidden>
+        <button id="download" type="button">下载样例</button>
+        <button id="choose" type="button">选择 JSON</button>
+        <button id="confirm" type="button" class="confirm" disabled>确认导入</button>
+      </div>
+      <p id="fileSummary" role="status"></p>
+    </details>
+  </section>
+  <p class="foot row">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+      <path d="M12 2 3 6v5c0 5.4 4.5 9 9 11 4.5-2 9-5.6 9-11V6Z"/><path d="m8 11 3 3 5-5"/>
+    </svg>
+    仅同步示例视图。文档内容和历史记录留在桌面端。
+  </p>
+</main>
+<script>
+(() => {
+  'use strict';
+  const el = id => document.getElementById(id);
+  const button = el('refresh');
+  const number = new Intl.NumberFormat('zh-CN');
+  const clock = new Intl.DateTimeFormat('zh-CN', {
+    month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false
+  });
+  const local = location.protocol === 'file:';
+  let key = local ? '' : location.hash.slice(1);
+  if (!local && location.hash) {
+    try { history.replaceState(null,'',location.pathname); }
+    catch { key = ''; }
+  }
+  const names = {idle:'空闲',sample:'示例进度',stale:'状态过期'};
+  let lastGood = null, session = null, timer = null, active = null, denied = false;
+  let pending = null, fileVersion = 0;
+  function lock(locked) {
+    const busy = locked || denied;
+    button.disabled = busy;
+    for (const name of Object.keys(names)) el(name).disabled = busy;
+    el('confirm').disabled = busy || pending === null;
+    el('choose').disabled = busy;
+  }
+  function expire() {
+    denied = true;
+    key = '';
+    lastGood = null;
+    pending = null;
+    fileVersion++;
+    el('controls').hidden = true;
+    lock(true);
+    render('warning','访问已失效','请重新打开桌面提供的完整链接','访问链接仅供本次会话使用。');
+    text('delivery','已暂停刷新');
+  }
+  function text(id,value) {
+    if (el(id).textContent !== value) el(id).textContent = value;
+  }
+  function render(tone,badge,title,message,values=null) {
+    document.body.dataset.tone = tone;
+    text('badge',badge);
+    text('title',title);
+    text('message',message);
+    el('metrics').hidden = values === null;
+    const [total,done] = values || [null,null];
+    const remaining = total !== null && done !== null ? total-done : null;
+    for (const [name,value] of [['total',total],['completed',done],['remaining',remaining]]) {
+      text(name,value === null ? '—' : number.format(value));
+    }
+    const fraction = total > 0 && done !== null ? 100*done/total : null;
+    el('picture').classList.toggle('off',fraction !== null);
+    el('percent').hidden = el('percentLabel').hidden = fraction === null;
+    el('arc').setAttribute('stroke-dasharray',(fraction ?? 0)+' 100');
+    text('percent',fraction === null ? '' : number.format(Math.floor(fraction*10)/10)+'%');
+    text('timeLabel','上次成功刷新');
+    text('last',lastGood ? clock.format(lastGood) : '—');
+    text('delivery','每 5 秒自动刷新');
+  }
+  function idle() {
+    render('normal','空闲','尚未选择文档','桌面端目前没有活动的示例。',[0,0]);
+  }
+  function show(view) {
+    if (!view || typeof view.session !== 'string' || !view.session ||
+        typeof view.updatedAt !== 'string' || !Number.isFinite(Date.parse(view.updatedAt)) ||
+        !['idle','sample','stale','history'].includes(view.state)) throw Error('snapshot');
+    if (session !== view.session) { lastGood = null; session = view.session; }
+    const { total,completed } = view;
+    if (view.state === 'sample' && (
+        ![total,completed].every(n => n === null || (Number.isSafeInteger(n) && n >= 0)) ||
+        (total !== null && completed !== null && completed > total))) throw Error('counts');
+    for (const name of Object.keys(names)) el(name).setAttribute('aria-pressed',String(view.state === name));
+    if (view.state === 'stale') {
+      render('warning','状态已过期','当前进度未知','旧数字已隐藏。请在桌面端确认当前状态。');
+      text('timeLabel','上次确认');
+      text('last',clock.format(new Date(view.updatedAt)));
+      return;
+    }
+    lastGood = new Date();
+    if (view.state === 'idle') idle();
+    if (view.state === 'history') render('muted','只读','历史仅在桌面查看','');
+    if (view.state === 'sample') {
+      render('normal','示例进度','文档整理示例','当前数字来自合成文档，仅供界面预览。',[total,completed]);
+    }
+  }
+  async function refresh(requested=null,imported=false) {
+    if (local || active || denied || document.hidden) return;
+    clearTimeout(timer);
+    const controller = new AbortController();
+    active = controller;
+    lock(true);
+    const changing = Object.hasOwn(names,requested);
+    if (changing) text('notice','正在同步示例视图…');
+    const deadline = setTimeout(() => controller.abort(),4000);
+    try {
+      const headers = {'X-Preview-Key':key};
+      if (changing) headers['Content-Type'] = 'application/json';
+      const response = await fetch(changing ? './view' : './snapshot',{
+        method:changing ? 'POST' : 'GET', headers,credentials:'omit',mode:'same-origin',
+        body:changing ? JSON.stringify({state:requested}) : undefined,
+        cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal
+      });
+      if (active !== controller) return;
+      if ([401,403,410].includes(response.status)) {
+        expire();
+        return;
+      }
+      if (!response.ok) throw Error('unavailable');
+      const view = await response.json();
+      if (active !== controller) return;
+      show(view);
+      if (changing) {
+        text('notice',view.state === requested ? '示例视图已同步。' : '视图已变更，现显示桌面最新状态。');
+        if (imported) {
+          pending = null;
+          text('fileSummary','已导入示例视图。');
+        }
+      }
+    } catch {
+      if (active === controller) {
+        for (const name of Object.keys(names)) el(name).setAttribute('aria-pressed','false');
+        text('notice',changing ? '未确认切换结果，请等待刷新后核对。' : '');
+        render('warning','未连接','暂时无法刷新','当前进度未知。旧数字已隐藏，稍后将自动重试。');
+      }
+    } finally {
+      clearTimeout(deadline);
+      if (active === controller) {
+        active = null;
+        lock(false);
+        if (!denied && !document.hidden) timer = setTimeout(() => refresh(),5000);
+      }
+    }
+  }
+  if (local) {
+    idle();
+    text('delivery','离线预览');
+    button.hidden = true;
+    return;
+  }
+  if (!/^[A-Za-z0-9_-]{43}$/.test(key)) { expire(); return; }
+  el('controls').hidden = false;
+  for (const name of Object.keys(names)) el(name).addEventListener('click',() => refresh(name));
+  el('download').addEventListener('click',() => {
+    const data = new Blob([JSON.stringify({state:'sample'})],{type:'application/json'});
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(data);
+    link.download = 'view-sample.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href),1000);
+  });
+  const input = el('file');
+  el('choose').addEventListener('click',() => {
+    input.value = '';
+    input.click();
+  });
+  input.addEventListener('change',async () => {
+    const version = ++fileVersion;
+    pending = null;
+    el('confirm').disabled = true;
+    const file = input.files[0];
+    if (!file) { text('fileSummary',''); return; }
+    const size = file.size+' 字节';
+    if (!/\.json$/i.test(file.name) || !file.size || file.size > 128) {
+      text('fileSummary',size+' · 请选择 1 至 128 字节的 .json 文件。');
+      return;
+    }
+    try {
+      const data = await file.arrayBuffer();
+      if (version !== fileVersion || denied) return;
+      if (data.byteLength > 128) throw Error('size');
+      const source = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(data);
+      // A strict grammar also rejects duplicate property names and escaped keys.
+      const match = /^[ \t\r\n]*\{[ \t\r\n]*"state"[ \t\r\n]*:[ \t\r\n]*"(idle|sample|stale)"[ \t\r\n]*\}[ \t\r\n]*$/.exec(source);
+      if (!match) throw Error('shape');
+      pending = match[1];
+      text('fileSummary',size+' · 将切换至“'+names[pending]+'”，请确认导入。');
+      el('confirm').disabled = !!active;
+    } catch {
+      if (version === fileVersion) text('fileSummary',size+' · 内容无效。请使用样例格式，值选 idle、sample 或 stale。');
+    } finally {
+      if (version === fileVersion) input.value = '';
+    }
+  });
+  el('confirm').addEventListener('click',() => { if (pending) refresh(pending,true); });
+  function suspend() {
+    clearTimeout(timer);
+    const controller = active;
+    active = null;
+    controller?.abort();
+    if (!denied) {
+      render('muted','等待刷新','正在确认会话状态','');
+      text('delivery','等待桌面响应');
+    }
+  }
+  button.addEventListener('click',() => refresh());
+  document.addEventListener('visibilitychange',() => document.hidden ? suspend() : refresh());
+  window.addEventListener('pagehide',suspend);
+  window.addEventListener('pageshow',() => refresh());
+  refresh();
+})();
+</script>
+</body>
+</html>

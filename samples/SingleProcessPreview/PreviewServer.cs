@@ -1,0 +1,181 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace SingleProcessPreview;
+
+// Deliberately closed schema: the UI has no reference to the production engine, paths or data.
+internal sealed record PreviewSnapshot(string State, int? Completed, int? Total, DateTimeOffset UpdatedAt, string Session);
+
+internal static class PreviewState
+{
+    private static readonly string Session = Convert.ToHexString(RandomNumberGenerator.GetBytes(5));
+    private static PreviewSnapshot current = NewSnapshot("idle");
+    internal static PreviewSnapshot Current => Volatile.Read(ref current);
+
+    private static PreviewSnapshot NewSnapshot(string state) => state switch
+    {
+        "sample" => new(state, 42, 120, DateTimeOffset.UtcNow, Session),
+        "idle" or "history" or "stale" => new(state, null, null, DateTimeOffset.UtcNow, Session),
+        _ => throw new ArgumentOutOfRangeException(nameof(state))
+    };
+
+    internal static void Set(string state) => Interlocked.Exchange(ref current, NewSnapshot(state));
+}
+
+internal sealed class PreviewServer : IAsyncDisposable
+{
+    private readonly WebApplication app;
+    private readonly byte[] secret = Encoding.ASCII.GetBytes(WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32)));
+    private readonly IPAddress address;
+    private readonly byte[] html;
+    private readonly string policy;
+    private int stopping;
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private string origin = "";
+    internal string Link => origin + "/#" + Encoding.ASCII.GetString(secret);
+
+    internal static bool IsPrivateV4(IPAddress ip)
+    {
+        if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
+        var a = ip.GetAddressBytes();
+        return a[0] == 10 || (a[0] == 172 && a[1] >= 16 && a[1] <= 31) || (a[0] == 192 && a[1] == 168);
+    }
+
+    internal static IEnumerable<IPAddress> LocalAddresses() =>
+        NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+            .Select(a => a.Address).Where(IsPrivateV4).Distinct();
+
+    private PreviewServer(IPAddress ip)
+    {
+        address = ip;
+        using var resource = typeof(PreviewServer).Assembly.GetManifestResourceStream("Preview.index.html")
+            ?? throw new InvalidOperationException("Missing embedded page.");
+        using var reader = new StreamReader(resource, Encoding.UTF8);
+        var page = reader.ReadToEnd().Replace("\r\n", "\n").Replace('\r', '\n');
+        html = Encoding.UTF8.GetBytes(page);
+        var start = page.IndexOf("<script>", StringComparison.Ordinal);
+        var end = page.IndexOf("</script>", StringComparison.Ordinal);
+        if (start < 0 || end < start + 8) throw new InvalidOperationException("Missing embedded script.");
+        var hash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(page[(start + 8)..end])));
+        policy = $"default-src 'none'; script-src 'sha256-{hash}'; style-src 'unsafe-inline'; connect-src 'self'; " +
+                 "img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
+            Args = [], ContentRootPath = AppContext.BaseDirectory, EnvironmentName = Environments.Production
+        });
+        builder.Configuration.Sources.Clear();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            options.AddServerHeader = false;
+            options.Limits.MaxRequestBodySize = 128;
+            options.Limits.MaxConcurrentConnections = 24;
+            options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(8);
+            options.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(15);
+            options.Listen(ip, 0, listen => listen.Protocols = HttpProtocols.Http1);
+        });
+        app = builder.Build();
+        app.Run(HandleAsync);
+    }
+
+    internal static async Task<PreviewServer> StartAsync(IPAddress address)
+    {
+        if (!address.Equals(IPAddress.Loopback) && (!IsPrivateV4(address) || !LocalAddresses().Contains(address)))
+            throw new ArgumentException("请选择本机的局域网地址。", nameof(address));
+        var server = new PreviewServer(address);
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            await server.app.StartAsync(deadline.Token).ConfigureAwait(false);
+            var endpoint = new Uri(server.app.Urls.Single());
+            if (!string.Equals(endpoint.Host, address.ToString(), StringComparison.Ordinal) || endpoint.Port <= 0)
+                throw new InvalidOperationException("Unexpected binding.");
+            server.origin = endpoint.GetLeftPart(UriPartial.Authority);
+            return server;
+        }
+        catch
+        {
+            await server.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task HandleAsync(HttpContext context)
+    {
+        var r = context.Request;
+        var response = context.Response;
+        var remote = context.Connection.RemoteIpAddress;
+        response.Headers["Cache-Control"] = "no-store, max-age=0";
+        response.Headers["Referrer-Policy"] = "no-referrer";
+        response.Headers["X-Content-Type-Options"] = "nosniff";
+        response.Headers["Content-Security-Policy"] = policy;
+        response.Headers["X-Frame-Options"] = "DENY";
+        if (Volatile.Read(ref stopping) != 0 || remote is null ||
+            !(IPAddress.IsLoopback(remote) || (IsPrivateV4(address) && IsPrivateV4(remote))) ||
+            !String.Equals("http://" + r.Host.Value, origin, StringComparison.Ordinal) || r.QueryString.HasValue)
+        { response.StatusCode = 403; return; }
+
+        if (r.Path == "/" && HttpMethods.IsGet(r.Method))
+        {
+            response.ContentType = "text/html; charset=utf-8";
+            await response.Body.WriteAsync(html, context.RequestAborted);
+            return;
+        }
+        bool change = r.Path == "/view" && HttpMethods.IsPost(r.Method);
+        if (!change && !(r.Path == "/snapshot" && HttpMethods.IsGet(r.Method)))
+        { response.StatusCode = 404; return; }
+        var supplied = r.Headers["X-Preview-Key"].ToString();
+        if (supplied.Length != secret.Length ||
+            !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(supplied), secret))
+        { response.StatusCode = 401; return; }
+
+        if (change)
+        {
+            if (!string.Equals(r.Headers["Origin"].ToString(), origin, StringComparison.Ordinal))
+            { response.StatusCode = 403; return; }
+            if (!string.Equals(r.ContentType, "application/json", StringComparison.OrdinalIgnoreCase))
+            { response.StatusCode = 415; return; }
+            if (r.ContentLength is null or <= 0 or > 128) { response.StatusCode = 413; return; }
+            var bytes = new byte[(int)r.ContentLength.Value];
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+            budget.CancelAfter(TimeSpan.FromSeconds(4));
+            try
+            {
+                await r.Body.ReadExactlyAsync(bytes, budget.Token);
+                using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 2 });
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 1 ||
+                    !root.TryGetProperty("state", out var data) || data.ValueKind != JsonValueKind.String ||
+                    data.GetString() is not ("idle" or "sample" or "stale"))
+                { response.StatusCode = 400; return; }
+                if (Volatile.Read(ref stopping) != 0) { response.StatusCode = 410; return; }
+                PreviewState.Set(data.GetString()!);
+            }
+            catch (JsonException) { response.StatusCode = 400; return; }
+            catch (OperationCanceledException) { response.StatusCode = 408; return; }
+        }
+        response.ContentType = "application/json; charset=utf-8";
+        await JsonSerializer.SerializeAsync(response.Body, PreviewState.Current, Json, context.RequestAborted);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref stopping, 1) != 0) return;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        try { await app.StopAsync(deadline.Token).ConfigureAwait(false); }
+        finally { await app.DisposeAsync().ConfigureAwait(false); }
+    }
+}

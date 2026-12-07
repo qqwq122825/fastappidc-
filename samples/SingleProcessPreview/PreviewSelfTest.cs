@@ -1,0 +1,167 @@
+using System;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+
+namespace SingleProcessPreview;
+
+// --self-test only. No UI, child process, external network, or persistent test data.
+// The failing check's number is the process exit code. Never print a shared link or key.
+internal static class PreviewSelfTest
+{
+    private const string Sample = "{\"state\":\"sample\"}";
+
+    internal static async Task<int> RunAsync()
+    {
+        int step = 10;
+        try
+        {
+            using var client = new HttpClient(new HttpClientHandler
+            {
+                AllowAutoRedirect = false, UseProxy = false, UseCookies = false
+            }) { Timeout = TimeSpan.FromSeconds(5) };
+
+            string oldKey;
+            // 10-13: start on loopback, validate the link, embedded page, and idle state.
+            await using (var server = await PreviewServer.StartAsync(IPAddress.Loopback))
+            {
+                step = 11;
+                var (origin, key) = ParseLocalLink(server.Link);
+                oldKey = key;
+                step = 12;
+                var page = await SendAsync(client, origin + "/");
+                if (page.Status != 200 || string.IsNullOrWhiteSpace(page.Csp) ||
+                    !page.Body.Contains("本次会话", StringComparison.Ordinal) ||
+                    !page.Body.Contains("./snapshot", StringComparison.Ordinal) ||
+                    page.Body.Contains(key, StringComparison.Ordinal)) return step;
+
+                string read = origin + "/snapshot", write = origin + "/view";
+                step = 13;
+                if (!Matches(await SendAsync(client, read, key), "idle")) return step;
+
+                // 14-20: reads and writes require a header key, writes also require this origin.
+                step = 14;
+                if (!Denied((await SendAsync(client, read)).Status)) return step;
+                step = 15;
+                var badKey = (key[0] == 'A' ? "B" : "A") + key[1..];
+                if (!Denied((await SendAsync(client, read, badKey)).Status)) return step;
+                step = 16;
+                if (!Denied((await SendAsync(client, write, null, Sample, origin)).Status)) return step;
+                step = 17;
+                if (!Denied((await SendAsync(client, write, badKey, Sample, origin)).Status)) return step;
+                step = 18;
+                if (!Denied((await SendAsync(client, write, key, Sample)).Status)) return step;
+                step = 19;
+                if (!Denied((await SendAsync(client, write, key, Sample, "https://invalid.example")).Status)) return step;
+                step = 20;
+                if ((await SendAsync(client, origin + "/unknown", key)).Status != 404) return step;
+
+                // 21-27: reject unsupported media, oversized or malformed bodies and extra fields.
+                step = 21;
+                if ((await SendAsync(client, write, key, Sample, origin, "text/plain")).Status != 415) return step;
+                step = 22;
+                if ((await SendAsync(client, write, key, Sample.PadRight(129), origin)).Status != 413) return step;
+                step = 23;
+                foreach (string invalid in new[] { "", "{", "{\"state\":\"history\"}",
+                             "{\"state\":\"other\"}", "{\"state\":\"sample\",\"extra\":1}" })
+                {
+                    if ((await SendAsync(client, write, key, invalid, origin)).Status is not (400 or 403 or 413))
+                        return step;
+                    step++;
+                }
+
+                // 28-30: rejected writes never change state, history remains desktop-only.
+                step = 28;
+                if (PreviewState.Current.State != "idle") return step;
+                step = 29;
+                PreviewState.Set("history");
+                if (!Matches(await SendAsync(client, read, key), "history")) return step;
+                step = 30;
+                PreviewState.Set("idle");
+                if (!Matches(await SendAsync(client, read, key), "idle")) return step;
+
+                // 31-36: each accepted browser change is visible to the local model and on GET.
+                step = 31;
+                foreach (string mode in new[] { "sample", "stale", "idle" })
+                {
+                    var updated = await SendAsync(client, write, key, JsonSerializer.Serialize(new { state = mode }), origin);
+                    if (!Matches(updated, mode) || PreviewState.Current.State != mode) return step;
+                    step++;
+                    if (!Matches(await SendAsync(client, read, key), mode)) return step;
+                    step++;
+                }
+                step = 37; // clean shutdown of first listener
+            }
+
+            // 38-42: a fresh listener must reject the previous link, even on port reuse.
+            step = 38;
+            await using (var next = await PreviewServer.StartAsync(IPAddress.Loopback))
+            {
+                step = 39;
+                var (origin, key) = ParseLocalLink(next.Link);
+                if (key == oldKey) return step;
+                step = 40;
+                if (!Denied((await SendAsync(client, origin + "/snapshot", oldKey)).Status)) return step;
+                step = 41;
+                if (!Matches(await SendAsync(client, origin + "/snapshot", key), "idle")) return step;
+                step = 42;
+            }
+            return 0;
+        }
+        catch (Exception)
+        {
+            return step;
+        }
+    }
+
+    private static (string Origin, string Key) ParseLocalLink(string link)
+    {
+        var uri = new Uri(link, UriKind.Absolute);
+        if (uri.Scheme != "http" || uri.Host != "127.0.0.1" || uri.Port <= 0 ||
+            uri.UserInfo.Length != 0 || uri.PathAndQuery != "/" ||
+            !Regex.IsMatch(uri.Fragment, "^#[a-zA-Z0-9_-]{43}$"))
+            throw new InvalidOperationException("Invalid loopback preview link.");
+        return (uri.GetLeftPart(UriPartial.Authority), uri.Fragment[1..]);
+    }
+
+    private static bool Denied(int status) => status is 401 or 403;
+
+    private static bool Matches(Reply reply, string state)
+    {
+        if (reply.Status != 200) return false;
+        using var json = JsonDocument.Parse(reply.Body);
+        var root = json.RootElement;
+        if (root.EnumerateObject().Count() != 5 || root.GetProperty("state").GetString() != state ||
+            !root.GetProperty("updatedAt").TryGetDateTimeOffset(out _) ||
+            string.IsNullOrWhiteSpace(root.GetProperty("session").GetString())) return false;
+        var completed = root.GetProperty("completed");
+        var total = root.GetProperty("total");
+        return state == "sample"
+            ? completed.GetInt32() == 42 && total.GetInt32() == 120
+            : completed.ValueKind == JsonValueKind.Null && total.ValueKind == JsonValueKind.Null;
+    }
+
+    private readonly record struct Reply(int Status, string Body, string Csp);
+
+    private static async Task<Reply> SendAsync(HttpClient client, string url, string? key = null,
+        string? json = null, string? origin = null, string mediaType = "application/json")
+    {
+        using var request = new HttpRequestMessage(json is null ? HttpMethod.Get : HttpMethod.Post, url);
+        if (key is not null) request.Headers.Add("X-Preview-Key", key);
+        if (origin is not null) request.Headers.Add("Origin", origin);
+        if (json is not null)
+        {
+            // Match the browser's exact media type. StringContent would append a charset.
+            request.Content = new ByteArrayContent(Encoding.UTF8.GetBytes(json));
+            request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(mediaType);
+        }
+        using var response = await client.SendAsync(request);
+        string csp = response.Headers.TryGetValues("Content-Security-Policy", out var values)
+            ? string.Join(" ", values) : "";
+        return new((int)response.StatusCode, await response.Content.ReadAsStringAsync(), csp);
+    }
+}
