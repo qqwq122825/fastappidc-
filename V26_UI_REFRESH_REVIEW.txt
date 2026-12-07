@@ -1,0 +1,10 @@
+v26 前端刷新独立化评审（基线v25 0171a55）
+范围：只修改wwwroot/file-io.js和index.html的读取/刷新机制，另更新版本号、离线测试和本文。后台Worker、4000并发配置、IP池、设备池、账号池、业务预算、结果落盘及原定向采样均不改。
+机制：tick只持有状态polling；previewTick独立previewPolling，均单飞，不补发错过轮次。分类/查询/翻页只驱动previewTick，不取消状态请求；预览每秒重试时只取最新快照，不排队旧轮次。
+GET /files/current超时3000ms，AbortController真实取消fetch和响应体读取；finally释放polling。读取失败不调用showFileSummary，不改lastRenderedAt，不清零速度/计数；本地显示距上次成功刷新年龄。预览仍沿用60秒超时，允许验证30秒挂起时不影响状态。
+保留启动/停止/导出60000ms、连通性150000ms、设备池3000ms；未全局缩短控制请求。
+保护：状态使用epoch/selectionVersion；预览再检查当前job.id、page/category/query及previewVersion，防A→B→A旧筛选响应覆盖；任务替换/清理增加selectionVersion，退出登录两边旧响应均不能更新。
+离线验证：tests/RefreshPolicy.Tests/polling.test.cjs执行原始完整file-io.js以及原始api、摘要、年龄计算函数，假DOM/假HTTP/可控时钟。12项：30秒表格挂起状态持续、各自单飞、状态3秒真取消/响应体取消/下一轮恢复、分类不取消状态、筛选往返代次、退出登录状态与预览、新会话筛选事件不得请求旧任务、切任务状态与预览、控制超时不动、预览失败状态与速度保留。
+还运行同一脚本--observe --real，在v25原样、v26修改、回滚v25三个源树各观察至少30秒墙钟挂起；命令、stdout/stderr、退出码见外部VERIFICATION.txt。
+边界：不是Windows实机浏览器验收，不证明现场23秒全部由前端耦合导致；若修后仍卡，下一步只关联实际/files/current和/rows请求，仍不盲采旁路诊断。未先做2000/4000并发对照。现有单次诊断/10秒补记不变。
+请其他AI重点反驳：是否可能跨任务/跨会话接受旧响应、是否超过每链一个在途、响应体超时是否释放、表格挂起是否影响状态、短超时是否误用到控制POST。
