@@ -12,8 +12,9 @@ DDL = (HERE / "OfflineResults.v2.sql").read_text(encoding="utf-8")
 
 def put(c, line, result, *, save_counts=True, **overrides):
     parsed = 9 <= result <= 13
-    fields = dict(line=line, result=result, account=None if parsed else "demo1",
-                  password=None if parsed else "mock2", reason_code=None if parsed else result,
+    no_pair = result in (10, 11, 12)
+    fields = dict(line=line, result=result, account=None if no_pair else "demo1",
+                  password=None if no_pair else "mock2", reason_code=None if parsed else result,
                   elapsed_ms=0, timeout_count=0, source_offset=line - 1,
                   source_length=0 if result == 10 else 1, device_used=0 if parsed else 1,
                   device_limit=0 if parsed else 3)
@@ -68,6 +69,23 @@ class ImportCategories(unittest.TestCase):
                                    "WHERE result BETWEEN 9 AND 13").fetchall(), [(None, 0, 0)])
         self.assertEqual(c.execute("SELECT reason_code FROM checkpointed_results WHERE result=0 ORDER BY line").fetchall(),
                          [(0,), (20,), (21,)])
+
+    def test_credential_nullability_matrix(self):
+        combinations = [(None, None), ("demo001", None), (None, "mock002"), ("demo001", "mock002")]
+        for category in range(14):
+            expected = (None, None) if category in (10, 11, 12) else ("demo001", "mock002")
+            for i, pair in enumerate(combinations):
+                # Distinct lines ensure a prior successful insert cannot cause a spurious PK failure.
+                line = 4 * category + i + 1
+                with self.subTest(result=category, pair=pair):
+                    if pair == expected:
+                        put(self.c, line, category, account=pair[0], password=pair[1])
+                        self.assertEqual(self.c.execute("SELECT account,password FROM results WHERE line=?",
+                                                        (line,)).fetchone(), expected)
+                    else:
+                        with self.assertRaises(sqlite3.IntegrityError):
+                            put(self.c, line, category, account=pair[0], password=pair[1])
+        self.assertEqual(self.c.execute("SELECT count(*) FROM results").fetchone(), (14,))
 
     def test_reject_invalid_content_and_combinations(self):
         c = self.c

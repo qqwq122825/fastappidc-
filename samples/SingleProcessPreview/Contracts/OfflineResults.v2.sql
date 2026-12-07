@@ -47,8 +47,8 @@ CREATE TABLE results (
     debug_reason TEXT CHECK (debug_reason IS NULL),
     debug_timeout TEXT CHECK (debug_timeout IS NULL),
     apple_raw_reason TEXT CHECK (apple_raw_reason IS NULL),
-    CHECK ((account IS NOT NULL AND password IS NOT NULL) OR
-           (result >= 9 AND account IS NULL AND password IS NULL)),
+    CHECK ((result IN (10,11,12) AND account IS NULL AND password IS NULL) OR
+           (result NOT IN (10,11,12) AND account IS NOT NULL AND password IS NOT NULL)),
     CHECK (result < 9 OR (device_used = 0 AND timeout_count = 0))
 );
 CREATE INDEX results_by_status ON results(result,line);
