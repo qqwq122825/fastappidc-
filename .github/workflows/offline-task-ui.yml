@@ -30,7 +30,17 @@ jobs:
         shell: pwsh
         run: |
           python -X utf8 samples/SingleProcessPreview/Contracts/Test-OfflineResults.py -v
-          if ($LASTEXITCODE -ne 0) { throw "SQL fixture failed" }
+          if ($LASTEXITCODE -ne 0) { throw "SQL v1 regression failed" }
+          python -X utf8 samples/SingleProcessPreview/Contracts/Test-OfflineResultsV2.py -v
+          if ($LASTEXITCODE -ne 0) { throw "SQL v2 regression failed" }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check page filtering, cancellation and independent snapshot updates
+        shell: pwsh
+        run: |
+          node tests/OfflineTaskUi.Tests/Check-OfflinePage.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Embedded browser page regression failed" }
       - name: Verify single project reference and compile previous simulator
         shell: pwsh
         run: |
@@ -42,21 +52,27 @@ jobs:
       - name: Compile and run on Windows with a suspended WinForms message pump
         shell: pwsh
         run: |
-          dotnet publish tests/OfflineTaskUi.Tests/OfflineTaskUi.Tests.csproj -c Release -r win-x64 --self-contained true -p:Version=0.8.0 -p:PublishSingleFile=true -p:DebugSymbols=false -p:DebugType=None -o test-dist
+          dotnet publish tests/OfflineTaskUi.Tests/OfflineTaskUi.Tests.csproj -c Release -r win-x64 --self-contained true -p:Version=0.9.0 -p:PublishSingleFile=true -p:DebugSymbols=false -p:DebugType=None -o test-dist
           if ($LASTEXITCODE -ne 0) { throw "Test project build failed" }
           $exe = (Resolve-Path test-dist/OfflineTaskUi.Tests.exe).Path
           & $exe | Tee-Object -FilePath validation.txt
           if ($LASTEXITCODE -ne 0 -or (Get-Content -Raw validation.txt) -notmatch 'web_without_ui_pump=1') { throw "UI integration failed" }
+          $report = Get-Content -Raw validation.txt
+          foreach ($field in @('parse_filters=13','cancellable_page=1','fixed_reason_allowlist=1')) {
+            if (!$report.Contains($field)) { throw "Missing contract verification: $field" }
+          }
+          Add-Content validation.txt 'sqlite_v1_regression=passed sqlite_v2_regression=passed browser_page_regression=passed'
           Copy-Item $exe OfflineTaskUi.Checks.exe
       - name: Package UI library and integration files
         shell: pwsh
         run: |
-          dotnet build samples/OfflineTaskUi/OfflineTaskUi.csproj -c Release -p:Version=0.8.0
+          dotnet build samples/OfflineTaskUi/OfflineTaskUi.csproj -c Release -p:Version=0.9.0
           if ($LASTEXITCODE -ne 0) { throw "UI build failed" }
           New-Item -ItemType Directory -Path kit | Out-Null
           Copy-Item samples/OfflineTaskUi/bin/Release/net10.0-windows/OfflineTaskUi.dll,samples/OfflineTaskUi/bin/Release/net10.0-windows/Node.Contracts.dll kit
           Copy-Item samples/OfflineTaskUi/README.md,validation.txt kit
           Copy-Item samples/SingleProcessPreview/Contracts/OfflineResults.v1.sql,samples/SingleProcessPreview/Contracts/Test-OfflineResults.py kit
+          Copy-Item samples/SingleProcessPreview/Contracts/OfflineResults.v2.sql,samples/SingleProcessPreview/Contracts/Test-OfflineResultsV2.py kit
           Compress-Archive -Path kit/* -DestinationPath OfflineTaskUi-kit.zip
           $hashes = @('OfflineTaskUi-kit.zip','OfflineTaskUi.Checks.exe') | ForEach-Object { (Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_ }
           $hashes | Set-Content -Encoding ascii SHA256SUMS.txt
@@ -70,7 +86,7 @@ jobs:
             SHA256SUMS.txt
   release:
     if: >-
-      github.event.head_commit.message == 'release(ui): offline-task-ui-0.8.0'
+      github.event.head_commit.message == 'release(ui): offline-task-ui-0.9.0'
     needs: check
     runs-on: windows-2022
     permissions:
@@ -84,5 +100,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create offline-task-ui-0.8.0 OfflineTaskUi-kit.zip OfflineTaskUi.Checks.exe validation.txt SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "离线任务 UI 接入包 0.8.0 · Windows x64" --notes "可注入的 WinForms 面板、Web 页面、七方法 ITaskFacade 和合成数据 results.sqlite v1 建库脚本。Checks.exe 是集成自测程序。数据源与运行宿主由接入方提供。此前独立运行的模拟器仍在 single-preview-0.7.3。"
+          gh release create offline-task-ui-0.9.0 OfflineTaskUi-kit.zip OfflineTaskUi.Checks.exe validation.txt SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "离线任务 UI 接入包 0.9.0 · Windows x64" --notes "十三种分类、可取消的 PageAsync 和固定原因文案白名单。包含合成数据 results.sqlite v2 与旧 v1 建库脚本，不自动迁移旧库。同步 Page 已移除，接入方需重新编译。Checks.exe 是 Windows 集成自测程序。"
           if ($LASTEXITCODE -ne 0) { throw "Prerelease failed" }
