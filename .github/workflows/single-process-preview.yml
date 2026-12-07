@@ -33,7 +33,7 @@ jobs:
           dotnet publish samples/SingleProcessPreview/SingleProcessPreview.csproj -c Release -r win-x64 --self-contained true -o dist
           if ($LASTEXITCODE -ne 0) { throw "Publish failed" }
           $files = @(Get-ChildItem dist -File -Recurse)
-          if ($files.Count -ne 1 -or $files[0].Name -ne 'SingleProcessPreview.exe') { throw "Expected exactly one EXE" }
+          if ($files.Count -ne 1 -or $files[0].Name -ne 'SingleProcessPreview.exe') { throw "Expected exactly one EXE. Found: $($files.Name -join ', ')" }
       - name: Exercise debug watchdog, WinForms controls, loopback and ten million synthetic rows
         shell: pwsh
         run: |
@@ -115,6 +115,7 @@ jobs:
           $notes = @"
           Windows x64 单进程离线模拟。桌面和网页共用精简后的 10 列结果表；每条结果仅通过 RowView 发布。
           新增 Node.Contracts.Ui.ITaskFacade，样例项目只引用 Node.Contracts。Windows 自测校验真实 HTTP 响应的字段，以及设备用量和尝试次数。
+          新增 Worker 离线契约，涵盖准备、原子领号、停止占位及有序交接。本版没有接入调度器或网络协议。
           本次未更改便携目录、实例隔离、模拟调度、SQLite 或导出行为。验证报告见 benchmark.txt。
           SHA-256: $hash
           "@
