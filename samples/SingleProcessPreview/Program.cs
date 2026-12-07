@@ -12,12 +12,17 @@ internal static class Program
     {
         ApplicationConfiguration.Initialize();
         if (args is ["--self-test"])
+        {
+            using var preview = new PreviewForm();
+            preview.CreateControl();
+            if (PreviewState.Current.State != "idle") return 9;
             return Task.Run(PreviewSelfTest.RunAsync).GetAwaiter().GetResult();
+        }
 
         using var form = new PreviewForm();
         try { Application.Run(form); }
         finally { WebAccessDialog.Shutdown(); }
-        return 0;
+        return Environment.ExitCode;
     }
 }
 

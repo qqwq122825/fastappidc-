@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="same-origin">
 <meta name="color-scheme" content="light">
 <title>本次会话 · 会话预览</title>
 <style>
@@ -287,7 +287,7 @@ dd{font:660 clamp(22px,3vw,30px)/1.3 system-ui,sans-serif;font-variant-numeric:t
       const response = await fetch(changing ? './view' : './snapshot',{
         method:changing ? 'POST' : 'GET', headers,credentials:'omit',mode:'same-origin',
         body:changing ? JSON.stringify({state:requested}) : undefined,
-        cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal
+        cache:'no-store',redirect:'error',referrerPolicy:'same-origin',signal:controller.signal
       });
       if (active !== controller) return;
       if ([401,403,410].includes(response.status)) {

@@ -119,7 +119,7 @@ internal sealed class PreviewServer : IAsyncDisposable
         var response = context.Response;
         var remote = context.Connection.RemoteIpAddress;
         response.Headers["Cache-Control"] = "no-store, max-age=0";
-        response.Headers["Referrer-Policy"] = "no-referrer";
+        response.Headers["Referrer-Policy"] = "same-origin";
         response.Headers["X-Content-Type-Options"] = "nosniff";
         response.Headers["Content-Security-Policy"] = policy;
         response.Headers["X-Frame-Options"] = "DENY";
@@ -148,7 +148,14 @@ internal sealed class PreviewServer : IAsyncDisposable
             { response.StatusCode = 403; return; }
             if (!string.Equals(r.ContentType, "application/json", StringComparison.OrdinalIgnoreCase))
             { response.StatusCode = 415; return; }
-            if (r.ContentLength is null or <= 0 or > 128) { response.StatusCode = 413; return; }
+            if (r.ContentLength is null or <= 0) { response.StatusCode = 400; return; }
+            if (r.ContentLength > 128)
+            {
+                // Do not reuse a connection with an unread, over-limit body.
+                response.Headers["Connection"] = "close";
+                response.StatusCode = 413;
+                return;
+            }
             var bytes = new byte[(int)r.ContentLength.Value];
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
             budget.CancelAfter(TimeSpan.FromSeconds(4));

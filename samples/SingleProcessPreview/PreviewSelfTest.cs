@@ -69,8 +69,8 @@ internal static class PreviewSelfTest
                 foreach (string invalid in new[] { "", "{", "{\"state\":\"history\"}",
                              "{\"state\":\"other\"}", "{\"state\":\"sample\",\"extra\":1}" })
                 {
-                    if ((await SendAsync(client, write, key, invalid, origin)).Status is not (400 or 403 or 413))
-                        return step;
+                    var rejected = await SendAsync(client, write, key, invalid, origin);
+                    if (rejected.Status != 400) return step;
                     step++;
                 }
 
@@ -112,9 +112,12 @@ internal static class PreviewSelfTest
             }
             return 0;
         }
-        catch (Exception)
+        catch (Exception error)
         {
-            return step;
+            // CI distinguishes a transport or setup error from an unexpected HTTP result.
+            if (error is HttpRequestException) return step + 100;
+            if (error is OperationCanceledException) return step + 150;
+            return step + 50;
         }
     }
 
