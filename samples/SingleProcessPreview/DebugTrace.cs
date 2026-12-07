@@ -43,12 +43,7 @@ internal static class DebugTrace
             Session? session = null;
             try
             {
-                if (directory == null)
-                {
-                    var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                    if (string.IsNullOrWhiteSpace(root)) throw new IOException();
-                    directory = Path.Combine(root, "SingleProcessPreview", "logs", "debug");
-                }
+                directory ??= PortableStorage.Current.DebugPath;
                 session = new Session(Path.GetFullPath(directory), byteLimit);
                 session.Launch();
                 Volatile.Write(ref last, session);

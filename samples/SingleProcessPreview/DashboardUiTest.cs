@@ -144,6 +144,8 @@ internal static class DashboardUiTest
             && sidebar.Contains(Get("scaleStart")) && sidebar.Contains(Get("scaleClear"))
             && sidebar.Contains(Get("scaleDebug")) && sidebar.Contains(Get("scaleDebugState"))
             && sidebar.Contains(location) && location.Contains(Get("scaleDebugPath")) && location.Contains(Get("scaleDebugCopy"))
+            && Get("scaleTaskDirectory") is TextBox { ReadOnly: true, Enabled: true } taskDirectory
+            && sidebar.Contains(taskDirectory) && !location.Contains(taskDirectory) && taskDirectory.Text == form.ResultDirectory
             && !sidebar.Contains(settings);
     }
 
@@ -160,6 +162,8 @@ internal static class DashboardUiTest
             try
             {
                 result = 320;
+                if (!string.Equals(form.ResultDirectory, PortableStorage.Current.TasksPath,
+                    StringComparison.OrdinalIgnoreCase) || Find<TextBox>("scaleTaskDirectory").Text != form.ResultDirectory) return;
                 temp = Directory.CreateTempSubdirectory("PreviewDashboard-");
                 form.ResultDirectory = temp.CreateSubdirectory("DB").FullName;
                 string traceDir = Path.Combine(temp.FullName, "trace");
@@ -180,6 +184,8 @@ internal static class DashboardUiTest
                     if (!HasCurrentTaskLayout(form)) return;
                 }
                 finally { form.Size = originalSize; }
+                int isolated = await PortableSqliteChecks.RunAsync(form);
+                if (isolated != 0) { result = isolated; return; }
                 result = 250;
                 var concurrency = Find<NumericUpDown>("scaleConcurrency");
                 var timeout = Find<NumericUpDown>("scaleTimeout");
@@ -485,7 +491,7 @@ internal static class DashboardUiTest
                 Summary += FormattableString.Invariant($" debug_gui_enabled=1 debug_gui_samples={evidence.Samples} debug_gui_commit_rows={evidence.SqlRows} debug_gui_bytes={evidence.Bytes}");
                 Summary += FormattableString.Invariant($" zip_verified_rows={bigZip.Rows} zip_bytes={bigZip.Bytes} zip_wall_ms={bigZip.WallMs} web_upload_rows={300} web_gui_filtered_rows={sharedRows} web_export_rows={exportedRows} web_shared_control=1 web_bad_upload_preserved=1 web_upload_exclusive=1 web_cookie_login=1 web_port_conflict_rejected=1 gui_idle_reopen_with_history=1");
                 Summary += FormattableString.Invariant($" grid_columns={columnCount} web_capacity_points=5 visible_final_503={faultRows.Unavailable} visible_final_ingress={faultRows.Ingress} sqlite_detail_rows={detail.Rows} sqlite_503_events={detail.Unavailable503Events} sqlite_final_503={detail.Final503s} sqlite_ingress_events={detail.IngressFaultEvents} sqlite_final_ingress={detail.FinalIngressFaults}");
-                Summary += " header_actions=1 left_debug=1 history_ui=0";
+                Summary += " header_actions=1 left_debug=1 history_ui=0 portable_sqlite_instances=3 portable_sqlite_dbs=4 portable_sqlite_idle_restart=1";
                 result = 0;
             }
             catch (DashboardWebTest.Failure issue) { result = issue.Code; }

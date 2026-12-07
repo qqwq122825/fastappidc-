@@ -17,7 +17,7 @@ internal sealed class WebUploadFile : IDisposable
     internal static async Task<WebUploadFile> ReceiveAsync(Stream source, long size, CancellationToken token)
     {
         if (size is < 14 or > MaxBytes) throw new InvalidDataException();
-        string filename = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"SingleProcessPreview-web-{Guid.NewGuid():N}.txt");
+        string filename = System.IO.Path.Combine(PortableStorage.Current.TempPath, $"SingleProcessPreview-web-{Guid.NewGuid():N}.txt");
         var result = new WebUploadFile(filename);
         var input = new byte[Block];
         var output = new byte[Block + 32];

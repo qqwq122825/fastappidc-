@@ -50,12 +50,7 @@ internal sealed class PreviewLog : IDisposable
     {
         try
         {
-            if (directory is null)
-            {
-                string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                if (string.IsNullOrWhiteSpace(root)) throw new IOException();
-                directory = Path.Combine(root, "SingleProcessPreview", "logs");
-            }
+            directory ??= PortableStorage.Current.LogsPath;
             Directory.CreateDirectory(directory);
             using var run = new Sink(Path.Combine(directory, "run.log"), limit);
             using var errors = new Sink(Path.Combine(directory, "error.log"), limit);

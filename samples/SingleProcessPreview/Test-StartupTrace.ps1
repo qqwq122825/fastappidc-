@@ -13,11 +13,6 @@ $file = Get-Item -LiteralPath $Exe
 if ($file.PSIsContainer -or $file.Name -cne 'SingleProcessPreview.exe') {
     throw 'Expected the packaged SingleProcessPreview.exe.'
 }
-$dir = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'SingleProcessPreview/logs/debug'
-if ((Test-Path -LiteralPath $dir) -and @(Get-ChildItem -LiteralPath $dir -File -Force).Length -gt 0) {
-    throw 'The CI debug directory is already in use; no process was launched.'
-}
-
 function Read-CompleteRows([string]$Path) {
     # FileShare.ReadWrite lets the sampler continue appending while this reader is open.
     # Ignore only a trailing fragment. A malformed, newline-terminated record is an error.
@@ -60,50 +55,62 @@ function Test-Evidence([object[]]$Rows, [int]$ChildId) {
     return ($shown -and $forms -and $dashboard -and $pulse)
 }
 
-$info = [Diagnostics.ProcessStartInfo]::new()
-$info.FileName = $file.FullName
-$info.UseShellExecute = $false
-$info.ArgumentList.Add('--debug')
-$child = [Diagnostics.Process]::Start($info)
+# Run against a private copy so a prior run's trace cannot interfere with the test.
+$isolated = [IO.Directory]::CreateTempSubdirectory("PreviewStartup-").FullName
 try {
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    $path = $null
-    $ready = $false
-    $liveCount = 0
-    do {
-        if ($child.HasExited) { throw "Debug EXE exited before startup evidence (code $($child.ExitCode))." }
-        if (Test-Path -LiteralPath $dir) {
-            $files = @(Get-ChildItem -LiteralPath $dir -Filter 'trace-*.jsonl' -File)
-            if ($files.Length -gt 1) { throw 'Unexpected competing trace; aborting the CI check.' }
-            if ($files.Length -eq 1) {
-                $path = $files[0].FullName
-                $rows = @(Read-CompleteRows $path)
-                if (Test-Evidence $rows $child.Id) {
-                    $liveCount = $rows.Length
-                    $ready = $true
-                    break
+    $workdir = [IO.Directory]::CreateDirectory((Join-Path $isolated 'cwd')).FullName
+    $bin = [IO.Directory]::CreateDirectory((Join-Path $isolated 'bin')).FullName
+    $isolatedExe = Join-Path $bin $file.Name
+    [IO.File]::Copy($file.FullName, $isolatedExe, $false)
+    $dir = Join-Path (Join-Path $bin $file.BaseName) 'logs/debug'
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $isolatedExe
+    $info.WorkingDirectory = $workdir
+    $info.UseShellExecute = $false
+    $info.ArgumentList.Add('--debug')
+    $child = [Diagnostics.Process]::Start($info)
+    try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $path = $null
+        $ready = $false
+        $liveCount = 0
+        do {
+            if ($child.HasExited) { throw "Debug EXE exited before startup evidence (code $($child.ExitCode))." }
+            if (Test-Path -LiteralPath $dir) {
+                $files = @(Get-ChildItem -LiteralPath $dir -Filter 'trace-*.jsonl' -File)
+                if ($files.Length -gt 1) { throw 'Unexpected competing trace; aborting the CI check.' }
+                if ($files.Length -eq 1) {
+                    $path = $files[0].FullName
+                    $rows = @(Read-CompleteRows $path)
+                    if (Test-Evidence $rows $child.Id) {
+                        $liveCount = $rows.Length
+                        $ready = $true
+                        break
+                    }
                 }
             }
-        }
-        Start-Sleep -Milliseconds 200
-    } while ($clock.Elapsed.TotalSeconds -lt 35)
-    if (!$ready) { throw 'No complete durable startup-stage and UI-heartbeat evidence within 35 seconds.' }
+            Start-Sleep -Milliseconds 200
+        } while ($clock.Elapsed.TotalSeconds -lt 35)
+        if (!$ready) { throw 'No complete durable startup-stage and UI-heartbeat evidence within 35 seconds.' }
 
-    # No name lookup, process-tree kill or access to another process.
-    $child.Kill($false)
-    if (!$child.WaitForExit(5000)) { throw 'The test process did not exit in 5 seconds.' }
-    $after = @(Read-CompleteRows $path)
-    if ($after.Length -lt $liveCount -or !(Test-Evidence $after $child.Id)) {
-        throw 'Startup evidence did not survive force-closing the test process.'
-    }
-    Write-Output "debug_startup_ok=1 debug_startup_force_close_ok=1 debug_startup_records=$($after.Length)"
-} finally {
-    try {
-        if (!$child.HasExited) {
-            $child.Kill($false)
-            if (!$child.WaitForExit(5000)) { throw 'Could not clean up the test process in 5 seconds.' }
+        # No name lookup, process-tree kill or access to another process.
+        $child.Kill($false)
+        if (!$child.WaitForExit(5000)) { throw 'The test process did not exit in 5 seconds.' }
+        $after = @(Read-CompleteRows $path)
+        if ($after.Length -lt $liveCount -or !(Test-Evidence $after $child.Id)) {
+            throw 'Startup evidence did not survive force-closing the test process.'
         }
-    } finally { $child.Dispose() }
+        Write-Output "debug_startup_ok=1 debug_startup_force_close_ok=1 debug_startup_records=$($after.Length)"
+    } finally {
+        try {
+            if (!$child.HasExited) {
+                $child.Kill($false)
+                if (!$child.WaitForExit(5000)) { throw 'Could not clean up the test process in 5 seconds.' }
+            }
+        } finally { $child.Dispose() }
+    }
+} finally {
+    [IO.Directory]::Delete($isolated, $true)
 }
 
 exit 0

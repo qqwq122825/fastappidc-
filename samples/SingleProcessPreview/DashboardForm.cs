@@ -25,14 +25,23 @@ internal sealed partial class DashboardForm
     private CancellationTokenSource? disk;
     private bool simulating, paused, stopping, exitPending, disposed;
     private bool Busy => simulating || disk is not null;
+    private string resultDirectory = PortableStorage.Current.TasksPath;
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    internal string ResultDirectory { get; set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SingleProcessPreview", "results");
+    internal string ResultDirectory
+    {
+        get => resultDirectory;
+        set
+        {
+            resultDirectory = Path.GetFullPath(value);
+            taskDirectory.Text = resultDirectory;
+        }
+    }
     internal string? LastDatabase { get; private set; }
 
     internal DashboardForm()
     {
         LayoutDashboard();
+        taskDirectory.Text = resultDirectory;
         BindFiles();
         BindDebugControls();
         filter.SelectedIndexChanged += (_, _) => ShowPage();
@@ -369,7 +378,7 @@ internal sealed partial class DashboardForm
     {
         using var elapsed = DebugTrace.Measure("ui.render");
         var s = SimulationView.Current;
-        state.Text = $"单进程  ·  离线模拟 0.7.1    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
+        state.Text = $"单进程  ·  离线模拟 0.7.2    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
         int[] counts = [s.Total, s.Completed, s.Remaining, 0, s.Correct, s.Incorrect, s.Locked, s.Inactive,
             s.TwoFactor, s.Missing, s.TimedOut, s.Other];
         for (int i = 0; i < metrics.Length; i++)

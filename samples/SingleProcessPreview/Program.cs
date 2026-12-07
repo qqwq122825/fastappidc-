@@ -10,10 +10,46 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        bool traceFromStartup = args is ["--debug"];
-        if (traceFromStartup) DebugTrace.Start();
-        try { return Run(args); }
-        finally { DebugTrace.Stop(); }
+        bool test = args is ["--self-test"] or ["--self-test", "--report"];
+        DirectoryInfo? testDirectory = null;
+        PortableStorage? workspace = null;
+        try
+        {
+            try
+            {
+                // The executable may have been renamed, launched from a shortcut or
+                // extracted as a .NET single file. Its image path is the stable owner.
+                string executable = Environment.ProcessPath ?? throw new IOException("无法确定 EXE 的实际路径。");
+                if (test)
+                {
+                    testDirectory = Directory.CreateTempSubdirectory("PreviewSelfTest-");
+                    executable = Path.Combine(testDirectory.FullName, Path.GetFileName(executable));
+                }
+                workspace = PortableStorage.StartProcess(executable);
+            }
+            catch (Exception ex) when (PortableStorage.IsStorageError(ex))
+            {
+                if (!test) MessageBox.Show(
+                    $"无法打开本程序的数据目录。{Environment.NewLine}{Environment.NewLine}{ex.Message}" +
+                    $"{Environment.NewLine}{Environment.NewLine}请把 EXE 放在当前账户可写的目录，并检查磁盘空间。",
+                    "数据目录不可用", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return 920;
+            }
+            if (args is ["--debug"]) DebugTrace.Start();
+            try { return Run(args); }
+            finally { DebugTrace.Stop(); }
+        }
+        finally
+        {
+            // In production Current keeps the lease alive until the OS tears down
+            // this process, including any writer still finishing after a timeout.
+            if (test)
+            {
+                workspace?.Dispose();
+                try { testDirectory?.Delete(recursive: true); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 
     private static int Run(string[] args)
@@ -22,6 +58,8 @@ internal static class Program
         if (args is ["--self-test"] or ["--self-test", "--report"])
         {
             PreviewLog.Testing = true;
+            int storageCheck = PortableStorageChecks.Run();
+            if (storageCheck != 0) return storageCheck;
             if (!VerificationSpeed.Check()) return 620;
             if (!CapacityScenario.Check()) return 641;
             if (!VirtualFaultChecks.Check()) return 642;
@@ -56,6 +94,7 @@ internal static class Program
                 report.WriteLine(DashboardUiTest.Summary);
                 report.WriteLine(cpuReport);
                 report.WriteLine(traceReport);
+                report.WriteLine("portable_storage_checked=1 portable_slots_checked=3");
                 report.WriteLine("full_export_checks=1 returned_speed_checks=1 capacity_timeline_checks=1 synthetic_fault_outcomes_checked=1");
             }
             int local = Task.Run(LocalDemoTests.RunAsync).GetAwaiter().GetResult();

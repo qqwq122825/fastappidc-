@@ -96,7 +96,7 @@ internal sealed partial class PreviewServer
                 int category = path[^1] - '0';
                 var source = await OnUiAsync(() => dashboard.CaptureExport(category), token).ConfigureAwait(false);
                 if (source == null) { response.StatusCode = 409; return; }
-                string tmp = Path.Combine(Path.GetTempPath(), $"preview-export-{Guid.NewGuid():N}.part");
+                string tmp = Path.Combine(PortableStorage.Current.TempPath, $"preview-export-{Guid.NewGuid():N}.part");
                 try
                 {
                     await Task.Run(() => source.Write(tmp, token), token).ConfigureAwait(false);

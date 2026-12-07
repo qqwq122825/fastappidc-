@@ -56,7 +56,7 @@ internal static class SyntheticReadTest
         if (rows is < 1 or > 10_000_000) throw new ArgumentOutOfRangeException(nameof(rows));
         token.ThrowIfCancellationRequested();
         var buffer = new byte[BlockRows * RowBytes]; // Always available as the small read buffer.
-        string path = Path.Combine(Path.GetTempPath(), $"SinglePreview-{Guid.NewGuid():N}.txt");
+        string path = Path.Combine(PortableStorage.Current.TempPath, $"SinglePreview-{Guid.NewGuid():N}.txt");
         // CreateNew prevents replacement, and the OS removes this file on close
         // on success, cancellation, or exception. Never reopen any file by path.
         using var fixture = DebugTrace.Measure("file.fixture", rows);

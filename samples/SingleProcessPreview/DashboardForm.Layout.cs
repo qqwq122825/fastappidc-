@@ -37,6 +37,9 @@ internal sealed partial class DashboardForm : Form
     private readonly TextBox debugPath = new() { Name = "scaleDebugPath", Dock = DockStyle.Fill,
         ReadOnly = true, AccessibleName = "调试日志文件路径", BorderStyle = BorderStyle.FixedSingle,
         BackColor = Color.White, Margin = new Padding(0, 4, 0, 4) };
+    private readonly TextBox taskDirectory = new() { Name = "scaleTaskDirectory",
+        AccessibleName = "本实例任务数据库目录", Dock = DockStyle.Fill, ReadOnly = true,
+        BorderStyle = BorderStyle.FixedSingle, BackColor = Color.White, Margin = new Padding(0, 2, 0, 3) };
     private readonly TableLayoutPanel debugLocation = new() { Name = "scaleDebugLocation", ColumnCount = 2,
         RowCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill,
         Margin = Padding.Empty, Visible = false };
@@ -70,7 +73,7 @@ internal sealed partial class DashboardForm : Form
 
     private void LayoutDashboard()
     {
-        Text = "数据校验 · 离线模拟 0.7.1";
+        Text = "数据校验 · 离线模拟 0.7.2";
         Name = nameof(DashboardForm);
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -128,7 +131,7 @@ internal sealed partial class DashboardForm : Form
         content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         frame.Controls.Add(content, 0, 1);
         var settings = new Panel { Name = "scaleTaskPane", Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.White, Margin = Padding.Empty };
-        var side = Stack(35, 43, 43, 6, 34, 34, 34, 34, 34, 34, 32, 44, 40, 1, 58, 46, 40);
+        var side = Stack(35, 43, 43, 6, 34, 34, 34, 34, 34, 34, 32, 44, 40, 1, 58, 46, 24, 32, 40);
         // A hidden path row takes no space; small windows scroll only this sidebar.
         side.RowStyles[13].SizeType = SizeType.AutoSize;
         side.AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -198,7 +201,11 @@ internal sealed partial class DashboardForm : Form
         clear.MinimumSize = Size.Empty;
         clear.Margin = new Padding(0, 3, 0, 3);
         tips.SetToolTip(clear, "仅清空当前任务的界面，不删除文件。");
-        side.Controls.Add(clear, 0, 16);
+        side.Controls.Add(Line("本实例任务数据库目录"), 0, 16);
+        tips.SetToolTip(taskDirectory, "双击选中完整路径，按 Ctrl+C 复制。");
+        taskDirectory.DoubleClick += (_, _) => taskDirectory.SelectAll();
+        side.Controls.Add(taskDirectory, 0, 17);
+        side.Controls.Add(clear, 0, 18);
 
         var right = Stack(310, 0);
         right.Margin = new Padding(12, 0, 0, 0);
