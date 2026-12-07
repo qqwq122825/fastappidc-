@@ -324,7 +324,7 @@ public sealed partial class DataFileWorkspace
         // Only claimed rows are tracked. Progress renews the inactivity watchdog;
         // total row age is diagnostic, not a deadline for a still-retrying worker.
         var pendingRows=new System.Collections.Concurrent.ConcurrentDictionary<long,(long ClaimedAt,long ProgressAt)>();
-        long preparationStoppedRows=0;
+        long preparationStoppedRows=0,unreturnedRows=0;
         void TouchRow(long row)
         {
             if(pendingRows.TryGetValue(row,out var old)&&old.ProgressAt>0)
@@ -1008,7 +1008,6 @@ public sealed partial class DataFileWorkspace
             catch(AccountPreparationStoppedException)when(claimed is { } unfinished&&job.StopRequested.IsCancellationRequested&&!token.IsCancellationRequested)
             {
                 // An administrative checkpoint, not an account verdict or a timeout.
-                Interlocked.Increment(ref preparationStoppedRows);
                 await PublishResultAsync(unfinished with{Status=Array.IndexOf(Categories,"Skipped"),Reason=19,
                     Evidence=new(null,"USER_STOPPED_UNVERIFIED","未执行","用户停止／未完成：未取得账号业务结论，可重跑此行。")},CancellationToken.None);
                 claimed=null;
@@ -1115,6 +1114,10 @@ public sealed partial class DataFileWorkspace
                 if(deviceIndex is not null){BinaryPrimitives.WriteInt32LittleEndian(deviceBytes,item.DeviceIndex);BinaryPrimitives.WriteInt32LittleEndian(deviceBytes.AsSpan(4),item.DeviceUsed);BinaryPrimitives.WriteInt32LittleEndian(deviceBytes.AsSpan(8),item.DeviceLimit);deviceIndex.Write(deviceBytes);}
                 records!.Write(record); BinaryPrimitives.WriteInt64LittleEndian(index, rows); categoryStreams[item.Status].Write(index);
                 rows++;nextPhysicalRow++;counts[item.Status]++; committed = item.Offset + item.Span; window.Release();
+                // Only the ordered consumer can accept a row. A late Worker event
+                // discarded after a placeholder must not count the same row twice.
+                if(item.Status==Array.IndexOf(Categories,"Skipped")&&item.Evidence?.BusinessCode=="USER_STOPPED_UNVERIFIED")preparationStoppedRows++;
+                else if(item.Status==Array.IndexOf(Categories,"Other")&&item.Evidence?.BusinessCode=="ROW_NOT_RETURNED")unreturnedRows++;
                 lastOffset=item.Offset;lastSpan=item.Span;pendingRows.TryRemove(item.Row,out _);Interlocked.Exchange(ref commitHead,nextPhysicalRow);
                 Interlocked.Exchange(ref orderedObservation.HeadRow,nextPhysicalRow);Interlocked.Exchange(ref orderedObservation.ActualRowsWritten,rows);Volatile.Write(ref orderedObservation.Waiting,waiting.Count);Volatile.Write(ref orderedObservation.HeadReturned,waiting.ContainsKey(nextPhysicalRow)?1:0);
             }
@@ -1431,9 +1434,9 @@ public sealed partial class DataFileWorkspace
             if(!stopped)await RunDeferredRetries(effectiveConcurrency);
             stopped=job.StopRequested.IsCancellationRequested;
             await DrainSidecars();sqlResults?.Flush();evidenceStore?.Flush(true);deviceIndex?.Flush(true);durationIndex?.Flush(true);records.Flush(true); foreach (var stream in categoryStreams) stream.Flush(true);
-            Commit(stopped?"Cancelled":"Completed",stopped?(Interlocked.Read(ref preparationStoppedRows)==0&&Interlocked.Read(ref recoveredRows)==0
+            Commit(stopped?"Cancelled":"Completed",stopped?(preparationStoppedRows==0&&unreturnedRows==0
                 ?"停止完成：已停止领取新账号，停止前已领取的账号均已完成并入库。"
-                :$"停止完成：已返回处理结果{Math.Max(0,rows-Interlocked.Read(ref preparationStoppedRows)-Interlocked.Read(ref recoveredRows))}行；用户停止未验证{Interlocked.Read(ref preparationStoppedRows)}行；未回传占位{Interlocked.Read(ref recoveredRows)}行。已保存可导出结果，请重跑未完成行。") : "");
+                :$"停止完成：已返回处理结果{rows-preparationStoppedRows-unreturnedRows}行；用户停止未验证{preparationStoppedRows}行；未回传占位{unreturnedRows}行。已保存可导出结果，请重跑未完成行。") : "");
         }
         catch (Exception error)
         {

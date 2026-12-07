@@ -66,18 +66,27 @@ public sealed partial class DataFileWorkspace
             {
                 foreach(var file in (Directory.Exists(OwnerRoot(owner))?Directory.EnumerateFiles(OwnerRoot(owner),"job.json",SearchOption.AllDirectories):Enumerable.Empty<string>()).Concat(Directory.EnumerateFiles(tasksRoot,"job.json",SearchOption.AllDirectories)))
                 {
-                    try{var saved=Load<Persisted>(file);if(file.StartsWith(tasksRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&saved.Owner!=owner)continue;bool live;lock(sync)live=jobs.TryGetValue(owner+":"+saved.View.Id,out var active)&&active.Runner is {IsCompleted:false};
-                    if(!live)saved=ReconcileTerminal(owner,saved,Path.GetDirectoryName(file)!);
-                    history.Upsert(owner,saved.View,saved.SourcePath,File.GetCreationTimeUtc(file),true);}catch(Exception e)when(e is IOException or System.Text.Json.JsonException or ArgumentException){}
+                    try{var saved=Load<Persisted>(file);if(file.StartsWith(tasksRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&saved.Owner!=owner)continue;
+                    // Import only missing catalogue entries. Reconcile each displayed
+                    // task below, so a bad task cannot abort the whole list.
+                    history.Upsert(owner,saved.View,saved.SourcePath,File.GetCreationTimeUtc(file),true);}catch(Exception e)when(e is IOException or InvalidDataException or System.Text.Json.JsonException or ArgumentException){}
                 }
                 lock(sync)historyImported.Add(owner);
             }
             var page=history.List(owner,offset,limit,resultsOnly);
-            lock(sync)return page with{Items=page.Items.Select(item=>
+            return page with{Items=page.Items.Select(item=>
             {
-                if(jobs.TryGetValue(owner+":"+item.Id,out var cached))
-                {var visible=PublicView(cached);return item with{State=visible.State,RowsCommitted=visible.RowsCommitted,View=visible};}
-                return item.State=="Running"?item with{State="Interrupted",View=item.View with{State="Interrupted"}}:item;
+                try
+                {
+                    var visible=Get(owner,item.Id);
+                    return item with{State=visible.State,RowsCommitted=visible.RowsCommitted,View=visible};
+                }
+                catch(Exception error)when(error is IOException or InvalidDataException or System.Text.Json.JsonException or ArgumentException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+                {
+                    // Read-only projection: never persist this synthetic failure over
+                    // either original terminal record or manufacture missing metadata.
+                    return item with{State="Failed",View=item.View with{State="Failed",Error="历史记录不可用／冲突："+error.Message}};
+                }
             }).ToList()};
         }
     }

@@ -193,9 +193,22 @@ public sealed partial class DataFileWorkspace : IDisposable
     }
     private static Task DrainCheckpoints(IEnumerable<Job> jobs)=>Task.WhenAll(jobs.SelectMany(j=>new[]{j.MetadataCheckpoints?.WhenIdle()??Task.CompletedTask,j.Checkpoints?.WhenIdle()??Task.CompletedTask}));
     private static bool IsTerminal(string state)=>state is "Completed" or "Cancelled" or "Failed" or "Interrupted";
+    private static long CommittedLastLine(DataFileView view)=>checked(Math.Max(1,view.StartRow)-1+view.RowsCommitted);
     private static void ValidateCommittedPrefix(DataFileView view,string folder)
     {
-            if(view.RowsCommitted<0||view.Counts.Values.Sum()!=view.RowsCommitted||view.SqliteResultsVersion>0&&(view.SqliteResultsVersion!=1||(view.RowsCommitted>0||File.Exists(Path.Combine(folder,"results.sqlite")))&&SqliteResultStore.Count(folder)<view.RowsCommitted))throw new InvalidDataException("SQLite committed result prefix is incomplete.");
+        try
+        {
+            if(view.StartRow<0||view.RowsCommitted<0||view.Counts is null||view.Counts.Any(p=>p.Value<0||p.Value!=0&&!Categories.Contains(p.Key))||view.Counts.Values.Sum()!=view.RowsCommitted)
+                throw new InvalidDataException("Committed result counts are invalid.");
+            var last=CommittedLastLine(view);
+            if(view.SqliteResultsVersion!=0)
+            {
+                if(view.SqliteResultsVersion!=1)throw new InvalidDataException("Unsupported SQLite result version.");
+                // A primary-key count INSIDE this exact interval proves continuity.
+                // Extra durable rows outside the published prefix are not adopted.
+                if(view.RowsCommitted>0||File.Exists(Path.Combine(folder,"results.sqlite")))
+                    SqliteResultStore.ValidatePrefix(folder,Math.Max(1,view.StartRow),last,view.Counts);
+            }
             if (view.SqliteResultsVersion==0&&((view.VerificationEvidenceVersion>0&&(view.VerificationEvidenceVersion!=1||new FileInfo(Path.Combine(folder,"evidence.idx")).Length<checked(view.RowsCommitted*8))) ||
                 (view.VerificationDurationVersion>0&&(view.VerificationDurationVersion!=1||new FileInfo(Path.Combine(folder,"verification-ms.idx")).Length<checked(view.RowsCommitted*4))) || view.RowsCommitted < 0 || view.Counts.Values.Sum() != view.RowsCommitted ||
                 (view.SrpComputeDurationVersion>0&&(view.SrpComputeDurationVersion!=1||new FileInfo(Path.Combine(folder,"srp-compute-us.idx")).Length<checked(view.RowsCommitted*4))) ||
@@ -203,6 +216,17 @@ public sealed partial class DataFileWorkspace : IDisposable
                 new FileInfo(Path.Combine(folder, "rows.bin")).Length < checked(view.RowsCommitted * 32) ||
                 Categories.Any(c => view.Counts.GetValueOrDefault(c) > 0 && new FileInfo(Path.Combine(folder, c + ".idx")).Length < checked(view.Counts.GetValueOrDefault(c) * 8))))
                 throw new InvalidDataException("Committed index prefix is incomplete; refusing corrupted recovery.");
+        }
+        catch(OverflowException error){throw new InvalidDataException("Committed result interval or counts overflow.",error);}
+    }
+    private static string TerminalCause(string? error)
+    {
+        error??="";
+        // Only these generated recovery annotations are volatile; do not strip
+        // arbitrary diagnostic text that may be the actual failure cause.
+        foreach(var marker in new[]{"；已恢复历史终态，元数据修复失败：","；已恢复元数据终态，历史修复失败："})
+        {var at=error.IndexOf(marker,StringComparison.Ordinal);if(at>=0)error=error[..at];}
+        return error;
     }
     private Persisted ReconcileTerminal(string owner,Persisted saved,string folder)
     {
@@ -212,7 +236,9 @@ public sealed partial class DataFileWorkspace : IDisposable
         if(other.Id!=saved.View.Id||other.ResultDirectory!=saved.View.ResultDirectory)
             throw new InvalidDataException("任务终态记录冲突：历史与元数据身份或目录不一致。");
         var metadataTerminal=IsTerminal(saved.View.State);var historyTerminal=IsTerminal(other.State);
-        if(metadataTerminal&&historyTerminal&&(saved.View.State!=other.State||saved.View.RowsCommitted!=other.RowsCommitted))
+        if(metadataTerminal&&historyTerminal&&(saved.View.State!=other.State||saved.View.RowsCommitted!=other.RowsCommitted||
+            saved.View.StartRow!=other.StartRow||saved.View.SqliteResultsVersion!=other.SqliteResultsVersion||saved.View.Counts is null||other.Counts is null||
+            saved.View.Counts.Keys.Concat(other.Counts.Keys).Any(c=>saved.View.Counts.GetValueOrDefault(c)!=other.Counts.GetValueOrDefault(c))||TerminalCause(saved.View.Error)!=TerminalCause(other.Error)))
             throw new InvalidDataException($"任务终态记录冲突：元数据={saved.View.State}/{saved.View.RowsCommitted}，历史={other.State}/{other.RowsCommitted}；未覆盖任一原始记录。");
         if(saved.View.State=="Running"&&historyTerminal)
         {
@@ -415,7 +441,7 @@ public sealed partial class DataFileWorkspace : IDisposable
         if(live is not null&&query.Length==0)return live with{Preview=true,Query=query,HasMore=(category=="all"?view.RowsFinished:view.Counts.GetValueOrDefault(category))>live.Rows.Count};
         if(view.SqliteResultsVersion>0)
         {
-            rows=view.RowsCommitted==0?[]:SqliteResultStore.Read(job.Folder,category,0,101,-1,Math.Max(1,view.StartRow)+view.RowsCommitted-1,query);
+            rows=view.RowsCommitted==0?[]:SqliteResultStore.Read(job.Folder,category,0,101,Math.Max(1,view.StartRow)-1,CommittedLastLine(view),query);
             if(live is not null)
                 rows=rows.Concat(live.Rows).GroupBy(row=>row.LineNumber).Select(group=>group.First()).OrderBy(row=>row.LineNumber).Take(101).ToList();
             more=rows.Count>100||live?.HasMore==true;if(rows.Count>100)rows.RemoveAt(100);
@@ -436,7 +462,7 @@ public sealed partial class DataFileWorkspace : IDisposable
         if(view.SqliteResultsVersion>0&&view.State!="Running")
         {
             var sqlTotal=category=="all"?view.RowsCommitted:view.Counts.GetValueOrDefault(category);var sqlSkip=checked((page-1)*size);
-            var sqlRows=sqlSkip>=sqlTotal?[]:SqliteResultStore.Read(job.Folder,category,sqlSkip,(int)Math.Min(size,sqlTotal-sqlSkip));
+            var sqlRows=sqlSkip>=sqlTotal?[]:SqliteResultStore.Read(job.Folder,category,sqlSkip,(int)Math.Min(size,sqlTotal-sqlSkip),Math.Max(1,view.StartRow)-1,CommittedLastLine(view));
             var sqlProxy=history.ProxyAddresses(owner,id,sqlRows.Select(row=>row.ProxyCatalogId).ToArray());
             var sqlDevices=history.DeviceDetails(owner,id,sqlRows.Select(row=>row.DeviceCatalogId).ToArray());
             for(var i=0;i<sqlRows.Count;i++)

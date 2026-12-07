@@ -121,6 +121,16 @@ internal sealed class SqliteResultStore : IDisposable
     }
     public void Dispose(){transaction.Dispose();insert.Dispose();db.Dispose();errors?.Dispose();diagnostics?.Dispose();}
     public static long Count(string folder){using var db=Open(folder,true);using var cmd=db.CreateCommand();cmd.CommandText="SELECT count(*) FROM results";return (long)cmd.ExecuteScalar()!;}
+    public static void ValidatePrefix(string folder,long first,long last,IReadOnlyDictionary<string,long> expected)
+    {
+        using var db=Open(folder,true);using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT result,count(*) FROM results WHERE line>=$first AND line<=$last GROUP BY result";
+        cmd.Parameters.AddWithValue("$first",first);cmd.Parameters.AddWithValue("$last",last);
+        var actual=new Dictionary<string,long>();using var reader=cmd.ExecuteReader();
+        while(reader.Read())actual.Add(reader.GetString(0),reader.GetInt64(1));
+        if(actual.Any(p=>!DataFileWorkspace.Categories.Contains(p.Key))||DataFileWorkspace.Categories.Any(c=>actual.GetValueOrDefault(c)!=expected.GetValueOrDefault(c)))
+            throw new InvalidDataException("SQLite committed result prefix is incomplete or category counts conflict.");
+    }
     public static List<DataFileRow> Read(string folder,string category,long offset,int limit,long afterLine=-1,long maximumLine=long.MaxValue,string query="")
     {
         if(query.Length>0)EnsureAccountIndex(folder);
@@ -153,18 +163,18 @@ internal sealed class SqliteResultStore : IDisposable
     // One predicate is shared by the count and streaming bundle queries. Never
     // fabricate blank credentials, export structural rows, or inject extra TXT lines.
     private const string BundleCredentialPredicate="result NOT IN ('Empty','InvalidUtf8','TooLong') AND account IS NOT NULL AND account<>'' AND password IS NOT NULL AND password<>'' AND instr(account,char(0))=0 AND instr(password,char(0))=0 AND instr(account,char(9))=0 AND instr(password,char(9))=0 AND instr(account,char(10))=0 AND instr(password,char(10))=0 AND instr(account,char(13))=0 AND instr(password,char(13))=0";
-    public static (long Valid,long Rejected) BundleCredentialCounts(string folder,string category,long maximumLine)
+    public static (long Valid,long Rejected) BundleCredentialCounts(string folder,string category,long maximumLine,long minimumLine=1)
     {
         using var db=Open(folder,true);using var cmd=db.CreateCommand();
-        cmd.CommandText="SELECT count(*),coalesce(sum(CASE WHEN "+BundleCredentialPredicate+" THEN 1 ELSE 0 END),0) FROM results WHERE result=$category AND line<=$maximum";
-        cmd.Parameters.AddWithValue("$category",category);cmd.Parameters.AddWithValue("$maximum",maximumLine);
+        cmd.CommandText="SELECT count(*),coalesce(sum(CASE WHEN "+BundleCredentialPredicate+" THEN 1 ELSE 0 END),0) FROM results WHERE result=$category AND line>=$minimum AND line<=$maximum";
+        cmd.Parameters.AddWithValue("$category",category);cmd.Parameters.AddWithValue("$minimum",minimumLine);cmd.Parameters.AddWithValue("$maximum",maximumLine);
         using var reader=cmd.ExecuteReader();reader.Read();var total=reader.GetInt64(0);var valid=reader.GetInt64(1);return(valid,total-valid);
     }
-    public static async Task ExportBundleCredentials(string folder,string category,Stream output,Stream rejected,CancellationToken token,Action<long,long> progress,long maximumLine)
+    public static async Task ExportBundleCredentials(string folder,string category,Stream output,Stream rejected,CancellationToken token,Action<long,long> progress,long maximumLine,long minimumLine=1)
     {
         using var db=Open(folder,true);using var cmd=db.CreateCommand();
-        cmd.CommandText="SELECT line,account,password,result,CASE WHEN "+BundleCredentialPredicate+" THEN 1 ELSE 0 END FROM results WHERE result=$category AND line<=$maximum ORDER BY line";
-        cmd.Parameters.AddWithValue("$category",category);cmd.Parameters.AddWithValue("$maximum",maximumLine);
+        cmd.CommandText="SELECT line,account,password,result,CASE WHEN "+BundleCredentialPredicate+" THEN 1 ELSE 0 END FROM results WHERE result=$category AND line>=$minimum AND line<=$maximum ORDER BY line";
+        cmd.Parameters.AddWithValue("$category",category);cmd.Parameters.AddWithValue("$minimum",minimumLine);cmd.Parameters.AddWithValue("$maximum",maximumLine);
         using var reader=cmd.ExecuteReader();long bytes=0,processed=0;
         while(await reader.ReadAsync(token))
         {
@@ -180,9 +190,9 @@ internal sealed class SqliteResultStore : IDisposable
             progress(bytes,++processed);
         }
     }
-    public static async Task<long> Export(string folder,string category,Stream output,bool details,CancellationToken token,Action<long,long>? progress,long maximumLine=long.MaxValue)
+    public static async Task<long> Export(string folder,string category,Stream output,bool details,CancellationToken token,Action<long,long>? progress,long maximumLine=long.MaxValue,long minimumLine=1)
     {
-        long count=0,bytes=0;long offset=0;
+        long count=0,bytes=0;long offset=minimumLine;
         async Task WriteText(string text){var data=Encoding.UTF8.GetBytes(text);await output.WriteAsync(data,token);bytes+=data.Length;}
         if(details)await WriteText("行号\t账号\t密码\t结果\t阶段\tHTTP\tEC\tHSC\tAU\t业务码\t验证毫秒\tSRP微秒\t超时次数\t原因\t苹果原始原因\r\n");
         while(true)
@@ -195,7 +205,8 @@ internal sealed class SqliteResultStore : IDisposable
                 await WriteText(details?string.Join('\t',new object?[]{row.LineNumber,row.Account,row.Password,row.Status,Stage(row.Stage),row.HttpStatus,row.Ec,row.Hsc,row.Au,row.BusinessCode,row.VerificationElapsedMs,row.SrpComputeMicroseconds,row.TimeoutCount,row.Reason,row.AppleRawReason}.Select(x=>Cell(x?.ToString()??"")))+"\r\n":row.Account+"----"+row.Password+"\r\n");
                 count++;progress?.Invoke(bytes,count);
             }
-            offset=rows[^1].LineNumber+1;
+            if(rows[^1].LineNumber==maximumLine)break;
+            offset=checked(rows[^1].LineNumber+1);
         }
         return bytes;
     }

@@ -41,7 +41,7 @@ public sealed partial class DataFileWorkspace
             // Single-category healthy exports remain TXT. Anomalies need a ZIP so
             // their explicit report travels with the usable credentials.
             var singleBundleRejected=bundleCategories.Length==1&&file.SqliteResultsVersion>0
-                ?SqliteResultStore.BundleCredentialCounts(source.Folder,bundleCategories[0],Math.Max(1,file.StartRow)+file.RowsCommitted-1).Rejected:0;
+                ?SqliteResultStore.BundleCredentialCounts(source.Folder,bundleCategories[0],CommittedLastLine(file),Math.Max(1,file.StartRow)).Rejected:0;
             var totalRows = format=="accountPasswordBundle"?bundleCategories.Sum(item=>file.Counts.GetValueOrDefault(item)):category=="all"?file.RowsCommitted:file.Counts.GetValueOrDefault(category);
             var name=format switch
             {
@@ -119,15 +119,15 @@ public sealed partial class DataFileWorkspace
                             long rejectedRows=0,credentialRows=0;
                             using(var archive=new ZipArchive(target,ZipArchiveMode.Create,true))
                             {
-                                var exportTime=initial.Name[..19];var job=Find(owner,initial.FileId);var maximumLine=Math.Max(1,fileView.StartRow)+fileView.RowsCommitted-1;
+                                var exportTime=initial.Name[..19];var job=Find(owner,initial.FileId);var maximumLine=CommittedLastLine(fileView);
                                 foreach(var category in categories)
                                 {
                                     token.ThrowIfCancellationRequested();var categoryRows=fileView.Counts.GetValueOrDefault(category);
-                                    var stats=fileView.SqliteResultsVersion>0?SqliteResultStore.BundleCredentialCounts(job.Folder,category,maximumLine):(categoryRows,0L);
+                                    var stats=fileView.SqliteResultsVersion>0?SqliteResultStore.BundleCredentialCounts(job.Folder,category,maximumLine,Math.Max(1,fileView.StartRow)):(categoryRows,0L);
                                     var entry=archive.CreateEntry(AccountPasswordExportName(category,stats.Item1,exportTime),CompressionLevel.Optimal);
                                     await using(var entryStream=entry.Open())
                                     {
-                                        if(fileView.SqliteResultsVersion>0)await SqliteResultStore.ExportBundleCredentials(job.Folder,category,entryStream,rejected,token,(_,rows)=>progress(file.Position,rowsDone+rows),maximumLine);
+                                        if(fileView.SqliteResultsVersion>0)await SqliteResultStore.ExportBundleCredentials(job.Folder,category,entryStream,rejected,token,(_,rows)=>progress(file.Position,rowsDone+rows),maximumLine,Math.Max(1,fileView.StartRow));
                                         else await ExportAccountPasswordAsync(owner,initial.FileId,category,entryStream,token,(_,rows)=>progress(file.Position,rowsDone+rows));
                                     }
                                     credentialRows+=stats.Item1;rejectedRows+=stats.Item2;rowsDone+=stats.Item1+stats.Item2;progress(file.Position,rowsDone);
@@ -148,7 +148,7 @@ public sealed partial class DataFileWorkspace
                     else if(categories.Length==1)bytes=await ExportAccountPasswordAsync(owner,initial.FileId,categories[0],target,token,progress);
                     else bytes=0;
                 }
-                else if(initial.Format=="details"){var saved=Get(owner,initial.FileId);bytes=await SqliteResultStore.Export(Find(owner,initial.FileId).Folder,initial.Category,target,true,token,progress,Math.Max(1,saved.StartRow)+saved.RowsCommitted-1);}
+                else if(initial.Format=="details"){var saved=Get(owner,initial.FileId);bytes=await SqliteResultStore.Export(Find(owner,initial.FileId).Folder,initial.Category,target,true,token,progress,CommittedLastLine(saved),Math.Max(1,saved.StartRow));}
                 else bytes = initial.Format=="accountPassword"
                     ?await ExportAccountPasswordAsync(owner,initial.FileId,initial.Category,target,token,progress)
                     :await ExportAsync(owner,initial.FileId,initial.Category,target,token,progress);
@@ -167,7 +167,7 @@ public sealed partial class DataFileWorkspace
     // No headers/status/proxy columns, no password trimming, UTF8(no BOM)+CRLF.
     private async Task<long> ExportAccountPasswordAsync(string owner,string id,string category,Stream output,CancellationToken token,Action<long,long> progress)
     {
-        var job=Find(owner,id);var view=Get(owner,id);if(view.SqliteResultsVersion>0)return await SqliteResultStore.Export(job.Folder,category,output,false,token,progress,Math.Max(1,view.StartRow)+view.RowsCommitted-1);VerifySource(job);
+        var job=Find(owner,id);var view=Get(owner,id);if(view.SqliteResultsVersion>0)return await SqliteResultStore.Export(job.Folder,category,output,false,token,progress,CommittedLastLine(view),Math.Max(1,view.StartRow));VerifySource(job);
         var total=category=="all"?view.RowsCommitted:view.Counts.GetValueOrDefault(category);var clock=Stopwatch.StartNew();
         using var records=new FileStream(Path.Combine(job.Folder,"rows.bin"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite,65536);
         using var index=category=="all"||total==0?null:new FileStream(Path.Combine(job.Folder,category+".idx"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite,65536);

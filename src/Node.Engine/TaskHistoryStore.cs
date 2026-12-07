@@ -76,8 +76,11 @@ internal sealed partial class TaskHistoryStore
         if(offset<0||limit is <1 or >100)throw new ArgumentException();
         lock(sync){using var db=Open();using var count=db.CreateCommand();count.CommandText="SELECT count(*) FROM tasks WHERE owner=$owner";count.Parameters.AddWithValue("$owner",owner);var total=(long)count.ExecuteScalar()!;
         using var cmd=db.CreateCommand();cmd.CommandText="SELECT id,created_utc,updated_utc,source_path,view_json FROM tasks WHERE owner=$owner ORDER BY updated_utc DESC,id DESC LIMIT $limit OFFSET $offset";cmd.Parameters.AddWithValue("$owner",owner);cmd.Parameters.AddWithValue("$limit",limit);cmd.Parameters.AddWithValue("$offset",offset);
-        if(resultsOnly){const string clause=" AND json_extract(view_json,'$.ValidationStarted')=1";count.CommandText+=clause;total=(long)count.ExecuteScalar()!;cmd.CommandText=cmd.CommandText.Replace(" ORDER BY",clause+" ORDER BY");}
-        using var reader=cmd.ExecuteReader();var items=new List<TaskHistoryItem>();while(reader.Read()){var view=JsonSerializer.Deserialize<DataFileView>(reader.GetString(4))!;items.Add(new(){Id=reader.GetString(0),Name=view.Name,CreatedUtc=reader.GetString(1),UpdatedUtc=reader.GetString(2),State=view.State,RowsCommitted=view.RowsCommitted,TotalBytes=view.TotalBytes,DebugMode=view.DebugMode,SourceAvailable=File.Exists(reader.GetString(3)),SourcePath=reader.GetString(3),View=view});}return new(){Total=total,Offset=offset,Limit=limit,Items=items};}
+        if(resultsOnly){const string clause=" AND CASE WHEN json_valid(view_json) THEN coalesce(json_extract(view_json,'$.ValidationStarted'),0) ELSE 1 END=1";count.CommandText+=clause;total=(long)count.ExecuteScalar()!;cmd.CommandText=cmd.CommandText.Replace(" ORDER BY",clause+" ORDER BY");}
+        using var reader=cmd.ExecuteReader();var items=new List<TaskHistoryItem>();while(reader.Read()){DataFileView view;
+            try{view=JsonSerializer.Deserialize<DataFileView>(reader.GetString(4))??throw new JsonException("Missing history view.");}
+            catch(JsonException error){view=new(){Id=reader.GetString(0),Name="历史记录损坏",State="Failed",Error="历史记录不可用／冲突："+error.Message};}
+            items.Add(new(){Id=reader.GetString(0),Name=view.Name,CreatedUtc=reader.GetString(1),UpdatedUtc=reader.GetString(2),State=view.State,RowsCommitted=view.RowsCommitted,TotalBytes=view.TotalBytes,DebugMode=view.DebugMode,SourceAvailable=File.Exists(reader.GetString(3)),SourcePath=reader.GetString(3),View=view});}return new(){Total=total,Offset=offset,Limit=limit,Items=items};}
     }
     public void Delete(string owner,string id)
     {
