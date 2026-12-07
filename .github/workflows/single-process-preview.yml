@@ -49,6 +49,12 @@ jobs:
         run: |
           & ./samples/SingleProcessPreview/Test-StartupTrace.ps1 -ExePath (Resolve-Path dist/SingleProcessPreview.exe).Path
           if ($LASTEXITCODE -ne 0) { throw 'Startup trace test failed' }
+      - name: Verify portable SQLite and log isolation with concurrent EXEs
+        shell: pwsh
+        run: |
+          & ./samples/SingleProcessPreview/Test-PortableStorage.ps1 -Exe ./dist/SingleProcessPreview.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Portable instances test failed' }
+          Add-Content -Path dist/benchmark.txt -Value 'portable_multi_process_ok=1'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -77,7 +83,7 @@ jobs:
   publish-preview:
     if: >-
       github.ref == 'refs/heads/feature/single-process-ui' &&
-      github.event.head_commit.message == 'release(preview): single-preview-0.7.1'
+      github.event.head_commit.message == 'release(preview): single-preview-0.7.2'
     needs: preview
     runs-on: windows-2022
     timeout-minutes: 5
@@ -94,15 +100,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $exe = "dist/SingleProcessPreview.exe"
-          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike '0.7.1*') { throw 'Incorrect preview version' }
+          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike '0.7.2*') { throw 'Incorrect preview version' }
           $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
           "$hash  SingleProcessPreview.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
           $notes = @"
-          Windows x64 单进程离线模拟。桌面右上角只保留“设置”，网页访问和容量演示在该菜单内。
-          调试开关、日志路径和复制按钮移到左侧任务设置。“清空界面”也在左侧，只清理当前视图。
-          移除本次历史入口与最近任务列表。不会扫描或恢复以往任务，不会删除已有数据库。当前任务的 SQLite、分类 TXT 和全量 ZIP 导出仍可使用。
-          Windows 打包版已验证菜单、调试开关、启动、浏览器登录上传及千万行结果导出。实测数据见 benchmark.txt。
+          Windows x64 单进程离线模拟。数据在 EXE 旁边，以实际文件名（不含 .exe）建目录。每次任务在 data/task 中生成独立 SQLite 文件。
+          同一 EXE 双开时，第二个进程使用同名目录中的 instances/2。改名后的 EXE 使用各自的同名目录。运行和调试日志也按实例隔离。
+          打开时不会读取旧任务，不搬移或删除旧 AppData 数据。没有同目录写权限时会给出提示。
+          右上角只保留设置，调试在左侧，已移除本次历史。当前结果和分类 TXT/全量 ZIP 导出保留。Windows 自测见 benchmark.txt。
           SHA-256: $hash
           "@
-          gh release create single-preview-0.7.1 $exe dist/SHA256SUMS.txt dist/benchmark.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "单进程本地模拟 0.7.1 · Windows x64" --notes "$notes"
+          gh release create single-preview-0.7.2 $exe dist/SHA256SUMS.txt dist/benchmark.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "单进程本地模拟 0.7.2 · Windows x64" --notes "$notes"
           if ($LASTEXITCODE -ne 0) { throw "Preview release failed" }
