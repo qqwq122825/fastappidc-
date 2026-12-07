@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using System.Windows.Forms;
 
 namespace SingleProcessPreview;
@@ -14,6 +15,40 @@ internal static class DashboardUiTest
         view.Pending == view.Completed - view.Committed && view.Remaining == view.Total - view.Completed &&
         view.Completed == view.Correct + view.Incorrect + view.Inactive + view.Locked + view.TwoFactor +
             view.Missing + view.TimedOut + view.Other;
+
+    private readonly record struct Evidence(int Samples, long SqlRows, bool ReachedEnd,
+        bool HasRender, bool HasParse, bool HasCompute, long Bytes);
+
+    private static Evidence ReadTraceEvidence(string path)
+    {
+        int samples = 0;
+        long rows = 0, bytes = 0;
+        bool reachedEnd = false, render = false, parse = false, compute = false;
+        foreach (string file in new[] { path + ".1", path })
+        {
+            if (!File.Exists(file)) continue;
+            bytes += new FileInfo(file).Length;
+            foreach (string line in File.ReadLines(file))
+            {
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                if (root.GetProperty("type").GetString() == "sample") samples++;
+                if (root.GetProperty("type").GetString() == "session_stop" &&
+                    root.GetProperty("returned").GetInt32() == FullSize &&
+                    root.GetProperty("committed").GetInt32() == FullSize) reachedEnd = true;
+                if (!root.TryGetProperty("stages", out var spans)) continue;
+                foreach (var stage in spans.EnumerateArray())
+                    switch (stage.GetProperty("stage").GetString())
+                    {
+                        case "sqlite.commit": rows += stage.GetProperty("units").GetInt64(); break;
+                        case "ui.render": render = true; break;
+                        case "file.parse.pairs": parse = true; break;
+                        case "batch.compute": compute = true; break;
+                    }
+            }
+        }
+        return new(samples, rows, reachedEnd, render, parse, compute, bytes);
+    }
 
     private static bool Filtered(DataGridView grid, string outcome) =>
         grid.Rows.Count == 100 && grid.Rows.Cast<DataGridViewRow>().All(row =>
@@ -69,6 +104,11 @@ internal static class DashboardUiTest
                 result = 320;
                 temp = Directory.CreateTempSubdirectory("PreviewDashboard-");
                 form.ResultDirectory = temp.CreateSubdirectory("DB").FullName;
+                string traceDir = Path.Combine(temp.FullName, "trace");
+                form.DebugDirectory = traceDir;
+                var traceToggle = Find<Button>("scaleDebug");
+                var tracePathBox = Find<TextBox>("scaleDebugPath");
+                if (DebugTrace.Enabled || Directory.Exists(traceDir)) return;
                 result = 250;
                 var rows = Find<NumericUpDown>("scaleRows");
                 var concurrency = Find<NumericUpDown>("scaleConcurrency");
@@ -99,6 +139,16 @@ internal static class DashboardUiTest
                 if (!await UntilAsync(() => SimulationView.Current is
                     { Total: 12, Active: 3, Concurrency: 3, Completed: 0 })) return;
 
+                // The toggle must work while the simulated run owns the task controls.
+                result = 550;
+                traceToggle.PerformClick();
+                if (!await UntilAsync(() => DebugTrace.Enabled && traceToggle.Enabled &&
+                    tracePathBox.Text == DebugTrace.CurrentFile)) return;
+                var liveTrace = DebugTrace.CurrentFile;
+                if (liveTrace is null || !File.Exists(liveTrace)) return;
+                traceToggle.PerformClick();
+                if (!await UntilAsync(() => !DebugTrace.Enabled && traceToggle.Enabled) ||
+                    tracePathBox.Text != liveTrace) return;
                 result = 254;
                 // Pause after output exists, so draining a writer at pause is testable.
                 if (!await UntilAsync(() => SimulationView.Current is { Active: > 0, Completed: > 0 } &&
@@ -232,6 +282,13 @@ internal static class DashboardUiTest
                 // back to the same WinForms synchronization context as the buttons.
                 result = 270;
                 form.SelectSample(path);
+                result = 551;
+                traceToggle.PerformClick();
+                if (!await UntilAsync(() => DebugTrace.Enabled && traceToggle.Enabled &&
+                    tracePathBox.Text == DebugTrace.CurrentFile)) return;
+                var wholeRunTrace = DebugTrace.CurrentFile;
+                if (wholeRunTrace is null || !File.Exists(wholeRunTrace) || wholeRunTrace == liveTrace) return;
+                result = 270;
                 int thread = Environment.CurrentManagedThreadId;
                 int heartbeats = 0, lastCount = 0, lastCommitted = 0, peakPending = 0, observedUpdates = 0;
                 SimulationView? lastRunView = null;
@@ -289,6 +346,14 @@ internal static class DashboardUiTest
                     if (!await UntilAsync(() => Filtered(grid, outcomes[index])) ||
                         SimulationView.Current != done) return;
                 }
+                // Verify that the packaged GUI produced the file the operator sees.
+                result = 552;
+                traceToggle.PerformClick();
+                if (!await UntilAsync(() => !DebugTrace.Enabled && traceToggle.Enabled) ||
+                    DebugTrace.HasLoss || tracePathBox.Text != wholeRunTrace) return;
+                var evidence = await Task.Run(() => ReadTraceEvidence(wholeRunTrace));
+                if (evidence.Samples < 1 || evidence.SqlRows != FullSize || !evidence.ReachedEnd ||
+                    !evidence.HasRender || !evidence.HasParse || !evidence.HasCompute) return;
                 result = 274;
                 filter.SelectedIndex = 0;
                 clear.PerformClick();
@@ -299,6 +364,7 @@ internal static class DashboardUiTest
                 temp = null;
                 Summary = FormattableString.Invariant($"synthetic_gui_rows={done.Completed} gui_input_bytes={inputBytes} gui_wall_ms={elapsed.ElapsedMilliseconds} sampled_peak_pending={peakPending} final_pending={done.Pending} gui_progress_snapshots={observedUpdates} gui_heartbeat_count={heartbeats} gui_max_heartbeat_gap_ms={maxGap} gui_categories={outcomes.Length} gui_rows_per_category=100")
                     + FormattableString.Invariant($" sqlite_categories_match=8 sqlite_rows={persisted.Count} sqlite_unique={persisted.DistinctNumbers} sqlite_state={persisted.State} sqlite_bytes={databaseBytes}");
+                Summary += FormattableString.Invariant($" debug_gui_enabled=1 debug_gui_samples={evidence.Samples} debug_gui_commit_rows={evidence.SqlRows} debug_gui_bytes={evidence.Bytes}");
                 result = 0;
             }
             catch (Exception) { /* Return only the checkpoint number. */ }
@@ -309,6 +375,7 @@ internal static class DashboardUiTest
                     stop.PerformClick();
                     await UntilAsync(() => Find<Button>("scaleStart").Enabled);
                 }
+                DebugTrace.Stop();
                 try { temp?.Delete(true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 form.Close();
             }

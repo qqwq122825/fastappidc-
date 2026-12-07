@@ -93,24 +93,29 @@ internal sealed class PreviewServer : IAsyncDisposable
 
     internal static async Task<PreviewServer> StartAsync(IPAddress address)
     {
-        if (!address.Equals(IPAddress.Loopback) && (!IsPrivateV4(address) || !LocalAddresses().Contains(address)))
-            throw new ArgumentException("请选择本机的局域网地址。", nameof(address));
-        var server = new PreviewServer(address);
+        using var span = DebugTrace.Measure("web.start");
         try
         {
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            await server.app.StartAsync(deadline.Token).ConfigureAwait(false);
-            var endpoint = new Uri(server.app.Urls.Single());
-            if (!string.Equals(endpoint.Host, address.ToString(), StringComparison.Ordinal) || endpoint.Port <= 0)
-                throw new InvalidOperationException("Unexpected binding.");
-            server.origin = endpoint.GetLeftPart(UriPartial.Authority);
-            return server;
+            if (!address.Equals(IPAddress.Loopback) && (!IsPrivateV4(address) || !LocalAddresses().Contains(address)))
+                throw new ArgumentException("请选择本机的局域网地址。", nameof(address));
+            var server = new PreviewServer(address);
+            try
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                await server.app.StartAsync(deadline.Token).ConfigureAwait(false);
+                var endpoint = new Uri(server.app.Urls.Single());
+                if (!string.Equals(endpoint.Host, address.ToString(), StringComparison.Ordinal) || endpoint.Port <= 0)
+                    throw new InvalidOperationException("Unexpected binding.");
+                server.origin = endpoint.GetLeftPart(UriPartial.Authority);
+                return server;
+            }
+            catch
+            {
+                await server.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
         }
-        catch
-        {
-            await server.DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
+        catch { span.Fail(); throw; }
     }
 
     private async Task HandleAsync(HttpContext context)
@@ -131,7 +136,9 @@ internal sealed class PreviewServer : IAsyncDisposable
         if (r.Path == "/" && HttpMethods.IsGet(r.Method))
         {
             response.ContentType = "text/html; charset=utf-8";
-            await response.Body.WriteAsync(html, context.RequestAborted);
+            using var span = DebugTrace.Measure("web.page.send", html.Length);
+            try { await response.Body.WriteAsync(html, context.RequestAborted); }
+            catch { span.Fail(); throw; }
             return;
         }
         bool change = r.Path == "/view" && HttpMethods.IsPost(r.Method);
@@ -145,7 +152,9 @@ internal sealed class PreviewServer : IAsyncDisposable
         if (r.Path == "/simulation")
         {
             response.ContentType = "application/json; charset=utf-8";
-            await JsonSerializer.SerializeAsync(response.Body, SimulationView.Current, Json, context.RequestAborted);
+            using var span = DebugTrace.Measure("web.simulation.send");
+            try { await JsonSerializer.SerializeAsync(response.Body, SimulationView.Current, Json, context.RequestAborted); }
+            catch { span.Fail(); throw; }
             return;
         }
         if (change)
@@ -165,6 +174,7 @@ internal sealed class PreviewServer : IAsyncDisposable
             var bytes = new byte[(int)r.ContentLength.Value];
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
             budget.CancelAfter(TimeSpan.FromSeconds(4));
+            using var span = DebugTrace.Measure("web.view.receive");
             try
             {
                 await r.Body.ReadExactlyAsync(bytes, budget.Token);
@@ -177,18 +187,26 @@ internal sealed class PreviewServer : IAsyncDisposable
                 if (Volatile.Read(ref stopping) != 0) { response.StatusCode = 410; return; }
                 PreviewState.Set(data.GetString()!);
             }
-            catch (JsonException) { response.StatusCode = 400; return; }
-            catch (OperationCanceledException) { response.StatusCode = 408; return; }
+            catch (JsonException) { span.Fail(); response.StatusCode = 400; return; }
+            catch (OperationCanceledException) { span.Fail(); response.StatusCode = 408; return; }
+            catch { span.Fail(); throw; }
         }
         response.ContentType = "application/json; charset=utf-8";
-        await JsonSerializer.SerializeAsync(response.Body, PreviewState.Current, Json, context.RequestAborted);
+        using var send = DebugTrace.Measure("web.snapshot.send");
+        try { await JsonSerializer.SerializeAsync(response.Body, PreviewState.Current, Json, context.RequestAborted); }
+        catch { send.Fail(); throw; }
     }
 
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref stopping, 1) != 0) return;
+        using var span = DebugTrace.Measure("web.stop");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-        try { await app.StopAsync(deadline.Token).ConfigureAwait(false); }
-        finally { await app.DisposeAsync().ConfigureAwait(false); }
+        try
+        {
+            try { await app.StopAsync(deadline.Token).ConfigureAwait(false); }
+            finally { await app.DisposeAsync().ConfigureAwait(false); }
+        }
+        catch { span.Fail(); throw; }
     }
 }

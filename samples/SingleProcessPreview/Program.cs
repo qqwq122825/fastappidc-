@@ -10,7 +10,15 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        ApplicationConfiguration.Initialize();
+        bool traceFromStartup = args is ["--debug"];
+        if (traceFromStartup) DebugTrace.Start();
+        try { return Run(args); }
+        finally { DebugTrace.Stop(); }
+    }
+
+    private static int Run(string[] args)
+    {
+        using (DebugTrace.Measure("startup.winforms")) ApplicationConfiguration.Initialize();
         if (args is ["--self-test"] or ["--self-test", "--report"])
         {
             PreviewLog.Testing = true;
@@ -19,6 +27,9 @@ internal static class Program
             if (PreviewState.Current.State != "idle") return 9;
             int logs = PreviewLog.SelfTest();
             if (logs != 0) return logs;
+            string traceReport = "";
+            int trace = Task.Run(() => DebugTraceTests.Run(out traceReport)).GetAwaiter().GetResult();
+            if (trace != 0) return trace;
             int memory = Task.Run(MemoryReadTestChecks.Run).GetAwaiter().GetResult();
             if (memory != 0) return memory;
             int cpu = CpuSample.SelfTest(out string cpuReport);
@@ -39,6 +50,7 @@ internal static class Program
                 report.WriteLine(SimulationTests.Summary);
                 report.WriteLine(DashboardUiTest.Summary);
                 report.WriteLine(cpuReport);
+                report.WriteLine(traceReport);
             }
             int local = Task.Run(LocalDemoTests.RunAsync).GetAwaiter().GetResult();
             return local != 0 ? local : Task.Run(PreviewSelfTest.RunAsync).GetAwaiter().GetResult();
@@ -46,9 +58,19 @@ internal static class Program
 
         using var log = PreviewLog.App;
         log.Record(PreviewEvent.Opened);
-        using var form = new DashboardForm();
-        try { Application.Run(form); }
-        finally { WebAccessDialog.Shutdown(); log.Record(PreviewEvent.Closed); }
+        DashboardForm form;
+        using (DebugTrace.Measure("startup.dashboard")) form = new DashboardForm();
+        using (form)
+        {
+            form.Shown += (_, _) => DebugTrace.Mark("startup.shown");
+            try { Application.Run(form); }
+            finally
+            {
+                DebugTrace.Mark("app.loop.exit");
+                using (DebugTrace.Measure("app.shutdown.web")) WebAccessDialog.Shutdown();
+                log.Record(PreviewEvent.Closed);
+            }
+        }
         return Environment.ExitCode;
     }
 }

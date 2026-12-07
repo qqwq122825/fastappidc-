@@ -189,6 +189,7 @@ internal sealed class LocalDemoForm : Form
             return Task.CompletedTask;
         }
         selectedPath = path;
+        DebugTrace.Mark("local.selected");
         ShowSelection();
         UpdateActions();
         return Task.CompletedTask;
@@ -212,6 +213,8 @@ internal sealed class LocalDemoForm : Form
         fileOperation = operation;
         UpdateActions();
         SetMessage(writing ? "正在生成合成样例…" : "正在读取并检查演示文件…");
+        using var activity = writing
+            ? DebugTrace.Measure("local.save") : DebugTrace.Measure("local.import");
         try
         {
             if (!string.Equals(Path.GetExtension(path), ".txt", StringComparison.OrdinalIgnoreCase))
@@ -227,10 +230,13 @@ internal sealed class LocalDemoForm : Form
             if (closing || operation.IsCancellationRequested) return;
             demo = loaded;
             int displayed = Math.Min(loaded.Rows.Count, PreviewLimit);
-            for (int i = 0; i < displayed; i++)
-                grid.Rows.Add(i + 1, loaded.Rows[i].Name, loaded.Rows[i].Status, "—");
-            grid.ClearSelection();
-            demo.Start((int)concurrency.Value);
+            using (DebugTrace.Measure("local.grid.populate", displayed))
+            {
+                for (int i = 0; i < displayed; i++)
+                    grid.Rows.Add(i + 1, loaded.Rows[i].Name, loaded.Rows[i].Status, "—");
+                grid.ClearSelection();
+            }
+            using (DebugTrace.Measure("local.start", loaded.Rows.Count)) demo.Start((int)concurrency.Value);
             SetMessage("正在模拟验证。可随时停止。");
             Render();
             timer.Start();
@@ -238,17 +244,20 @@ internal sealed class LocalDemoForm : Form
         catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
         catch (IOException ex) when (writing && (ex.HResult & 0xffff) is 80 or 183)
         {
+            activity.Fail();
             PreviewLog.App.Record(PreviewEvent.LocalImportError, error: ex);
             if (!closing) SetMessage("同名文件已存在，未覆盖原文件。请另选一个新文件名。", true);
         }
         catch (InvalidDataException ex)
         {
+            activity.Fail();
             PreviewLog.App.Record(PreviewEvent.LocalImportError, error: ex);
             // LocalDemo reports only validation rules and physical line numbers.
             if (!closing) SetMessage(ex.Message, true);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not AccessViolationException)
         {
+            activity.Fail();
             PreviewLog.App.Record(PreviewEvent.LocalImportError, error: ex);
             if (closing) return;
             if (!writing) ResetView(keepSelection: true);
@@ -274,7 +283,7 @@ internal sealed class LocalDemoForm : Form
         }
         if (demo?.Running != true) return;
         timer.Stop();
-        demo.Stop();
+        using (DebugTrace.Measure("local.stop")) demo.Stop();
         Render();
     }
 

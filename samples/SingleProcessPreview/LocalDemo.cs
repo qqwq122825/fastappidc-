@@ -36,7 +36,13 @@ internal sealed class LocalDemo
     internal int Incorrect { get; private set; }
 
     internal static Task<LocalDemo> LoadAsync(string path, CancellationToken token, TimeProvider? clock = null)
-        => Task.Run(() => Parse(path, token, clock ?? TimeProvider.System), token);
+        => Task.Run(() =>
+        {
+            using var span = DebugTrace.Measure("local.parse");
+            try { return Parse(path, token, clock ?? TimeProvider.System); }
+            catch (OperationCanceledException) { DebugTrace.Mark("local.cancelled"); throw; }
+            catch { span.Fail(); throw; }
+        }, token);
 
     private static LocalDemo Parse(string path, CancellationToken token, TimeProvider clock)
     {
@@ -91,9 +97,15 @@ internal sealed class LocalDemo
             throw new InvalidDataException("请保存为 .txt 文件。");
         var bytes = StrictUtf8.GetBytes(string.Concat(Enumerable.Range(1, 12)
             .Select(n => FormattableString.Invariant($"demo{n:000}----mock{n:000}\r\n"))));
-        await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, true);
-        await stream.WriteAsync(bytes, token);
-        await stream.FlushAsync(token);
+        using var span = DebugTrace.Measure("local.sample.write", bytes.Length);
+        try
+        {
+            await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, true);
+            await stream.WriteAsync(bytes, token);
+            await stream.FlushAsync(token);
+        }
+        catch (OperationCanceledException) { DebugTrace.Mark("local.cancelled"); throw; }
+        catch { span.Fail(); throw; }
     }
 
     // The UI timer animates a limited number of rows. Each duration and result is

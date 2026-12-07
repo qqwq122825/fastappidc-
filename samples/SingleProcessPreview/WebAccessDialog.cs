@@ -62,7 +62,12 @@ internal sealed class WebAccessDialog : Form
         {
             try
             {
-                var ips = await Task.Run(() => PreviewServer.LocalAddresses().ToArray());
+                var ips = await Task.Run(() =>
+                {
+                    using var span = DebugTrace.Measure("web.interfaces");
+                    try { return PreviewServer.LocalAddresses().ToArray(); }
+                    catch { span.Fail(); throw; }
+                });
                 if (IsDisposed || Disposing) return;
                 foreach (var ip in ips) interfaces.Items.Add(new Choice($"局域网    {ip}", ip));
                 if (ips.Length == 0 && server is null) status.Text = "未发现局域网 IPv4 地址，可使用本机访问。";
@@ -109,7 +114,7 @@ internal sealed class WebAccessDialog : Form
 
     private static async Task ReplaceAsync(IPAddress? address)
     {
-        await Lifetime.WaitAsync().ConfigureAwait(false);
+        using (DebugTrace.Measure("web.lifetime.wait")) await Lifetime.WaitAsync().ConfigureAwait(false);
         try
         {
             var previous = server;

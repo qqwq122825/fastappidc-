@@ -6,6 +6,14 @@ namespace SingleProcessPreview;
 internal sealed partial class DashboardForm
 {
     private const int RefreshIntervalMs = 1_000;
+    private readonly System.Windows.Forms.Timer debugPulse = new() { Interval = 200 };
+    private bool changingTrace, lostTrace;
+    private string? displayedTracePath;
+    private string currentPhase = "ui.phase.idle";
+    private IDisposable? closeWait;
+    private int lastReturned, lastCommitted;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal string? DebugDirectory { get; set; }
     private int previewCount = -1;
     private VirtualSimulation? previewSource;
     private static readonly int[] Factors = [1, 100, 10_000, 100_000, 0];
@@ -28,6 +36,7 @@ internal sealed partial class DashboardForm
     {
         LayoutDashboard();
         BindFiles();
+        BindDebugControls();
         filter.SelectedIndexChanged += (_, _) => ShowPage();
         grid.CellValueNeeded += (_, e) =>
         {
@@ -58,6 +67,7 @@ internal sealed partial class DashboardForm
         {
             if (!simulating || stopping) return;
             paused = !paused;
+            DebugTrace.Mark(paused ? "ui.pause.request" : "ui.resume.request");
             pause.Text = paused ? "继续" : "暂停";
             PreviewLog.App.Record(paused ? PreviewEvent.Paused : PreviewEvent.Resumed);
         };
@@ -82,12 +92,119 @@ internal sealed partial class DashboardForm
             "本次历史 · 最近 10 次模拟", MessageBoxButtons.OK, MessageBoxIcon.Information);
         FormClosing += (_, e) =>
         {
-            if (!Busy) return;
+            DebugTrace.Mark("ui.close.request");
+            if (!Busy && !changingTrace) return;
             e.Cancel = true;
+            if (!exitPending && DebugTrace.Enabled) closeWait = DebugTrace.Measure("ui.pending.close");
             exitPending = true;
+            debugToggle.Enabled = false;
             RequestStop();
         };
+        FormClosed += (_, _) =>
+        {
+            debugPulse.Stop();
+            closeWait?.Dispose();
+            closeWait = null;
+            DebugTrace.Mark("ui.window.closed");
+        };
         Reset();
+    }
+
+    private void SetPhase(string phase)
+    {
+        currentPhase = phase;
+        DebugTrace.Mark(phase);
+    }
+
+    private void TrackProgress(int returned, int committed)
+    {
+        lastReturned = returned;
+        lastCommitted = committed;
+        DebugTrace.Progress(returned, committed);
+    }
+
+    private void BindDebugControls()
+    {
+        debugToggle.Click += async (_, _) => await ToggleDebugAsync();
+        debugCopy.Click += (_, _) =>
+        {
+            if (string.IsNullOrEmpty(displayedTracePath)) return;
+            try { Clipboard.SetText(displayedTracePath); }
+            catch (System.Runtime.InteropServices.ExternalException) { debugPath.Focus(); debugPath.SelectAll(); }
+        };
+        debugPulse.Tick += (_, _) =>
+        {
+            DebugTrace.UiPulse();
+            if (DebugTrace.HasLoss != lostTrace || !DebugTrace.Enabled)
+                UpdateDebugControls();
+        };
+        UpdateDebugControls();
+        if (DebugTrace.Enabled) AttachTrace();
+    }
+
+    private void AttachTrace()
+    {
+        DebugTrace.UiPulse();
+        DebugTrace.Progress(lastReturned, lastCommitted);
+        DebugTrace.Mark("ui.debug.attached");
+        DebugTrace.Mark(currentPhase);
+        debugPulse.Start();
+    }
+
+    private void UpdateDebugControls(string? operationError = null)
+    {
+        var enabled = DebugTrace.Enabled;
+        if (!enabled) debugPulse.Stop();
+        lostTrace = DebugTrace.HasLoss;
+        debugToggle.Text = enabled ? "关闭调试日志" : "开启调试日志";
+        debugToggle.AccessibleDescription = enabled ? "正在记录，点击结束当前日志" : "点击开始新的调试日志";
+        if (DebugTrace.CurrentFile is { Length: > 0 } path) displayedTracePath = path;
+        debugStatus.Text = operationError ?? (enabled ? (lostTrace ? "调试记录中 · 部分日志未写入" : "调试记录中") :
+            displayedTracePath == null ? (lostTrace ? "调试日志未能开启，请检查目录权限" : "调试日志已关闭") :
+            lostTrace ? "调试已关闭 · 上次日志不完整" : "调试已关闭 · 上次文件");
+        if (debugPath.Text != displayedTracePath) debugPath.Text = displayedTracePath ?? "";
+        debugCopy.Enabled = !string.IsNullOrEmpty(displayedTracePath);
+    }
+
+    // Creating/flushing diagnostic files may block on disk. Keep the message loop
+    // free and serialize toggles. A close request waits only for an in-flight toggle.
+    private async Task ToggleDebugAsync()
+    {
+        if (changingTrace || exitPending || IsDisposed) return;
+        changingTrace = true;
+        debugToggle.Enabled = false;
+        bool opening = !DebugTrace.Enabled, failed = false;
+        debugStatus.Text = opening ? "正在开启调试日志…" : "正在结束调试日志…";
+        try
+        {
+            if (opening)
+            {
+                string? folder = DebugDirectory;
+                var path = await Task.Run(() => DebugTrace.Start(folder));
+                failed = string.IsNullOrEmpty(path);
+                if (!failed && !IsDisposed) AttachTrace();
+            }
+            else
+            {
+                DebugTrace.Mark("ui.debug.disable");
+                debugPulse.Stop();
+                await Task.Run(DebugTrace.Stop);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not AccessViolationException)
+        {
+            failed = true;
+        }
+        finally
+        {
+            changingTrace = false;
+            if (!IsDisposed)
+            {
+                UpdateDebugControls(failed ? (opening ? "调试日志未能开启，请检查目录权限" : "调试日志未能正常结束") : null);
+                debugToggle.Enabled = !exitPending;
+                if (exitPending && !Busy && IsHandleCreated) BeginInvoke(new System.Action(Close));
+            }
+        }
     }
 
     private static void Reveal(Form target)
@@ -98,6 +215,7 @@ internal sealed partial class DashboardForm
 
     private void Reset()
     {
+        DebugTrace.Mark("ui.clear");
         finished.Clear();
         filter.SelectedIndex = 0;
         ForgetSelection();
@@ -119,6 +237,7 @@ internal sealed partial class DashboardForm
     private void RequestStop()
     {
         if (!Busy || stopping) return;
+        DebugTrace.Mark("ui.stop.request");
         stopping = true;
         disk?.Cancel();
         info.Text = "正在结束本次操作，等待当前批次收尾…";
@@ -130,7 +249,8 @@ internal sealed partial class DashboardForm
         simulating = paused = stopping = false;
         disk = null;
         Buttons();
-        if (exitPending) BeginInvoke(new System.Action(Close));
+        SetPhase("ui.phase.idle");
+        if (exitPending && !changingTrace) BeginInvoke(new System.Action(Close));
     }
 
     // UI takes a consistent model snapshot only between bounded advances. SQLite
@@ -138,6 +258,9 @@ internal sealed partial class DashboardForm
     private async Task SimulateAsync()
     {
         if (Busy || exitPending) return;
+        TrackProgress(0, 0);
+        SetPhase("ui.phase.simulating");
+        DebugTrace.Mark("ui.run.start", (int)amount.Value);
         var model = new VirtualSimulation((int)amount.Value, (int)parallel.Value,
             (int)timeout.Value * 1000, (int)retry.Value, Random.Shared.Next());
         int factor = Factors[speed.SelectedIndex];
@@ -149,9 +272,15 @@ internal sealed partial class DashboardForm
         var paint = Stopwatch.StartNew();
         SimulationStore? store = null;
         OfflineBatches? batches = null;
+        bool firstResult = true;
         void ShowState(string status)
         {
-            SimulationView.Publish(SimulationView.Capture(model, status, store?.Committed ?? 0, clock.ElapsedMilliseconds));
+            using (DebugTrace.Measure("ui.snapshot"))
+            {
+                var committed = (int)(store?.Committed ?? 0);
+                TrackProgress(model.Completed, committed);
+                SimulationView.Publish(SimulationView.Capture(model, status, committed, clock.ElapsedMilliseconds));
+            }
             Render(model);
             paint.Restart();
         }
@@ -164,21 +293,30 @@ internal sealed partial class DashboardForm
             store = await Task.Run(() => new SimulationStore(root, model.Total));
             LastDatabase = store.FilePath;
             batches = new OfflineBatches(model, store);
+            DebugTrace.SetWorkSource(batches.DebugProgress);
             clock.Start();
             while (!model.Finished && !stopping)
             {
                 if (paused)
                 {
-                    await batches.DrainAsync();
+                    using (DebugTrace.Measure("ui.pause.drain")) await batches.DrainAsync();
+                    SetPhase("ui.phase.paused");
                     clock.Stop();
                     ShowState("已暂停");
                     while (paused && !stopping) await Task.Delay(35);
                     if (stopping) break;
                     clock.Start();
+                    SetPhase("ui.phase.simulating");
                     ShowState("模拟中");
                 }
                 long until = factor == 0 ? 1_000_000_000_000L : clock.ElapsedMilliseconds * factor;
-                await batches.AdvanceAsync(until);
+                using (DebugTrace.Measure("ui.await.batch")) await batches.AdvanceAsync(until);
+                TrackProgress(model.Completed, (int)store.Committed);
+                if (firstResult && model.Completed > 0)
+                {
+                    DebugTrace.Mark("ui.first.result", model.Completed);
+                    firstResult = false;
+                }
                 if (stopping || paused || model.Finished) continue;
                 if (paint.ElapsedMilliseconds >= RefreshIntervalMs) ShowState("模拟中");
                 if (factor != 0) await Task.Delay(40);
@@ -187,6 +325,7 @@ internal sealed partial class DashboardForm
             if (!model.Finished) model.Stop();
             stopping = true;
             Buttons();
+            SetPhase("ui.phase.draining");
             ShowState("正在收尾");
             await batches.DrainAsync();
             var message = model.Finished ? "已完成" : "已终止";
@@ -194,6 +333,7 @@ internal sealed partial class DashboardForm
             await Task.Run(() => store.Finish(model.Finished));
             clock.Stop();
             ShowState(message);
+            DebugTrace.Mark(model.Finished ? "ui.run.finished" : "ui.run.stopped", model.Completed);
             if (finished.Count == 10) finished.Dequeue();
             finished.Enqueue($"{DateTime.Now:HH:mm:ss}  {message}    {model.Completed:N0} / {model.Total:N0}    {Path.GetFileName(store.FilePath)}");
             PreviewLog.App.Record(model.Finished ? PreviewEvent.Completed : PreviewEvent.Stopped, model.Total, model.Completed);
@@ -206,6 +346,8 @@ internal sealed partial class DashboardForm
                 try { await batches.DrainAsync(); } catch (Exception) { /* Keep the original failure. */ }
             int safe = (int)(store?.Committed ?? 0);
             model.Stop();
+            TrackProgress(model.Completed, safe);
+            DebugTrace.Mark("ui.run.error", safe);
             SimulationView.Failed(SimulationView.Capture(model, "写入中断", safe, clock.ElapsedMilliseconds));
             Render(null);
             PreviewLog.App.Record(PreviewEvent.SimulationError, model.Total, safe, ex);
@@ -214,6 +356,7 @@ internal sealed partial class DashboardForm
         }
         finally
         {
+            DebugTrace.SetWorkSource(null);
             try { if (store is not null) await Task.Run(store.Dispose); }
             catch (Exception ex)
             {
@@ -230,15 +373,17 @@ internal sealed partial class DashboardForm
         using var job = new CancellationTokenSource();
         disk = job;
         Buttons();
+        SetPhase("ui.phase.cpu");
+        using var elapsed = DebugTrace.Measure("ui.cpu");
         info.Text = "正在比较固定数值算例的串行与并行时间。";
         try
         {
             var r = await Task.Run(() => CpuSample.Run(job.Token));
             ioInfo.Text = $"素数 {r.Value:N0} 个 · 串行 {r.SerialMs} ms · 并行 {r.ParallelMs} ms · 并行上限 {r.Workers}";
         }
-        catch (OperationCanceledException) when (job.IsCancellationRequested) { ioInfo.Text = "CPU 算例已取消。"; }
+        catch (OperationCanceledException) when (job.IsCancellationRequested) { ioInfo.Text = "CPU 算例已取消。"; DebugTrace.Mark("ui.cpu.cancel"); }
         catch (Exception ex) when (ex is not OutOfMemoryException and not AccessViolationException)
-        { ioInfo.Text = "CPU 算例未完成。"; PreviewLog.App.Record(PreviewEvent.SimulationError, error: ex); }
+        { elapsed.Fail(); ioInfo.Text = "CPU 算例未完成。"; PreviewLog.App.Record(PreviewEvent.SimulationError, error: ex); }
         finally { info.Text = "CPU 算例与虚拟任务彼此独立。"; EndOperation(); }
     }
 
@@ -250,6 +395,8 @@ internal sealed partial class DashboardForm
         Buttons();
         int size = (int)amount.Value;
         bool automatic = prefetch.Checked;
+        SetPhase("ui.phase.disk");
+        using var elapsed = DebugTrace.Measure("ui.disk", size);
         PreviewLog.App.Record(PreviewEvent.FileTestStarted, size);
         info.Text = "正在单独测试临时文件。右侧保留上次模拟的统计。";
         ioInfo.Text = "正在准备临时文件…";
@@ -261,9 +408,10 @@ internal sealed partial class DashboardForm
             PreviewLog.App.Record(PreviewEvent.FileTestFinished, size, report.Rows);
         }
         catch (OperationCanceledException) when (job.IsCancellationRequested)
-        { ioInfo.Text = "读写测试已取消。"; PreviewLog.App.Record(PreviewEvent.FileTestCancelled); }
+        { DebugTrace.Mark("ui.disk.cancel"); ioInfo.Text = "读写测试已取消。"; PreviewLog.App.Record(PreviewEvent.FileTestCancelled); }
         catch (Exception ex) when (ex is not OutOfMemoryException and not AccessViolationException)
         {
+            elapsed.Fail();
             ioInfo.Text = "读写测试未完成，请检查临时目录权限和可用空间。";
             PreviewLog.App.Record(PreviewEvent.FileTestError, error: ex);
         }
@@ -276,8 +424,9 @@ internal sealed partial class DashboardForm
 
     private void Render(VirtualSimulation? model)
     {
+        using var elapsed = DebugTrace.Measure("ui.render");
         var s = SimulationView.Current;
-        state.Text = $"单进程  ·  离线模拟 0.4.0    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
+        state.Text = $"单进程  ·  离线模拟 0.5.0    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
         int[] counts = [s.Total, s.Completed, s.Remaining, 0, s.Correct, s.Incorrect, s.Inactive, s.Locked,
             s.TwoFactor, s.Missing, s.TimedOut, s.Other];
         for (int i = 0; i < metrics.Length; i++)
@@ -297,6 +446,7 @@ internal sealed partial class DashboardForm
         // Outcome previews only change on a committed completion or a new run.
         if (previewSource != model || previewCount != s.Completed)
         {
+            using var copy = DebugTrace.Measure("ui.copy.previews");
             for (int i = 0; i < pages.Length; i++) pages[i] = model?.Recent(i) ?? [];
             previewSource = model;
             previewCount = s.Completed;
@@ -306,6 +456,7 @@ internal sealed partial class DashboardForm
 
     private void ShowPage()
     {
+        using var elapsed = DebugTrace.Measure("ui.grid");
         rows = pages[Math.Max(filter.SelectedIndex, 0)];
         results.Text = $"当前任务结果    ·    最近 {rows.Length} 行";
         if (grid.RowCount != rows.Length) grid.RowCount = rows.Length;
@@ -324,6 +475,9 @@ internal sealed partial class DashboardForm
         if (disposing && !disposed)
         {
             disposed = true;
+            debugPulse.Dispose();
+            closeWait?.Dispose();
+            closeWait = null;
             ui.Dispose();
             bold.Dispose();
             number.Dispose();

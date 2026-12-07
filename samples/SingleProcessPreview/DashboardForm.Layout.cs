@@ -25,6 +25,14 @@ internal sealed partial class DashboardForm : Form
     private readonly Button sample = Action("scaleSample", "小样例演示");
     private readonly Button scenes = Action("scaleScenes", "示例视图");
     private readonly Button clear = Action("scaleClear", "清空界面");
+    private readonly Button debugToggle = Action("scaleDebug", "开启调试日志");
+    private readonly Button debugCopy = new() { Name = "scaleDebugCopy", Text = "复制路径", AutoSize = true,
+        Dock = DockStyle.Fill, Margin = new Padding(6, 0, 0, 0), Padding = Padding.Empty,
+        FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Accent, Enabled = false };
+    private readonly Label debugStatus = Line("调试日志已关闭");
+    private readonly TextBox debugPath = new() { Name = "scaleDebugPath", Dock = DockStyle.Fill,
+        ReadOnly = true, AccessibleName = "调试日志文件路径", BorderStyle = BorderStyle.FixedSingle,
+        BackColor = Color.White, Margin = new Padding(6, 2, 0, 0), PlaceholderText = "开启后显示日志文件路径，可选中复制" };
     private readonly Button history = Action("scaleHistory", "本次历史");
     private readonly Button preset = Action("scalePreset", "千万行预设");
     private readonly Button io = Action("scaleIO", "读写测试");
@@ -36,7 +44,17 @@ internal sealed partial class DashboardForm : Form
     private readonly Label state = Line(), results = Line();
     private readonly ProgressBar progress = new() { Maximum = 10000, Dock = DockStyle.Fill, Margin = Padding.Empty,
         Name = "scaleProgress", AccessibleName = "模拟进度" };
-    private readonly DataGridView grid = new()
+    // Invalidate only queues a repaint. Time Windows actually drawing the result grid separately.
+    private sealed class TimedResultGrid : DataGridView
+    {
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            using var elapsed = DebugTrace.Measure("ui.grid.paint");
+            base.OnPaint(e);
+        }
+    }
+
+    private readonly DataGridView grid = new TimedResultGrid()
     {
         Name = "scaleGrid", Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackgroundColor = Color.White,
         ReadOnly = true, RowHeadersVisible = false, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
@@ -48,7 +66,7 @@ internal sealed partial class DashboardForm : Form
 
     private void LayoutDashboard()
     {
-        Text = "数据校验 · 离线模拟 0.4.0";
+        Text = "数据校验 · 离线模拟 0.5.0";
         Name = nameof(DashboardForm);
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -60,20 +78,34 @@ internal sealed partial class DashboardForm : Form
         MinimumSize = new Size(1010, 655);
         AutoScroll = true;
 
-        var frame = Stack(52, 0);
+        var frame = Stack(83, 0);
         frame.MinimumSize = new Size(972, 602);
         frame.Padding = new Padding(12);
         Controls.Add(frame);
-        var top = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 1, ColumnCount = 2, BackColor = Color.White,
+        var top = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 2, BackColor = Color.White,
             Margin = Padding.Empty, Padding = new Padding(14, 3, 10, 3) };
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        top.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
+        top.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         state.Font = bold;
         state.ForeColor = Accent;
         top.Controls.Add(state, 0, 0);
         var toolbar = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-        toolbar.Controls.AddRange([sample, cpu, web, scenes, clear, history]);
+        toolbar.Controls.AddRange([sample, cpu, web, scenes, clear, history, debugToggle]);
         top.Controls.Add(toolbar, 1, 0);
+        var logStrip = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
+            Margin = new Padding(0, 1, 0, 2), BackColor = Color.White };
+        logStrip.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        logStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        logStrip.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        debugStatus.AutoSize = true;
+        debugStatus.Name = "scaleDebugState";
+        logStrip.Controls.Add(debugStatus, 0, 0);
+        logStrip.Controls.Add(debugPath, 1, 0);
+        logStrip.Controls.Add(debugCopy, 2, 0);
+        top.Controls.Add(logStrip, 0, 1);
+        top.SetColumnSpan(logStrip, 2);
         frame.Controls.Add(top, 0, 0);
         var content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
             Margin = new Padding(0, 12, 0, 0) };

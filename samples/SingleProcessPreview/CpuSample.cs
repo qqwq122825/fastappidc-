@@ -21,17 +21,23 @@ internal static class CpuSample
         int workers = Math.Clamp(Environment.ProcessorCount, 1, 8);
         var timer = Stopwatch.StartNew();
         int serial = 0;
-        for (int block = 0; block < Blocks; block++)
-            serial += CountBlock(block, token);
+        using (DebugTrace.Measure("cpu.serial", Limit))
+        {
+            for (int block = 0; block < Blocks; block++)
+                serial += CountBlock(block, token);
+        }
         long serialMs = timer.ElapsedMilliseconds;
 
         // Each block owns its result, so arithmetic needs no shared counter or lock.
         var counts = new int[Blocks];
         var options = new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = token };
         timer.Restart();
-        Parallel.For(0, Blocks, options, block => counts[block] = CountBlock(block, token));
         int parallel = 0;
-        foreach (int count in counts) parallel += count;
+        using (DebugTrace.Measure("cpu.parallel", Limit))
+        {
+            Parallel.For(0, Blocks, options, block => counts[block] = CountBlock(block, token));
+            foreach (int count in counts) parallel += count;
+        }
         long parallelMs = timer.ElapsedMilliseconds;
         token.ThrowIfCancellationRequested();
 

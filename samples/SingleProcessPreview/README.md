@@ -1,8 +1,32 @@
-# 单进程离线模拟 0.4.0
+# 单进程离线模拟 0.5.0
 
-[下载 Windows x64 EXE](https://github.com/qqwq122825/fastappidc-/releases/download/single-preview-0.4.0/SingleProcessPreview.exe) · [版本文件和 SHA-256](https://github.com/qqwq122825/fastappidc-/releases/tag/single-preview-0.4.0)
+[下载 Windows x64 EXE](https://github.com/qqwq122825/fastappidc-/releases/download/single-preview-0.5.0/SingleProcessPreview.exe) · [版本文件和 SHA-256](https://github.com/qqwq122825/fastappidc-/releases/tag/single-preview-0.5.0)
 
 独立的 WinForms 单文件程序，不启动后台子进程，不读取原版 data，也不连接登录服务。启动时主页显示空闲，即使存在旧的结果库也不会自动扫描或恢复任务。首页沿用 .28 的左侧设置、右侧 12 项统计和下方结果表。
+
+## 卡在启动或开始任务时，怎么留日志
+
+调试日志默认关闭。若能打开主窗口，点顶部的 **开启调试日志**，再拖入样例、点“开始模拟”。按钮下方显示本次文件的完整路径，可点 **复制路径**。任务中也能打开，但开启之前已开始的操作可能缺少起点。
+
+若刚打开 EXE 就卡住，在 EXE 所在目录打开 PowerShell，用下面的命令启动。程序会在初始化窗口前开始记录。EXE 解压和 .NET 进入程序入口之前的耗时无法用此方式记录。
+
+```powershell
+.\SingleProcessPreview.exe --debug
+```
+
+窗口卡住时可以直接在资源管理器地址栏输入 `%LOCALAPPDATA%\SingleProcessPreview\logs\debug`，复制最新的 `trace-*.jsonl`。同名的 `.jsonl.1` 如存在也一并复制。每秒左右有一条独立采样线程刷出的完整记录。强制结束后可以查看已经写出的样本，最后一行可能不完整，也可能没有 `session_stop`。复现问题时，提供这两个文件和大致发生时间即可，无需分享 TXT、数据库或网页链接。
+
+| 观察哪项 | 如何解读 |
+| --- | --- |
+| `ui_age_ms`、`ui_stalled` | 窗口每 200 毫秒发一次心跳。连续 2 秒没有心跳会标记为停顿。启动早期尚无心跳时为 `null`。 |
+| `active`、`age_ms` | 当前仍未返回的操作和持续时间。连续样本里同一个操作 ID 的时间增长，可区分 `file.parse.pairs` 解析、`batch.compute.queue` 等待计算线程、`sqlite.owner.wait` 等待写入锁、`sqlite.commit` 等待提交等阶段。 |
+| `returned`、`committed`、`pending` | 已产生的模拟结果、SQLite 已确认提交的结果及二者差值。工作线程已连接时可和 `ui_returned`、`ui_committed` 对照。若心跳停止而工作计数仍增长，工作线程仍有进展。 |
+| `stages`、`slow`、`marks` | 每个采样周期内各阶段的次数、处理量、累计/最长耗时和失败次数。单次至少 250 毫秒或显式标记失败的操作另有明细。标记覆盖开始、首批结果、暂停、收尾等动作。 |
+| `lost` | 会话累计未能收录的事件数。队列、文件或写入出问题时，请连同界面提示一起说明。 |
+
+例如，若连续几个样本心跳正常，同一个 `sqlite.commit` 持续变久，同时 `batch.backpressure` 也在等待，可以先排查数据库所在磁盘。单个“超过 2 秒”标记不能证明死锁。日志中的时间是实际经过时间。几个嵌套或并行阶段的时间不能相加当作任务总耗时。
+
+日志按批次和阶段记录，不逐行记录账号、密码、原文、业务文件路径或访问密钥。每个会话最多保留当前 4 MiB 和上一份 4 MiB。启动新会话时清理旧会话，通常保留最近 4 个，其他实例正在使用的日志会跳过。关闭调试后，运行日志和错误日志仍正常工作。
 
 ## 第一次运行
 

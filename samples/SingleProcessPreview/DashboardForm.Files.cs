@@ -64,6 +64,7 @@ internal sealed partial class DashboardForm
         samplePath = null;
         selectedName.Text = "拖入 demo001----mock001 格式的 TXT 或生成的样例。";
         SimulationView.Clear();
+        TrackProgress(0, 0);
         Render(null);
         Buttons();
     }
@@ -73,6 +74,7 @@ internal sealed partial class DashboardForm
     internal void SelectSample(string path)
     {
         if (Busy || exitPending) return;
+        using var select = DebugTrace.Measure("file.selection");
         ForgetSelection();
         if (!string.Equals(Path.GetExtension(path), ".txt", StringComparison.OrdinalIgnoreCase))
         {
@@ -100,6 +102,8 @@ internal sealed partial class DashboardForm
         Buttons();
         int count = (int)amount.Value;
         var observer = ObserveFile(job);
+        SetPhase("ui.phase.generating");
+        using var elapsed = DebugTrace.Measure("ui.file.generate", count);
         info.Text = "正在生成匿名样例，不会读取其他文件。";
         PreviewLog.App.Record(PreviewEvent.FileTestStarted, count);
         bool saved = false;
@@ -111,12 +115,14 @@ internal sealed partial class DashboardForm
         }
         catch (OperationCanceledException) when (job.IsCancellationRequested)
         {
+            DebugTrace.Mark("ui.generate.cancel");
             info.Text = "已取消生成样例。";
             ioInfo.Text = "";
             PreviewLog.App.Record(PreviewEvent.FileTestCancelled);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not AccessViolationException)
         {
+            elapsed.Fail();
             info.Text = "生成失败，请选用本地目录中的新文件名，并检查可用空间。";
             ioInfo.Text = "已有文件不会被覆盖。";
             PreviewLog.App.Record(PreviewEvent.FileTestError, error: ex);
@@ -132,12 +138,15 @@ internal sealed partial class DashboardForm
         using var job = new CancellationTokenSource();
         disk = job;
         Buttons();
+        TrackProgress(0, 0);
+        SetPhase("ui.phase.parsing");
         SimulationView.Parsing();
         Render(null);
         info.Text = "正在解析所选样例，成功后开始模拟。";
         bool automatic = prefetch.Checked;
         var observer = ObserveFile(job);
         bool valid = false;
+        var parsing = DebugTrace.Measure("ui.file.parse");
         PreviewLog.App.Record(PreviewEvent.FileTestStarted);
         try
         {
@@ -150,18 +159,21 @@ internal sealed partial class DashboardForm
         }
         catch (OperationCanceledException) when (job.IsCancellationRequested)
         {
+            DebugTrace.Mark("ui.parse.cancel");
             info.Text = "解析已终止。未启动模拟。";
             ioInfo.Text = "再次开始会重新读取。";
             PreviewLog.App.Record(PreviewEvent.FileTestCancelled);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not AccessViolationException)
         {
+            parsing.Fail();
             info.Text = ex is InvalidDataException ? ex.Message : "解析失败。请用 demo001----mock001 或生成的序号样例。";
             ioInfo.Text = "请检查本地文件是否存在、可读且内容完整。";
             PreviewLog.App.Record(PreviewEvent.LocalImportError, error: ex);
         }
         finally
         {
+            parsing.Dispose();
             if (!valid) { SimulationView.Clear(); Render(null); }
             EndOperation();
         }

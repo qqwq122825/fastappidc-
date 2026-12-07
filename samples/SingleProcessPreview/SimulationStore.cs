@@ -22,6 +22,7 @@ internal sealed class SimulationStore : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         if (total is < 1 or > 10_000_000) throw new ArgumentOutOfRangeException(nameof(total));
         this.total = total;
+        using var setup = DebugTrace.Measure("sqlite.create");
         var root = Directory.CreateDirectory(directory);
         FilePath = Path.Combine(root.FullName, $"simulation-{Guid.NewGuid():N}.db");
         // Reserve a brand new name. SQLite is never granted CREATE on the supplied path.
@@ -29,6 +30,7 @@ internal sealed class SimulationStore : IDisposable
         try
         {
             db = Open(FilePath, ReadWrite);
+            using var schema = DebugTrace.Measure("sqlite.schema");
             Exec(db, "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-8192;");
             Exec(db, FormattableString.Invariant($"""
                 BEGIN IMMEDIATE;
@@ -48,6 +50,7 @@ internal sealed class SimulationStore : IDisposable
         }
         catch
         {
+            setup.Fail();
             // Closing the exclusively owned connection also rolls back incomplete schema creation.
             if (db != 0) Native.sqlite3_close_v2(db);
             db = 0;
@@ -59,36 +62,26 @@ internal sealed class SimulationStore : IDisposable
     {
         ArgumentNullException.ThrowIfNull(buffer);
         if ((uint)count > (uint)buffer.Length) throw new ArgumentOutOfRangeException(nameof(count));
-        lock (owner)
+        using var batch = DebugTrace.Measure("sqlite.batch", count);
+        using (Acquire())
         {
             EnsureWritable();
             if (count == 0) return;
             if (count > total - committed) throw new InvalidDataException("模拟结果超过设定总量。");
-            Exec(db, "BEGIN IMMEDIATE");
+            TimedExec(db, "BEGIN IMMEDIATE", "sqlite.begin", count);
             try
             {
-                for (int i = 0; i < count; i++)
-                {
-                    ref readonly var value = ref buffer[i];
-                    Check(Native.sqlite3_bind_int(insert, 1, value.Number));
-                    Check(Native.sqlite3_bind_int(insert, 2, value.Category));
-                    Check(Native.sqlite3_bind_int(insert, 3, value.Retries));
-                    Check(Native.sqlite3_bind_int(insert, 4, value.Milliseconds));
-                    int rc = Native.sqlite3_step(insert);
-                    // Reset even on a constraint failure so the next batch can reuse this statement.
-                    int reset = Native.sqlite3_reset(insert);
-                    Expect(rc, Done);
-                    Check(reset);
-                }
-                Exec(db, "COMMIT");
+                InsertRows(buffer, count);
+                TimedExec(db, "COMMIT", "sqlite.commit", count);
                 Interlocked.Add(ref committed, count);
             }
             catch
             {
+                batch.Fail();
                 // Some errors cause an automatic rollback. A failed manual rollback invalidates the writer.
                 if (Native.sqlite3_get_autocommit(db) == 0)
                 {
-                    try { Exec(db, "ROLLBACK"); }
+                    try { TimedExec(db, "ROLLBACK", "sqlite.rollback", count); }
                     catch { poisoned = true; throw; }
                 }
                 throw;
@@ -96,9 +89,38 @@ internal sealed class SimulationStore : IDisposable
         }
     }
 
+    // Monitor lock waits separately from SQLite's own BEGIN/COMMIT waits.
+    private Lock.Scope Acquire()
+    {
+        using var wait = DebugTrace.Measure("sqlite.owner.wait");
+        return owner.EnterScope();
+    }
+
+    private void InsertRows(StoredOutcome[] buffer, int count)
+    {
+        using var insertBatch = DebugTrace.Measure("sqlite.insert", count);
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                ref readonly var value = ref buffer[i];
+                Check(Native.sqlite3_bind_int(insert, 1, value.Number));
+                Check(Native.sqlite3_bind_int(insert, 2, value.Category));
+                Check(Native.sqlite3_bind_int(insert, 3, value.Retries));
+                Check(Native.sqlite3_bind_int(insert, 4, value.Milliseconds));
+                int rc = Native.sqlite3_step(insert);
+                int reset = Native.sqlite3_reset(insert);
+                Expect(rc, Done);
+                Check(reset);
+            }
+        }
+        catch { insertBatch.Fail(); throw; }
+    }
+
     internal void Finish(bool completed)
     {
-        lock (owner)
+        using var finish = DebugTrace.Measure("sqlite.finish");
+        using (Acquire())
         {
             EnsureWritable();
             if (completed && committed != total) throw new InvalidOperationException("仍有模拟结果未提交。");
@@ -167,7 +189,8 @@ internal sealed class SimulationStore : IDisposable
 
     public void Dispose()
     {
-        lock (owner)
+        using var close = DebugTrace.Measure("sqlite.close");
+        using (Acquire())
         {
             if (db == 0) return;
             int finalized = insert == 0 ? 0 : Native.sqlite3_finalize(insert);
@@ -181,6 +204,7 @@ internal sealed class SimulationStore : IDisposable
 
     private static nint Open(string path, int flags)
     {
+        using var open = DebugTrace.Measure("sqlite.open");
         int rc = Native.sqlite3_open_v2(path, out nint handle, flags, 0);
         try
         {
@@ -190,12 +214,20 @@ internal sealed class SimulationStore : IDisposable
         }
         catch
         {
+            open.Fail();
             if (handle != 0) Native.sqlite3_close_v2(handle);
             throw;
         }
     }
 
     private static void Exec(nint handle, string sql) => Check(Native.sqlite3_exec(handle, sql, 0, 0, 0));
+
+    private static void TimedExec(nint handle, string sql, string stage, int count)
+    {
+        using var span = DebugTrace.Measure(stage, count);
+        try { Exec(handle, sql); }
+        catch { span.Fail(); throw; }
+    }
 
     private static nint Prepare(nint handle, string sql)
     {
@@ -207,7 +239,10 @@ internal sealed class SimulationStore : IDisposable
 
     private static void Expect(int code, int expected)
     {
-        if (code != expected) throw new IOException($"模拟数据库操作失败（SQLite {code}）。");
+        if (code == expected) return;
+        // SQLITE_BUSY or SQLITE_LOCKED (including their extended return codes).
+        if ((code & 255) is 5 or 6) DebugTrace.Mark("sqlite.busy");
+        throw new IOException($"模拟数据库操作失败（SQLite {code}）。");
     }
 
     private static class Native
