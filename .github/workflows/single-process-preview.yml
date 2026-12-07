@@ -26,25 +26,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Publish failed" }
           $files = @(Get-ChildItem dist -File -Recurse)
           if ($files.Count -ne 1 -or $files[0].Name -ne 'SingleProcessPreview.exe') { throw "Expected exactly one EXE" }
-      - name: Exercise the packaged EXE on loopback
+      - name: Test both windows, loopback, and ten million synthetic rows
         shell: pwsh
         run: |
           $exe = (Resolve-Path dist/SingleProcessPreview.exe).Path
-          $p = Start-Process -FilePath $exe -ArgumentList '--self-test' -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Self-test timeout" }
+          $p = Start-Process -FilePath $exe -ArgumentList '--self-test','--report' -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "Self-test timeout" }
           if ($p.ExitCode -ne 0) { throw "Self-test failed ($($p.ExitCode))" }
+          $summary = Get-Content -Raw dist/benchmark.txt
+          if ($summary -notmatch 'virtual_completed=10000000 ') { throw 'Missing full-size run' }
+          Write-Output $summary
           (Get-FileHash -Algorithm SHA256 $exe).Hash
       - uses: actions/upload-artifact@v4
         with:
           name: SingleProcessPreview-win-x64
-          path: dist/SingleProcessPreview.exe
+          path: |
+            dist/SingleProcessPreview.exe
+            dist/benchmark.txt
           if-no-files-found: error
           retention-days: 7
 
   publish-preview:
     if: >-
       github.ref == 'refs/heads/feature/single-process-ui' &&
-      github.event.head_commit.message == 'release(preview): single-preview-0.2.0'
+      github.event.head_commit.message == 'release(preview): single-preview-0.3.0'
     needs: preview
     runs-on: windows-2022
     timeout-minutes: 5
@@ -61,14 +66,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $exe = "dist/SingleProcessPreview.exe"
-          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike '0.2.0*') { throw 'Incorrect preview version' }
+          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike '0.3.0*') { throw 'Incorrect preview version' }
           $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
           "$hash  SingleProcessPreview.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
           $notes = @"
-          Windows x64 单文件独立演示。下载 SingleProcessPreview.exe，点击「本地 TXT 模拟」并生成演示样例。
-          仅读取 demo001----mock001 格式的合成数据。并发 1–20，每条随机等待 3–5 秒，结果为随机模拟，不连接任何登录服务。请勿使用真实账号或密码。
-          网页访问默认关闭，只能在受信局域网内切换示例视图。网页与离线 TXT 模拟窗口隔离。
+          下载 SingleProcessPreview.exe，Windows x64 单进程离线模拟器。打开后点「千万行预设」再点「开始模拟」。
+          主页使用匿名虚拟序号，模拟并发、随机等待、超时与重试。点「读写测试」会临时生成并校验纯序号 TXT，千万行约需 124 MiB。两项测试独立，benchmark.txt 为 Windows 自测原始统计。
+          「本地 TXT 模拟」仅接受 demo001----mock001 格式的合成数据。无真实设备注册、请求头或账号校验。网页默认关闭，仅分享匿名汇总和示例视图。
           SHA-256: $hash
           "@
-          gh release create single-preview-0.2.0 $exe dist/SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "单进程本地模拟 0.2.0 · Windows x64" --notes "$notes"
+          gh release create single-preview-0.3.0 $exe dist/SHA256SUMS.txt dist/benchmark.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "单进程本地模拟 0.3.0 · Windows x64" --notes "$notes"
           if ($LASTEXITCODE -ne 0) { throw "Preview release failed" }
