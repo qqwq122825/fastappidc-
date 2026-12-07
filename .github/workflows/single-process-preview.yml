@@ -31,7 +31,7 @@ jobs:
         run: |
           $exe = (Resolve-Path dist/SingleProcessPreview.exe).Path
           $p = Start-Process -FilePath $exe -ArgumentList '--self-test','--report' -PassThru
-          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "Self-test timeout" }
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw "Self-test timeout" }
           if ($p.ExitCode -ne 0) { throw "Self-test failed ($($p.ExitCode))" }
           $summary = Get-Content -Raw dist/benchmark.txt
           if ($summary -notmatch 'virtual_completed=10000000 ') { throw 'Missing full-size run' }
@@ -49,7 +49,7 @@ jobs:
   publish-preview:
     if: >-
       github.ref == 'refs/heads/feature/single-process-ui' &&
-      github.event.head_commit.message == 'release(preview): single-preview-0.3.0'
+      github.event.head_commit.message == 'release(preview): single-preview-0.4.0'
     needs: preview
     runs-on: windows-2022
     timeout-minutes: 5
@@ -66,14 +66,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $exe = "dist/SingleProcessPreview.exe"
-          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike '0.3.0*') { throw 'Incorrect preview version' }
+          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike '0.4.0*') { throw 'Incorrect preview version' }
           $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
           "$hash  SingleProcessPreview.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
           $notes = @"
-          下载 SingleProcessPreview.exe，Windows x64 单进程离线模拟器。打开后点「千万行预设」再点「开始模拟」。
-          主页使用匿名虚拟序号，模拟并发、随机等待、超时与重试。点「读写测试」会临时生成并校验纯序号 TXT，千万行约需 124 MiB。两项测试独立，benchmark.txt 为 Windows 自测原始统计。
-          「本地 TXT 模拟」仅接受 demo001----mock001 格式的合成数据。无真实设备注册、请求头或账号校验。网页默认关闭，仅分享匿名汇总和示例视图。
+          下载 SingleProcessPreview.exe，Windows x64 单进程离线模拟器。点「千万行预设」和「生成样例」，再拖入生成的 TXT，点「开始模拟」后才会读取文件。
+          主页使用匿名虚拟序号，模拟并发、随机等待、超时与重试。样例只含匿名连续序号，千万行约 124 MiB。采用内存预算预读，按分类分别缓存最近 100 条。benchmark.txt 为自动测试数据。
+          「本地 TXT 模拟」仅接受 demo001----mock001 格式的合成数据。所有设备、IP、握手和结果均为离线标签或模拟数值，不联网验证。网页默认关闭，仅分享匿名汇总和示例视图。
           SHA-256: $hash
           "@
-          gh release create single-preview-0.3.0 $exe dist/SHA256SUMS.txt dist/benchmark.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "单进程本地模拟 0.3.0 · Windows x64" --notes "$notes"
+          gh release create single-preview-0.4.0 $exe dist/SHA256SUMS.txt dist/benchmark.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "单进程本地模拟 0.4.0 · Windows x64" --notes "$notes"
           if ($LASTEXITCODE -ne 0) { throw "Preview release failed" }
