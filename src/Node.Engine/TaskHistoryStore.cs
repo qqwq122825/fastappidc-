@@ -41,6 +41,16 @@ internal sealed partial class TaskHistoryStore
     {
         lock(sync){using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT view_json FROM tasks WHERE owner=$owner AND id=$id";cmd.Parameters.AddWithValue("$owner",owner);cmd.Parameters.AddWithValue("$id",id);return cmd.ExecuteScalar() is string json?JsonSerializer.Deserialize<DataFileView>(json)?.ResultDirectory??"":"";}
     }
+    public DataFileView? ReadView(string owner,string id)
+    {
+        lock(sync)
+        {
+            using var db=Open();using var cmd=db.CreateCommand();
+            cmd.CommandText="SELECT view_json FROM tasks WHERE owner=$owner AND id=$id";
+            cmd.Parameters.AddWithValue("$owner",owner);cmd.Parameters.AddWithValue("$id",id);
+            return cmd.ExecuteScalar() is string json?JsonSerializer.Deserialize<DataFileView>(json):null;
+        }
+    }
     public void Clear()
     {
         lock(sync)

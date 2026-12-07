@@ -2,15 +2,15 @@
   "active_object": "/Users/xxx/Documents/并发c#/fastappidc-",
   "target_archive_identity_sha256": "6b71caa043d319eb31930841949b630518f6f8c25172cc98016cae53c95ef3e9",
   "baseline_archive_read": "D:\\c#gsa\\artifacts\\transaction\\ORIGINAL_ARCHIVE.zip",
-  "current_task": "V22_SIMPLE_RUNTIME_POLICY_MAIN_MERGE",
-  "last_confirmed_result": "v22 source: main tests230/230; claimed-header10/10; runtime-policy6/6; preparation/sticky-device9/9 passed with local synthetic fixtures. Canonical merge verified by Git ancestry and exact source hash in external verification ledger.",
-  "next_executable_action": "Read V22_BUSINESS_MODEL_AND_REVIEW.txt against canonical main; continue independent business-flow review. Deploy only after explicit user request.",
+  "current_task": "V23_RESULT_HANDOFF_AND_LIFECYCLE",
+  "last_confirmed_result": "v23 candidate: slow/failed cleanup preserves computed result; startup failed compensation, terminal recovery and truthful stop text verified by12/12 lifecycle checks;230/230 main regression passed. Final canonical-main integration, rollback and native manifests recorded externally.",
+  "next_executable_action": "Continue independent read-only review using V23_LIFECYCLE_REVIEW.txt on canonical main. No remote push or deployment authorized.",
   "input_paths": [
     "/Users/xxx/Documents/并发c#/fastappidc-/src",
-    "/Users/xxx/Documents/并发c#/fastappidc-/tests",
-    "/Users/xxx/Documents/并发c#/fastappidc-/V22_BUSINESS_MODEL_AND_REVIEW.txt"
+    "/Users/xxx/Documents/并发c#/fastappidc-/tests/LifecyclePolicy.Tests",
+    "/Users/xxx/Documents/并发c#/fastappidc-/V23_LIFECYCLE_REVIEW.txt"
   ],
-  "acceptance_event": "Local main contains original main, v20/v21 and v22 history; source manifests match reviewed copy; baseline rollback hashes match; existing packages unchanged.",
+  "acceptance_event": "Canonical main includes v23 result-lifecycle fix; exact source/patch/rollback hashes and final tests match delivery record.",
   "runtime_activation": "not activated: cross-published only; running Windows task/data not replaced",
   "modified_exe_sha256": "28d5c011fb16776f1b9a63937b0633f49d2554563069ee33f8d625026e8f984d",
   "roles": [
@@ -949,5 +949,6 @@
   },
   "windows_runtime_accepted": false,
   "new_package_published": false,
-  "legacy_fields_below_are_historical": true
+  "legacy_fields_below_are_historical": true,
+  "verification_report": "/Users/xxx/Documents/fastappidc-stall-merge-p44mvd7d/result-flush-v20-sticky503-vp35_n8r/VERIFICATION.txt"
 }

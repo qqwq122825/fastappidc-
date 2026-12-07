@@ -192,15 +192,10 @@ public sealed partial class DataFileWorkspace : IDisposable
         _=saved.ContinueWith(task=>{_=task.Exception;},CancellationToken.None,TaskContinuationOptions.OnlyOnFaulted|TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
     }
     private static Task DrainCheckpoints(IEnumerable<Job> jobs)=>Task.WhenAll(jobs.SelectMany(j=>new[]{j.MetadataCheckpoints?.WhenIdle()??Task.CompletedTask,j.Checkpoints?.WhenIdle()??Task.CompletedTask}));
-    private Job Find(string owner, string id)
+    private static bool IsTerminal(string state)=>state is "Completed" or "Cancelled" or "Failed" or "Interrupted";
+    private static void ValidateCommittedPrefix(DataFileView view,string folder)
     {
-        lock(sync)if(jobs.TryGetValue(owner+":"+id,out var cached))return cached;
-        lock(maintenanceSync)
-        {
-            lock(sync)if(jobs.TryGetValue(owner+":"+id,out var found))return found;
-            var folder = Folder(owner, id); var saved = Load<Persisted>(Path.Combine(folder, "job.json"));
-            var view = saved.View;
-            if(view.RowsCommitted<0||view.Counts.Values.Sum()!=view.RowsCommitted||view.SqliteResultsVersion>0&&(view.SqliteResultsVersion!=1||SqliteResultStore.Count(folder)<view.RowsCommitted))throw new InvalidDataException("SQLite committed result prefix is incomplete.");
+            if(view.RowsCommitted<0||view.Counts.Values.Sum()!=view.RowsCommitted||view.SqliteResultsVersion>0&&(view.SqliteResultsVersion!=1||(view.RowsCommitted>0||File.Exists(Path.Combine(folder,"results.sqlite")))&&SqliteResultStore.Count(folder)<view.RowsCommitted))throw new InvalidDataException("SQLite committed result prefix is incomplete.");
             if (view.SqliteResultsVersion==0&&((view.VerificationEvidenceVersion>0&&(view.VerificationEvidenceVersion!=1||new FileInfo(Path.Combine(folder,"evidence.idx")).Length<checked(view.RowsCommitted*8))) ||
                 (view.VerificationDurationVersion>0&&(view.VerificationDurationVersion!=1||new FileInfo(Path.Combine(folder,"verification-ms.idx")).Length<checked(view.RowsCommitted*4))) || view.RowsCommitted < 0 || view.Counts.Values.Sum() != view.RowsCommitted ||
                 (view.SrpComputeDurationVersion>0&&(view.SrpComputeDurationVersion!=1||new FileInfo(Path.Combine(folder,"srp-compute-us.idx")).Length<checked(view.RowsCommitted*4))) ||
@@ -208,6 +203,46 @@ public sealed partial class DataFileWorkspace : IDisposable
                 new FileInfo(Path.Combine(folder, "rows.bin")).Length < checked(view.RowsCommitted * 32) ||
                 Categories.Any(c => view.Counts.GetValueOrDefault(c) > 0 && new FileInfo(Path.Combine(folder, c + ".idx")).Length < checked(view.Counts.GetValueOrDefault(c) * 8))))
                 throw new InvalidDataException("Committed index prefix is incomplete; refusing corrupted recovery.");
+    }
+    private Persisted ReconcileTerminal(string owner,Persisted saved,string folder)
+    {
+        if(!saved.View.ValidationStarted)return saved;
+        var other=history.ReadView(owner,saved.View.Id);
+        if(other is null)return saved;
+        if(other.Id!=saved.View.Id||other.ResultDirectory!=saved.View.ResultDirectory)
+            throw new InvalidDataException("任务终态记录冲突：历史与元数据身份或目录不一致。");
+        var metadataTerminal=IsTerminal(saved.View.State);var historyTerminal=IsTerminal(other.State);
+        if(metadataTerminal&&historyTerminal&&(saved.View.State!=other.State||saved.View.RowsCommitted!=other.RowsCommitted))
+            throw new InvalidDataException($"任务终态记录冲突：元数据={saved.View.State}/{saved.View.RowsCommitted}，历史={other.State}/{other.RowsCommitted}；未覆盖任一原始记录。");
+        if(saved.View.State=="Running"&&historyTerminal)
+        {
+            if(other.RowsCommitted<saved.View.RowsCommitted)throw new InvalidDataException("任务终态记录冲突：历史终态提交前缀落后。");
+            ValidateCommittedPrefix(other,folder);
+            saved=saved with{View=other with{Paused=false,Stopping=false,ActiveStages=new()}};
+            try{Store(Path.Combine(folder,"job.json"),saved);}
+            catch(Exception error)when(error is IOException or UnauthorizedAccessException)
+            {saved=saved with{View=saved.View with{Error=saved.View.Error+"；已恢复历史终态，元数据修复失败："+error.GetType().Name}};}
+        }
+        else if(metadataTerminal&&other.State=="Running")
+        {
+            if(saved.View.RowsCommitted<other.RowsCommitted)throw new InvalidDataException("任务终态记录冲突：元数据终态提交前缀落后。");
+            ValidateCommittedPrefix(saved.View,folder);
+            try{history.Upsert(owner,saved.View,saved.SourcePath);}
+            catch(Exception error)when(error is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+            {saved=saved with{View=saved.View with{Error=saved.View.Error+"；已恢复元数据终态，历史修复失败："+error.GetType().Name}};}
+        }
+        return saved;
+    }
+    private Job Find(string owner, string id)
+    {
+        lock(sync)if(jobs.TryGetValue(owner+":"+id,out var cached))return cached;
+        lock(maintenanceSync)
+        {
+            lock(sync)if(jobs.TryGetValue(owner+":"+id,out var found))return found;
+            var folder = Folder(owner, id); var saved = Load<Persisted>(Path.Combine(folder, "job.json"));
+            saved=ReconcileTerminal(owner,saved,folder);
+            var view = saved.View;
+            ValidateCommittedPrefix(view,folder);
             if (view.State == "Running") view = view with { State = "Interrupted", Paused=false, Error = "进程中断；历史结果只读，请重新选择TXT并填写开始行号。" };
             var job = new Job { RunOptions=saved.Options,Owner = owner, Folder = folder, SourcePath = saved.SourcePath, ModifiedTicks = saved.ModifiedTicks, ProxyNodes = saved.ProxyNodes, View = view };
             lock(sync)jobs[owner + ":" + id] = job;StartPreload(job);return job;

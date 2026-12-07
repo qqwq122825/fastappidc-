@@ -23,7 +23,7 @@ public sealed partial class DataFileWorkspace
             return new(){TotalDevices=inventory.Provisioned,IdleDevices=Math.Max(0,inventory.Provisioned-leased-inventory.InitialHeaders),LeasedDevices=leased+inventory.InitialHeaders,
                 RegisteringDevices=inventory.Registering,PreparingHeaders=inventory.PreparingHeaders,IncompleteDevices=inventory.Incomplete,WaitingRegistration=inventory.WaitingRegistration,WaitingHeaders=inventory.WaitingHeaders,PendingDeletion=inventory.PendingDeletion,CleanupFailures=pools.Sum(pool=>pool.CleanupFailures)};
         }
-        return new(){TotalDevices=pools.Sum(pool=>pool.Idle+pool.Leased),IdleDevices=pools.Sum(pool=>pool.Idle),LeasedDevices=leased,RegisteringDevices=pools.Sum(pool=>pool.Registering)};
+        return new(){TotalDevices=pools.Sum(pool=>pool.Idle+pool.Leased),IdleDevices=pools.Sum(pool=>pool.Idle),LeasedDevices=leased,RegisteringDevices=pools.Sum(pool=>pool.Registering),CleanupFailures=pools.Sum(pool=>pool.CleanupFailures)};
     }
     private DevicePool DevicePoolFor(string owner,int concurrency,int cooldownSeconds)
     {

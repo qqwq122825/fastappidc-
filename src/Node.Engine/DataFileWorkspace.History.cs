@@ -66,12 +66,19 @@ public sealed partial class DataFileWorkspace
             {
                 foreach(var file in (Directory.Exists(OwnerRoot(owner))?Directory.EnumerateFiles(OwnerRoot(owner),"job.json",SearchOption.AllDirectories):Enumerable.Empty<string>()).Concat(Directory.EnumerateFiles(tasksRoot,"job.json",SearchOption.AllDirectories)))
                 {
-                    try{var saved=Load<Persisted>(file);if(file.StartsWith(tasksRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&saved.Owner!=owner)continue;history.Upsert(owner,saved.View,saved.SourcePath,File.GetCreationTimeUtc(file),true);}catch(Exception e)when(e is IOException or System.Text.Json.JsonException or ArgumentException){}
+                    try{var saved=Load<Persisted>(file);if(file.StartsWith(tasksRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&saved.Owner!=owner)continue;bool live;lock(sync)live=jobs.TryGetValue(owner+":"+saved.View.Id,out var active)&&active.Runner is {IsCompleted:false};
+                    if(!live)saved=ReconcileTerminal(owner,saved,Path.GetDirectoryName(file)!);
+                    history.Upsert(owner,saved.View,saved.SourcePath,File.GetCreationTimeUtc(file),true);}catch(Exception e)when(e is IOException or System.Text.Json.JsonException or ArgumentException){}
                 }
                 lock(sync)historyImported.Add(owner);
             }
             var page=history.List(owner,offset,limit,resultsOnly);
-            lock(sync)return page with{Items=page.Items.Select(item=>item.State=="Running"&&!jobs.ContainsKey(owner+":"+item.Id)?item with{State="Interrupted",View=item.View with{State="Interrupted"}}:item).ToList()};
+            lock(sync)return page with{Items=page.Items.Select(item=>
+            {
+                if(jobs.TryGetValue(owner+":"+item.Id,out var cached))
+                {var visible=PublicView(cached);return item with{State=visible.State,RowsCommitted=visible.RowsCommitted,View=visible};}
+                return item.State=="Running"?item with{State="Interrupted",View=item.View with{State="Interrupted"}}:item;
+            }).ToList()};
         }
     }
     public DataFileView SelectHistory(string owner,string id)
