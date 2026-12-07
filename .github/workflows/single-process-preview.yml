@@ -38,6 +38,7 @@ jobs:
           if ($summary -notmatch 'sqlite_rows=10000000 sqlite_unique=10000000 sqlite_state=1') { throw 'Missing verified database' }
           if ($summary -notmatch 'debug_trace_ok=1' -or $summary -notmatch 'debug_gui_enabled=1') { throw 'Missing watchdog or UI trace checks' }
           if ($summary -notmatch 'web_cookie_login=1' -or $summary -notmatch 'full_export_checks=1') { throw 'Missing login or full export tests' }
+          if ($summary -notmatch 'synthetic_fault_outcomes_checked=1' -or $summary -notmatch 'zip_verified_rows=10000000') { throw 'Missing synthetic fault or full ZIP checks' }
           Write-Output $summary
           (Get-FileHash -Algorithm SHA256 $exe).Hash
       - name: Verify --debug startup traces survive abrupt termination
@@ -73,7 +74,7 @@ jobs:
   publish-preview:
     if: >-
       github.ref == 'refs/heads/feature/single-process-ui' &&
-      github.event.head_commit.message == 'release(preview): single-preview-0.6.0'
+      github.event.head_commit.message == 'release(preview): single-preview-0.7.0'
     needs: preview
     runs-on: windows-2022
     timeout-minutes: 5
@@ -90,16 +91,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $exe = "dist/SingleProcessPreview.exe"
-          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike '0.6.0*') { throw 'Incorrect preview version' }
+          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike '0.7.0*') { throw 'Incorrect preview version' }
           $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
           "$hash  SingleProcessPreview.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
           $notes = @"
           Windows x64 单进程离线模拟。网页和 EXE 共用同一任务，支持上传合成 TXT、配置模拟参数、开始/暂停/继续/终止和导出。
-          左侧任务设置、右侧统计和十列结果表沿用 main 的布局。速度按近一实际秒的模拟验证返回数显示。公共头和设备按额度模拟耗尽；不进行真实登录或代理请求。
+          当前结果表沿用 main 的全部 17 列及顺序。分别记录离线模拟的超时、503 和入口无响应，按同一条数据的有限重试次数结算，终态仅写入一次。模拟不连接任何账号登录服务或实际代理。容量演示单独显示 200 目标/300 上限和 60 秒寿命/提前 30 秒补充时的可用量变化。
           网页端口默认为 8776，访问密码默认为 mtx123，可在开启监听前修改，仅在可信网络使用。支持 demo001----mock042 格式。
           任务收尾后，“全部”导出为按八个分类分组的 ZIP，单一分类导出为 TXT，按已写入 SQLite 的全量行导出。0.5 的排障日志仍可从界面或 --debug 开启。
           benchmark.txt 附有 Windows 发布程序自测、千万行 SQLite 核对及浏览器验收结果。
           SHA-256: $hash
           "@
-          gh release create single-preview-0.6.0 $exe dist/SHA256SUMS.txt dist/benchmark.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "单进程本地模拟 0.6.0 · Windows x64" --notes "$notes"
+          gh release create single-preview-0.7.0 $exe dist/SHA256SUMS.txt dist/benchmark.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title "单进程本地模拟 0.7.0 · Windows x64" --notes "$notes"
           if ($LASTEXITCODE -ne 0) { throw "Preview release failed" }
