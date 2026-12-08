@@ -57,7 +57,8 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         var anisette = new AppleAnisetteClient(apple);
         workspace = new DataFileWorkspace(this.dataRoot,
             new AppleDeviceRegistrar(anisette),
-            new AppleGsaVerifier(apple, anisette));
+            new AppleGsaVerifier(apple, anisette),
+            ephemeralHistory: true);
         store = new ProviderSettingsStore(this.dataRoot);
     }
 
