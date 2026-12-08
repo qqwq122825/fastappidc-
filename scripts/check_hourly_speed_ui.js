@@ -9,7 +9,7 @@ const views=[null,{...base,validationStarted:false},base,{...base,rowsCommitted:
 const hourly=[];const values=views.map(view=>{sandbox.window.nodeConsole.showFileSummary(view);hourly.push(elements.get('hourlyRateCaption')?.textContent??'(missing)');return get('statRate').textContent;});
 const expected=['—','—','40.0','50.0','50.0','55.5'];const average=source.includes('data-speed-average="lifetime"');
 assert.equal(network,0);if(average)assert.deepEqual(values,expected);
-assert.deepEqual(hourly,['每小时处理量：—','每小时处理量：—','每小时处理量（按累计平均折算）：144,000 条/小时','每小时处理量（按累计平均折算）：180,000 条/小时','每小时处理量（按累计平均折算）：180,000 条/小时','每小时处理量（按累计平均折算）：199,800 条/小时']);
+assert.deepEqual(hourly,['— 条/小时 · 预计剩余 未开始','— 条/小时 · 预计剩余 未开始','14.4万条/小时 · 预计剩余 统计中','18万条/小时 · 预计剩余 统计中','18万条/小时 · 预计剩余 已停止','20万条/小时 · 预计剩余 已完成']);
 assert(source.includes('#dashboardSummary{grid-template-columns:repeat(6,minmax(0,1fr))'));
 assert(source.indexOf('id="metricCard7"')<source.indexOf('id="metricCard6"'));
 assert.equal(get('srpBackendBadge').textContent,'SRP —');

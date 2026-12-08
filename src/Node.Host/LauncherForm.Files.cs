@@ -199,11 +199,23 @@ internal sealed partial class LauncherForm
         if(details&&(currentDataFile.State=="Running"||currentDataFile.SqliteResultsVersion==0))return;
         var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)];
         var activeCategories=FileCategories.Skip(1).Where(item=>currentDataFile.Counts.GetValueOrDefault(item)>0).ToArray();
-        var bundle=!details&&category=="all"&&activeCategories.Length>1;
-        var categoryName=category=="all"&&activeCategories.Length==1?FileStatus(activeCategories[0]):category=="all"?"全部结果":FileStatus(category);
+        // v31: exporting "all" from several categories asks first which categories the
+        // operator wants to leave out (for example the NotExists bucket).
+        var excluded=Array.Empty<string>();
+        if(!details&&category=="all"&&activeCategories.Length>1)
+        {
+            using var chooser = new ExportCategoryPicker(currentDataFile, activeCategories);
+            if(chooser.ShowDialog(this)!=DialogResult.OK){RunLog.Info("export","category-picker-cancelled");operationResult.Text="已取消导出。";return;}
+            excluded=chooser.ExcludedCategories;
+            if(excluded.Length>0)RunLog.Info("export","categories-excluded",string.Join(',',excluded));
+            if(excluded.Length>=activeCategories.Length){operationResult.Text="已排除全部分类，没有可导出的内容；请至少保留一个分类。";dataFileInfo.ForeColor=Color.Firebrick;dataFileInfo.Text="导出未开始：全部结果分类都被排除。";return;}
+        }
+        var chosenCategories=activeCategories.Where(item=>!excluded.Contains(item,StringComparer.Ordinal)).ToArray();
+        var bundle=!details&&category=="all"&&chosenCategories.Length>1;
+        var categoryName=category=="all"&&chosenCategories.Length==1?FileStatus(chosenCategories[0]):category=="all"?"全部结果":FileStatus(category);
         var exportTime=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd_HH-mm-ss",System.Globalization.CultureInfo.InvariantCulture);
         var extension=bundle?"zip":"txt";
-        var exportRows=category=="all"?activeCategories.Sum(item=>currentDataFile.Counts.GetValueOrDefault(item)):currentDataFile.Counts.GetValueOrDefault(category);
+        var exportRows=category=="all"?chosenCategories.Sum(item=>currentDataFile.Counts.GetValueOrDefault(item)):currentDataFile.Counts.GetValueOrDefault(category);
         RunLog.Info("export","click",$"taskId={currentDataFile.Id} category={category} format={(details?"details":bundle?"bundle":"accountPassword")} rows={exportRows}");
         using var picker = new SaveFileDialog { FileName = $"{exportTime}_{categoryName}({exportRows.ToString(System.Globalization.CultureInfo.InvariantCulture)})_{(details?"业务详情":"账号密码")}.{extension}",DefaultExt=extension,AddExtension=true, Filter = bundle?"ZIP 压缩包|*.zip":"TXT 文件|*.txt", Title = category=="all"?"导出全部结果（单分类TXT，多分类ZIP）":"按当前分类流式导出（非仅当前页）" };
         DialogResult choice;try{choice=picker.ShowDialog(this);}catch(Exception error){RunLog.Error("export","save-dialog-failed",error);dataFileInfo.Text="无法打开保存窗口，请把 data\\run.log 发给开发者。";return;}
@@ -214,7 +226,8 @@ internal sealed partial class LauncherForm
         try
         {
             var format=details?"details":"accountPasswordBundle";
-            var export = await ApiAsync<FileExportView>($"/files/{currentDataFile.Id}/exports?category={category}&format={format}", HttpMethod.Post);
+            var excludeQuery=excluded.Length>0?"&exclude="+Uri.EscapeDataString(string.Join(',',excluded)):"";
+            var export = await ApiAsync<FileExportView>($"/files/{currentDataFile.Id}/exports?category={category}&format={format}{excludeQuery}", HttpMethod.Post);
             if (export is null) return; activeExportId = export.Id;RunLog.Info("export","job-created",$"exportId={export.Id} rows={export.TotalRows}");fileExportCancel.Enabled = true;
             while (export.State == "Running")
             {

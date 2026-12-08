@@ -20,6 +20,30 @@ public sealed partial class DataFileWorkspace
         return $"{time}_{ExportCategoryName(category)}({rows.ToString(System.Globalization.CultureInfo.InvariantCulture)})_账号密码.txt";
     }
     private static string[] BundleCategories(DataFileView file,string category="all")=>category=="all"?ExportBusinessCategories.Where(item=>file.Counts.GetValueOrDefault(item)>0).ToArray():file.Counts.GetValueOrDefault(category)>0?[category]:[];
+    // v31: the operator can drop whole categories from an "all" bundle before the
+    // ZIP is built (for example the NotExists bucket). Unknown names are rejected
+    // instead of silently producing a package that differs from the request.
+    internal static string[] NormalizeExcluded(IEnumerable<string>? excluded)
+    {
+        var result=new List<string>();
+        foreach(var raw in excluded??[]) foreach(var part in (raw??"").Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries))
+        {
+            if(!ExportBusinessCategories.Contains(part,StringComparer.Ordinal))throw new ArgumentException("未知的导出分类："+part);
+            if(!result.Contains(part,StringComparer.Ordinal))result.Add(part);
+        }
+        return [..result];
+    }
+    private static string[] EffectiveBundleCategories(DataFileView file,string category,string excluded)
+    {
+        // The exclusion list only applies to the "all" bundle; an explicit single
+        // category is always exported as asked.
+        if(category!="all")return BundleCategories(file,category);
+        var skip=NormalizeExcluded([excluded]);
+        var chosen=BundleCategories(file,category);
+        var kept=chosen.Where(item=>!skip.Contains(item,StringComparer.Ordinal)).ToArray();
+        if(chosen.Length>0&&kept.Length==0)throw new InvalidOperationException("已排除全部分类，没有可导出的内容；请至少保留一个分类。");
+        return kept;
+    }
     private readonly SemaphoreSlim exportGate = new(1, 1);
     private readonly Dictionary<string, (FileExportView View, CancellationTokenSource Cancel)> exports = new();
     private string ExportFolder(string owner, string id)
@@ -27,17 +51,18 @@ public sealed partial class DataFileWorkspace
         if (!Guid.TryParseExact(id, "N", out _)) throw new ArgumentException();
         return Path.Combine(OwnerRoot(owner), "exports", id);
     }
-    public FileExportView StartExport(string owner,string fileId,string category,string format="original")
-    {lock(maintenanceSync)return StartExportCore(owner,fileId,category,format);}
-    private FileExportView StartExportCore(string owner,string fileId,string category,string format)
+    public FileExportView StartExport(string owner,string fileId,string category,string format="original",IEnumerable<string>? excluded=null)
+    {lock(maintenanceSync)return StartExportCore(owner,fileId,category,format,string.Join(',',NormalizeExcluded(excluded)));}
+    private FileExportView StartExportCore(string owner,string fileId,string category,string format,string excluded="")
     {
         if(format is not ("original" or "accountPassword" or "accountPasswordBundle" or "details"))throw new ArgumentException("Unknown export format.");
         Category(category); var source = Find(owner, fileId); var file = Get(owner, fileId);if(file.SqliteResultsVersion==0||format=="original")VerifySource(source);if(format=="details"&&file.SqliteResultsVersion==0)throw new InvalidOperationException("旧历史没有结构化阶段字段；不伪造详情。");
         if (file.State == "Running" || !exportGate.Wait(0)) throw new InvalidOperationException("Another export is running.");
         try
         {
+            // Reject an empty selection before creating any export directories.
+            var bundleCategories=format=="accountPasswordBundle"?EffectiveBundleCategories(file,category,excluded):[];var exportTime=ExportTime();
             var id = Guid.NewGuid().ToString("N"); var folder = ExportFolder(owner, id); Directory.CreateDirectory(folder);
-            var bundleCategories=format=="accountPasswordBundle"?BundleCategories(file,category):[];var exportTime=ExportTime();
             // Single-category healthy exports remain TXT. Anomalies need a ZIP so
             // their explicit report travels with the usable credentials.
             var singleBundleRejected=bundleCategories.Length==1&&file.SqliteResultsVersion>0
@@ -52,7 +77,7 @@ public sealed partial class DataFileWorkspace
                 "accountPasswordBundle"=>$"{exportTime}_全部结果(0)_账号密码.txt",
                 _=>category+"-"+file.Name
             };
-            var view = new FileExportView { Id = id, FileId = fileId,Format=format, Name = name, Category = category, State = "Running",
+            var view = new FileExportView { Id = id, FileId = fileId,Format=format, Name = name, Category = category, Excluded = excluded, State = "Running",
                 TotalRows = totalRows, ExpectedBytes = format=="original"&&file.State == "Completed" && category == "all" && file.StartRow<=1 ? file.TotalBytes : 0 };
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
             lock(sync)exports[owner+":"+id]=(view,cancel);Store(Path.Combine(folder,"export.json"),view);
@@ -108,7 +133,7 @@ public sealed partial class DataFileWorkspace
                 };
                 if(initial.Format=="accountPasswordBundle")
                 {
-                    var fileView=Get(owner,initial.FileId);var categories=BundleCategories(fileView,initial.Category);var rowsDone=0L;
+                    var fileView=Get(owner,initial.FileId);var categories=EffectiveBundleCategories(fileView,initial.Category,initial.Excluded);var rowsDone=0L;
                     if(initial.Name.EndsWith(".zip",StringComparison.OrdinalIgnoreCase))
                     {
                         var rejectedPath=Path.Combine(folder,"rejected.partial");

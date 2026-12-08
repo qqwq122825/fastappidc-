@@ -69,6 +69,8 @@ internal static class Program
         }
         if(args.Contains("--request-stage-contract",StringComparer.Ordinal)){Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(RequestStagePreview.RunAsync().GetAwaiter().GetResult()));return;}
         ApplicationConfiguration.Initialize();
+        if(args.Contains("--export-category-contract",StringComparer.Ordinal))
+        {Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(LauncherForm.ExportCategoryUiContract()));return;}
         if(args.Contains("--preview-ui-contract",StringComparer.Ordinal))
         {using var form=new LauncherForm();Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(form.PreviewUiContract()));return;}
         if(args.Contains("--device-ui-contract",StringComparer.Ordinal))

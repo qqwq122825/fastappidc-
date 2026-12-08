@@ -11,5 +11,5 @@ f.renderPreviewPage(f.categoryPreviewCache.get('Other'));assert.equal($('nodeTab
 f.renderPreviewPage(f.categoryPreviewCache.get('Locked'));assert.equal($('nodeTableBody').children.length,100);
 f.renderPreviewPage(f.categoryPreviewCache.get('Other'));assert.equal($('nodeTableBody').children.length,9);
 f.resetCategoryPreviewCache('task2');assert([...f.categoryPreviewCache.values()].every(p=>p.rows.length===0));
-assert(src.includes("if(!askedQuery)cacheCategoryPreview(category,rows)"));assert(src.includes('showCachedCategory();tick()'));
+assert(src.includes("if(!askedQuery)cacheCategoryPreview(category,rows)"));assert(src.includes('showCachedCategory();previewTick()'));
 console.log(JSON.stringify({independentCategories:cats.length,maxEach:100,rareOther:9,switchBack:9,taskIsolation:true,queryDoesNotOverwrite:true,networkCalls:0}));

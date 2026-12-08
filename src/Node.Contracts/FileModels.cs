@@ -296,6 +296,9 @@ public sealed record FileExportView
     public string FileId { get; init; } = "";
     public string Name { get; init; } = "";
     public string Category { get; init; } = "all";
+    // v31: categories the operator opted out of when exporting "all".
+    // Comma separated engine names; empty means nothing was excluded.
+    public string Excluded { get; init; } = "";
     public string State { get; init; } = "Preparing";
     public string Error { get; init; } = "";
     public long TotalRows { get; init; }

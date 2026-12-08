@@ -11,6 +11,7 @@
     <Project Path="tests/RuntimePolicy.Tests/RuntimePolicy.Tests.csproj" />
     <Project Path="tests/LifecyclePolicy.Tests/LifecyclePolicy.Tests.csproj" />
     <Project Path="tests/CurrentTaskOnly.Tests/CurrentTaskOnly.Tests.csproj" />
+    <Project Path="tests/ExportCategoryExclusion.Tests/ExportCategoryExclusion.Tests.csproj" />
     <Project Path="tests/DeferredPolicy.Tests/DeferredPolicy.Tests.csproj" />
     <Project Path="tests/IpQualityPolicy.Tests/IpQualityPolicy.Tests.csproj" />
     <Project Path="tests/RotationPolicy.Tests/RotationPolicy.Tests.csproj" />

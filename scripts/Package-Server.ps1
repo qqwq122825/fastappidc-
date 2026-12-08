@@ -68,9 +68,10 @@ try {
         } finally { $response.Dispose() }
     }
     $database = Join-Path $env:NODE_DATA_DIR 'history.sqlite'
-    if (-not [IO.File]::Exists($database)) { throw 'SQLite history file was not auto-created.' }
-    $dbBytes = [IO.File]::ReadAllBytes($database)
-    if ([Text.Encoding]::ASCII.GetString($dbBytes,0,15) -ne 'SQLite format 3') { throw 'SQLite file header invalid.' }
+    if ([IO.File]::Exists($database)) { throw 'Legacy history.sqlite must not be recreated.' }
+    if (-not [IO.Directory]::Exists((Join-Path $env:NODE_DATA_DIR 'tasks'))) { throw 'Task result directory is missing.' }
+    $current = Request-Local '/files/current'
+    if (-not [string]::IsNullOrWhiteSpace($current)) { throw 'A fresh process must not adopt a historical task.' }
     $health = Request-Local '/health' | ConvertFrom-Json
     if ($health.version -ne $releaseVersion -or $health.commitId -ne $releaseCommit -or $health.buildId -notlike "*v$releaseVersion*") { throw 'PE/runtime build identity mismatch.' }
     $releaseDate = $health.buildDate.Replace('-', '')

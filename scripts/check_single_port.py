@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory(prefix='single-port-') as temporary:
    announced=ready.get(timeout=30);local=announced['url'].rstrip('/');remote=f'http://{lan}:8776'
    check(local=='http://127.0.0.1:8776','local address uses configured/default8776')
    code,health=request(local+'/health',admin);check(code==200 and health['listenPort']==8776,'loopback admin health on8776')
-   if not external:check((exe.parent/'data/history.sqlite').is_file() and (exe.parent/'data/tasks').is_dir(),'default database/task-log root stays beside EXE in data')
+   if not external:check(not (exe.parent/'data/history.sqlite').exists() and (exe.parent/'data/tasks').is_dir(),'task root stays beside EXE; legacy history database is not recreated')
    check(request(local+'/health')[0]==401,'unauthenticated local API denied')
    if external:
     check(urllib.parse.urlsplit(announced['externalUrl']).port==8776,'external metadata uses the same8776')
