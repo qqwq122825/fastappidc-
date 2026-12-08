@@ -137,9 +137,9 @@ public static class Backend
                     token.ThrowIfCancellationRequested();var batch=await pool.ImportAsync(new ProxyPoolImportRequest{SourceUrl=batchUrl.Uri.AbsoluteUri,ProxyKind=ProxyKind.Socks5,ReplaceExisting=true,WorkConcurrency=request.Concurrency},token);token.ThrowIfCancellationRequested();
                     if(batch.Outcome!="Imported"||batch.LatestNodes.Count==0)throw new InvalidOperationException(batch.Message+(batch.RequiredIp.Length>0?" 白名单IP："+batch.RequiredIp:""));return batch.LatestNodes.Take(requestedPoolSize).ToArray();
                 }
-                var startToken=context.Items["file-start-token"] is CancellationToken supplied?supplied:app.Lifetime.ApplicationStopping;
-                var first=await FetchBatch(request.LowIpMode?200:request.Concurrency,startToken);startToken.ThrowIfCancellationRequested();
-                return fileWorkspace.StartSimulation(owner,fileId,request with{ProxyTimeoutSeconds=settings.TimeoutSeconds,ProxyRetryCount=settings.RetryCount,InitialProxyAgeMs=firstClock.ElapsedMilliseconds},first,FetchBatch);
+                // 立即返回，不阻塞等待第一批 IP：运行时按缺口通过 FetchBatch 后台补池。
+                // 此前这里 await 提取整批（低IP模式 200 个），请求最长挂 150 秒，前端表现为“卡死”。
+                return fileWorkspace.StartSimulation(owner,fileId,request with{ProxyTimeoutSeconds=settings.TimeoutSeconds,ProxyRetryCount=settings.RetryCount,InitialProxyAgeMs=firstClock.ElapsedMilliseconds},Array.Empty<ProxyPoolNode>(),FetchBatch);
             }
             finally { lock (networkSync) { preparing = false; preparingClient = ""; } }
         });
