@@ -136,6 +136,11 @@ internal static class Program
         {
             try
             {
+                if (enableHttp.Checked && string.IsNullOrEmpty(password.Text))
+                {
+                    MessageBox.Show(dialog, "允许外部 HTTP 访问时必须设置访问密码。", "设置未保存", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 current.ListenPort = (int)port.Value;
                 current.AccessPassword = password.Text;
                 current.ExternalHttp = enableHttp.Checked;

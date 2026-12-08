@@ -282,6 +282,11 @@ internal sealed class DashboardPanel : UserControl
             SkipAfterAccountSuccess = skipSuccess.Checked,
             DebugMode = debugMode.Checked
         };
+        // 保留安全字段（端口/密码/外部访问），避免普通配置保存时覆盖。
+        var existing = store.Load();
+        s.ListenPort = existing.ListenPort;
+        s.AccessPassword = existing.AccessPassword;
+        s.ExternalHttp = existing.ExternalHttp;
         try { store.Save(s); } catch (Exception error) { stateText.Text = "配置无效：" + error.Message; }
         return s;
     }
@@ -418,7 +423,7 @@ internal sealed class DashboardPanel : UserControl
         try
         {
             var snapshot = facade.Snapshot(owner, id);
-            totalValue.Text = snapshot.Total.ToString("N0");
+            totalValue.Text = facade.TotalKnown(owner, id) ? snapshot.Total.ToString("N0") : "统计中";
             doneValue.Text = snapshot.Committed.ToString("N0");
             // 剩余按"待返回"（已返回 = max(committed, handedOff)），与平均速度口径一致。
             var returned = Math.Max(snapshot.Committed, snapshot.HandedOff);
@@ -432,9 +437,15 @@ internal sealed class DashboardPanel : UserControl
             else if (remaining == 0)
                 estimateText.Text = rate > 0 ? $"{rate * 3600:N0} 条/小时" : "— 条/小时";
             else
+            {
+                var seconds = (long)(remaining / rate);
+                var h = seconds / 3600;
+                var m = seconds % 3600 / 60;
+                var sec = seconds % 60;
                 estimateText.Text = rate > 0
-                    ? $"{rate * 3600:N0} 条/小时 · 预计剩余 {TimeSpan.FromSeconds(remaining / rate):hh:mm:ss}"
+                    ? $"{rate * 3600:N0} 条/小时 · 预计剩余 {h}:{m:00}:{sec:00}"
                     : "— 条/小时 · 预计剩余 计算中";
+            }
 
             var counts = facade.Counts(owner, id);
             for (var i = 0; i < 8; i++) categoryValues[i].Text = counts[i].ToString("N0");

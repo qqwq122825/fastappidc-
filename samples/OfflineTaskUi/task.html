@@ -100,7 +100,7 @@ tbody tr:hover{background:#f7fafb}
       <div class="metric"><div class="k">总数</div><div class="v" id="mTotal">0</div></div>
       <div class="metric"><div class="k">完成</div><div class="v" id="mDone">0</div></div>
       <div class="metric"><div class="k">剩余</div><div class="v" id="mLeft">0</div></div>
-      <div class="metric"><div class="k">速度</div><div class="v" id="mSpeed">—</div></div>
+      <div class="metric"><div class="k">平均速度</div><div class="v" id="mSpeed">—</div></div>
       <div class="metric"><div class="k">密码正确</div><div class="v" id="m1">0</div></div>
       <div class="metric"><div class="k">密码错误</div><div class="v" id="m2">0</div></div>
       <div class="metric"><div class="k">未激活</div><div class="v" id="m3">0</div></div>
@@ -225,16 +225,27 @@ async function refresh(){
   try{
     const s=await json('offline/tasks/'+runId);
     lastPhase=typeof s.phase==='number'?s.phase:phaseText.indexOf(s.phase);
-    $('mTotal').textContent=n(s.total);$('mDone').textContent=n(s.committed);
-    const left=Math.max(0,s.total-s.committed);$('mLeft').textContent=n(left);
-    const now=Date.now(),elapsed=(now-lastSample)/1000;
-    if(elapsed>=0.4){const delta=s.committed-lastCommitted;if(delta>0)speed=delta/elapsed;lastCommitted=s.committed;lastSample=now;}
-    $('mSpeed').textContent=speed>0?Math.round(speed).toLocaleString()+'/秒':'—';
-    try{const c=await json('offline/tasks/'+runId+'/counts');for(let i=0;i<8;i++)$('m'+(i+1)).textContent=n(c[i]||0);}catch(e){}
+    $('mDone').textContent=n(s.committed);
+    const returned=Math.max(s.committed||0,s.handedOff||0);
+    const left=Math.max(0,s.total-returned);$('mLeft').textContent=n(left);
+    let totalKnown=true;
+    try{
+      const c=await json('offline/tasks/'+runId+'/counts');
+      const counts=Array.isArray(c)?c:(c.counts||[]);
+      for(let i=0;i<8;i++)$('m'+(i+1)).textContent=n(counts[i]||0);
+      const rate=(c&&typeof c.rate==='number')?c.rate:0;
+      speed=rate;
+      $('mSpeed').textContent=rate>0?rate.toFixed(1)+'/秒':'—';
+      totalKnown=!(c&&c.totalKnown===false);
+    }catch(e){}
+    $('mTotal').textContent=totalKnown?n(s.total):'统计中';
     try{const st=await json('offline/tasks/'+runId+'/status');$('phase').textContent=st||(phaseText[lastPhase]||'运行中');}catch(e){$('phase').textContent=phaseText[lastPhase]||'运行中';}
     if(left===0&&(s.committed||0)<s.total)$('estimate').textContent='结果已返回，正在写入';
     else if(left===0)$('estimate').textContent=speed>0?Math.round(speed*3600).toLocaleString()+' 条/小时':'— 条/小时';
-    else $('estimate').textContent=speed>0?(Math.round(speed*3600).toLocaleString()+' 条/小时 · 预计剩余 '+(left/speed).toFixed(0)+' 秒'):'— 条/小时 · 预计剩余 计算中';
+    else if(speed>0){
+      const secs=Math.floor(left/speed),h=Math.floor(secs/3600),m=Math.floor(secs%3600/60),ss=secs%60;
+      $('estimate').textContent=Math.round(speed*3600).toLocaleString()+' 条/小时 · 预计剩余 '+h+':'+String(m).padStart(2,'0')+':'+String(ss).padStart(2,'0');
+    }else $('estimate').textContent='— 条/小时 · 预计剩余 计算中';
     if([5,6,7].includes(lastPhase)){$('start').disabled=false;$('pause').disabled=true;$('cancel').disabled=true;}
     const rows=await json('offline/tasks/'+runId+'/rows?category='+$('filter').value+'&page='+page+'&size=100');
     const tbody=$('rows');tbody.replaceChildren();

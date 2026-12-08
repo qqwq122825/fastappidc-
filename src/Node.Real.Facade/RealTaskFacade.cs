@@ -186,6 +186,13 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         return $"{phase} · {device} · {proxy} · {flight}{latest}{error}";
     }
 
+    /// <summary>总行数是否已确定（扫描中返回 false，UI 显示“统计中”）。</summary>
+    public bool TotalKnown(Guid owner, Guid id)
+    {
+        var view = workspace.Get(Key(owner), id.ToString("N"));
+        return view.TotalRows > 0 || !(view.RowsRead > 0);
+    }
+
     /// <summary>累计平均速度（条/秒，引擎维护，含全部分类）。</summary>
     public double RowsPerSecond(Guid owner, Guid id)
     {
