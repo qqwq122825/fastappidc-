@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Node.Host;
 using Node.Real.Facade;
 
 namespace OfflineTaskUiHost;
@@ -32,30 +33,17 @@ internal static class Program
         var facade = new RealTaskFacade(dataRoot);
         var settingsStore = new ProviderSettingsStore(dataRoot);
 
-        using var form = new Form
+        LauncherForm.StartLocalService = () =>
         {
-            Text = "数据校验",
-            StartPosition = FormStartPosition.CenterScreen,
-            MinimumSize = new Size(1180, 720),
-            Size = new Size(1360, 860),
-            Font = new Font("Microsoft YaHei UI", 9f)
+            var url = EnsureWeb(facade, settingsStore);
+            return Task.FromResult(url);
+        };
+        LauncherForm.StopLocalService = async () =>
+        {
+            if (webApp is not null) { using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3)); try { await webApp.StopAsync(cts.Token); } catch { } }
         };
 
-        var statusBar = BuildStatusBar(
-            settingsStore,
-            () =>
-            {
-                var url = EnsureWeb(facade, settingsStore);
-                if (string.IsNullOrEmpty(url)) return;
-                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
-            },
-            () => ShowSettings(settingsStore, dataRoot),
-            () => ClearData(dataRoot),
-            () => MessageBox.Show(form, "历史任务列表：当前任务结果可在结果表格中筛选和导出。", "历史任务", MessageBoxButtons.OK, MessageBoxIcon.Information));
-
-        var dashboard = new DashboardPanel(facade, settingsStore, HostOwner) { Dock = DockStyle.Fill };
-        form.Controls.Add(dashboard);
-        form.Controls.Add(statusBar);
+        using var form = new LauncherForm();
         form.FormClosed += (_, _) =>
         {
             try { webApp?.StopAsync().Wait(TimeSpan.FromSeconds(3)); } catch { }
