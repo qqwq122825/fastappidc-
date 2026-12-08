@@ -19,6 +19,10 @@ public sealed class ProviderSettings
     public long StartRow { get; set; }
     public bool DebugMode { get; set; }
     public int? MaxUnacknowledged { get; set; }
+    /// <summary>网页服务端口（--web 模式）。</summary>
+    public int ListenPort { get; set; } = 8776;
+    /// <summary>网页访问密码；空表示无需密码（仅回环）。</summary>
+    public string AccessPassword { get; set; } = "";
 
     public void Validate()
     {

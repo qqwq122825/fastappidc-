@@ -41,12 +41,14 @@ internal static class Program
             Font = new Font("Microsoft YaHei UI", 9f)
         };
 
-        var statusBar = BuildStatusBar(() =>
-        {
-            var url = EnsureWeb(facade, settingsStore);
-            if (string.IsNullOrEmpty(url)) return;
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
-        });
+        var statusBar = BuildStatusBar(
+            () =>
+            {
+                var url = EnsureWeb(facade, settingsStore);
+                if (string.IsNullOrEmpty(url)) return;
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+            },
+            () => ShowSettings(settingsStore, dataRoot));
 
         var dashboard = new DashboardPanel(facade, settingsStore, HostOwner) { Dock = DockStyle.Fill };
         form.Controls.Add(dashboard);
@@ -60,7 +62,7 @@ internal static class Program
         return 0;
     }
 
-    private static Panel BuildStatusBar(Action openWeb)
+    private static Panel BuildStatusBar(Action openWeb, Action openSettings)
     {
         var assembly = typeof(Program).Assembly;
         var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -79,9 +81,65 @@ internal static class Program
         };
         var web = new Button { Text = "打开网页", Dock = DockStyle.Right, Width = 96, FlatStyle = FlatStyle.System };
         web.Click += (_, _) => openWeb();
+        var settings = new Button { Text = "设置", Dock = DockStyle.Right, Width = 72, FlatStyle = FlatStyle.System };
+        settings.Click += (_, _) => openSettings();
         bar.Controls.Add(text);
         bar.Controls.Add(web);
+        bar.Controls.Add(settings);
         return bar;
+    }
+
+    private static void ShowSettings(ProviderSettingsStore store, string dataRoot)
+    {
+        var current = store.Load();
+        using var dialog = new Form
+        {
+            Text = "设置", StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
+            MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(470, 320), ShowInTaskbar = false
+        };
+        var content = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 4 };
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var port = new NumericUpDown { Minimum = 1024, Maximum = 65535, Value = Math.Clamp(current.ListenPort, 1024, 65535), Dock = DockStyle.Fill };
+        var password = new TextBox { Text = current.AccessPassword, UseSystemPasswordChar = true, Dock = DockStyle.Fill };
+        var dir = new Label { Text = dataRoot, AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = Color.FromArgb(74, 96, 114), TextAlign = ContentAlignment.MiddleLeft };
+        void Field(int row, string text, Control control)
+        {
+            content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            content.Controls.Add(new Label { Text = text, AutoSize = true, Margin = new Padding(0, 8, 8, 0) }, 0, row);
+            control.Margin = new Padding(0, 8, 0, 0);
+            content.Controls.Add(control, 1, row);
+        }
+        Field(0, "服务端口", port);
+        Field(1, "访问密码", password);
+        Field(2, "数据目录", dir);
+        var note = new Label
+        {
+            AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray, Margin = new Padding(0, 16, 0, 0),
+            Text = "网页模式（打开网页）使用上述端口；访问密码为空表示仅本机回环、无需密码。"
+        };
+        content.Controls.Add(note, 0, 3);
+        content.SetColumnSpan(note, 2);
+        content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var footer = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(18, 0, 18, 14) };
+        var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
+        var apply = new Button { Text = "应用", AutoSize = true, DialogResult = DialogResult.OK };
+        footer.Controls.Add(apply);
+        footer.Controls.Add(cancel);
+        dialog.Controls.Add(content);
+        dialog.Controls.Add(footer);
+        dialog.AcceptButton = apply;
+        dialog.CancelButton = cancel;
+        if (dialog.ShowDialog() == DialogResult.OK)
+        {
+            try
+            {
+                current.ListenPort = (int)port.Value;
+                current.AccessPassword = password.Text;
+                store.Save(current);
+            }
+            catch (Exception error) { MessageBox.Show(dialog, error.Message, "设置未保存", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        }
     }
 
     private static string EnsureWeb(RealTaskFacade facade, ProviderSettingsStore store)
@@ -91,7 +149,8 @@ internal static class Program
             if (webUrl is not null) return webUrl;
             var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [], ContentRootPath = AppContext.BaseDirectory });
             builder.Logging.ClearProviders();
-            builder.WebHost.ConfigureKestrel(options => { options.AddServerHeader = false; options.Listen(IPAddress.Loopback, 0); });
+            var listenPort = Math.Clamp(store.Load().ListenPort, 1024, 65535);
+            builder.WebHost.ConfigureKestrel(options => { options.AddServerHeader = false; options.Listen(IPAddress.Loopback, listenPort); });
             var app = builder.Build();
             OfflineTaskUi.TaskWeb.Map(app, facade, _ => HostOwner, (owner, body, token) => StageUploadAsync(facade, owner, body, token));
             ProviderWeb.Map(app, facade, store, HostOwner);
@@ -120,7 +179,8 @@ internal static class Program
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [], ContentRootPath = AppContext.BaseDirectory });
         builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(options => { options.AddServerHeader = false; options.Listen(IPAddress.Loopback, port); });
+        var effectivePort = port > 0 ? port : Math.Clamp(new ProviderSettingsStore(dataRoot).Load().ListenPort, 1024, 65535);
+        builder.WebHost.ConfigureKestrel(options => { options.AddServerHeader = false; options.Listen(IPAddress.Loopback, effectivePort); });
         var app = builder.Build();
         var facade = new RealTaskFacade(dataRoot);
         var store = new ProviderSettingsStore(dataRoot);
