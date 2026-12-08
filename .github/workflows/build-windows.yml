@@ -9,7 +9,7 @@ on:
       - 'src/**'
       - 'tools/**'
       - 'tests/**'
-      - 'scripts/check_hourly_speed_ui.js'
+      - 'scripts/check_*_ui.js'
       - 'scripts/Publish.ps1'
       - 'scripts/Package-Server.ps1'
       - 'global.json'
@@ -68,6 +68,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "UI regression failed: $LASTEXITCODE" }
           node scripts/check_current_task_ui.js .
           if ($LASTEXITCODE -ne 0) { throw "Current-task browser regression failed: $LASTEXITCODE" }
+      - name: Verify browser export category selection
+        shell: pwsh
+        run: |
+          node scripts/check_export_picker_ui.js .
+          if ($LASTEXITCODE -ne 0) { throw "Browser export picker regression failed: $LASTEXITCODE" }
       - name: Test, publish standalone EXE and smoke test
         id: package
         shell: pwsh
