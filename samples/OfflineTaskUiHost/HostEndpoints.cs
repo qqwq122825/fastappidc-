@@ -17,7 +17,6 @@ internal static class HostEndpoints
     private static readonly ConcurrentDictionary<string, FileExportView> Exports = new();
     private static readonly ConcurrentDictionary<string, UploadFileView> Uploads = new();
     private static readonly Dictionary<string, LocalFileOpenView> LocalOpens = [];
-    private static Guid? currentId;
     private static readonly object Sync = new();
 
     internal static void Map(WebApplication app, RealTaskFacade facade, ProviderSettingsStore store, Guid owner)
@@ -29,9 +28,9 @@ internal static class HostEndpoints
         app.MapGet("/activity", (HttpContext ctx) =>
         {
             if (!Authorized(store, ctx)) return Results.StatusCode(401);
-            lock (Sync)
+            var activityId = HostRouting.CurrentId;
             {
-                if (currentId is not Guid id) return Results.Json(new { fileBusy = false, cpuBusy = false }, Json);
+                if (activityId is not Guid id) return Results.Json(new { fileBusy = false, cpuBusy = false }, Json);
                 try
                 {
                     var view = facade.ViewOf(owner, id);
@@ -44,12 +43,10 @@ internal static class HostEndpoints
         app.MapGet("/files/current", (HttpContext ctx) =>
         {
             if (!Authorized(store, ctx)) return Results.StatusCode(401);
-            lock (Sync)
-            {
-                if (currentId is not Guid id) return Results.StatusCode(404);
-                try { return Results.Json(facade.ViewOf(owner, id), Json); }
-                catch { currentId = null; return Results.StatusCode(404); }
-            }
+            var id = HostRouting.CurrentId;
+            if (id is not Guid taskId) return Results.StatusCode(404);
+            try { return Results.Json(facade.ViewOf(owner, taskId), Json); }
+            catch { HostRouting.CurrentId = null; return Results.StatusCode(404); }
         });
 
         app.MapGet("/files/{id:guid}", (HttpContext ctx, Guid id) =>
@@ -100,7 +97,7 @@ internal static class HostEndpoints
             try
             {
                 var view = facade.Workspace.FinishUpload(owner.ToString("N"), id, prepareOnly);
-                lock (Sync) currentId = Guid.Parse(view.Id);
+                HostRouting.CurrentId = Guid.Parse(view.Id);
                 return Results.Json(view, Json);
             }
             catch (Exception error) { return Results.Json(new { error = error.Message }, Json, statusCode: 400); }
@@ -123,7 +120,8 @@ internal static class HostEndpoints
                     BytesProcessed = data.TotalBytes, TotalBytes = data.TotalBytes,
                     Encoding = data.HeaderEncoding, Message = "文件已登记。", Result = data
                 };
-                lock (Sync) { LocalOpens[opening.Ticket] = opening; currentId = view.Id; }
+                lock (Sync) LocalOpens[opening.Ticket] = opening;
+                HostRouting.CurrentId = view.Id;
                 return Results.Json(opening, Json);
             }
             catch (Exception error) { return Results.Json(new { error = error.Message }, Json, statusCode: 400); }
@@ -143,7 +141,7 @@ internal static class HostEndpoints
                 using var doc = await JsonDocument.ParseAsync(ctx.Request.Body, cancellationToken: ctx.RequestAborted);
                 var options = ParseOptions(doc.RootElement);
                 var view = facade.StartSimulationNative(owner, id, options);
-                lock (Sync) currentId = Guid.Parse(view.Id);
+                HostRouting.CurrentId = Guid.Parse(view.Id);
                 return Results.Json(view, Json);
             }
             catch (Exception error) { return Results.Json(new { error = error.Message }, Json, statusCode: 400); }
@@ -155,7 +153,7 @@ internal static class HostEndpoints
             try
             {
                 var view = facade.StartSimulationNative(owner, id, new SimulationOptions());
-                lock (Sync) currentId = Guid.Parse(view.Id);
+                HostRouting.CurrentId = Guid.Parse(view.Id);
                 return Results.Json(view, Json);
             }
             catch (Exception error) { return Results.Json(new { error = error.Message }, Json, statusCode: 400); }
@@ -278,7 +276,8 @@ internal static class HostEndpoints
             try
             {
                 facade.Workspace.ClearData();
-                lock (Sync) { LocalOpens.Clear(); currentId = null; }
+                lock (Sync) LocalOpens.Clear();
+                HostRouting.CurrentId = null;
                 Exports.Clear();
                 return Results.Json(new { cleared = true }, Json);
             }

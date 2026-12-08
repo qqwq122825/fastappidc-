@@ -11,9 +11,15 @@ namespace OfflineTaskUiHost;
 internal static class HostRouting
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private static Guid? currentId;
-    private static readonly Dictionary<string, LocalFileOpenView> LocalOpens = [];
     private static readonly object Sync = new();
+    private static readonly Dictionary<string, LocalFileOpenView> LocalOpens = [];
+    private static Guid? currentId;
+    /// <summary>桌面与网页共享的当前任务指针。</summary>
+    internal static Guid? CurrentId
+    {
+        get { lock (Sync) return currentId; }
+        set { lock (Sync) currentId = value; }
+    }
 
     internal static Func<string, HttpMethod, object?, CancellationToken, Task<object?>> Create(RealTaskFacade facade, ProviderSettingsStore store, Guid owner)
         => (path, method, body, token) => Route(facade, store, owner, path, method, body, token);
