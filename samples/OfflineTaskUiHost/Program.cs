@@ -180,6 +180,24 @@ internal static class Program
         }
     }
 
+    private static void MapWebAssets(WebApplication app)
+    {
+        var assembly = typeof(OfflineTaskUi.TaskWeb).Assembly;
+        app.MapGet("/", (HttpContext ctx) =>
+        {
+            ctx.Response.Headers["Content-Type"] = "text/html; charset=utf-8";
+            var html = assembly.GetManifestResourceStream("OfflineTaskUi.index.html")
+                ?? throw new InvalidOperationException("index.html 未嵌入。");
+            return Results.Stream(html, "text/html; charset=utf-8");
+        });
+        app.MapGet("/file-io.js", () =>
+        {
+            var js = assembly.GetManifestResourceStream("OfflineTaskUi.file-io.js")
+                ?? throw new InvalidOperationException("file-io.js 未嵌入。");
+            return Results.Stream(js, "text/javascript; charset=utf-8");
+        });
+    }
+
     private static string EnsureWeb(RealTaskFacade facade, ProviderSettingsStore store)
     {
         lock (WebSync)
@@ -198,6 +216,8 @@ internal static class Program
             var app = builder.Build();
             OfflineTaskUi.TaskWeb.Map(app, facade, _ => HostOwner, (owner, body, token) => StageUploadAsync(facade, owner, body, token));
             ProviderWeb.Map(app, facade, store, HostOwner);
+            HostEndpoints.Map(app, facade, store, HostOwner, Path.Combine(facade.DataRoot, "uploads"));
+            MapWebAssets(app);
             try
             {
                 app.StartAsync().GetAwaiter().GetResult();
@@ -230,6 +250,8 @@ internal static class Program
         var store = new ProviderSettingsStore(dataRoot);
         OfflineTaskUi.TaskWeb.Map(app, facade, _ => HostOwner, (owner, body, token) => StageUploadAsync(facade, owner, body, token));
         ProviderWeb.Map(app, facade, store, HostOwner);
+        HostEndpoints.Map(app, facade, store, HostOwner, Path.Combine(facade.DataRoot, "uploads"));
+        MapWebAssets(app);
         app.Lifetime.ApplicationStarted.Register(() =>
         {
             var url = app.Urls.FirstOrDefault() ?? $"http://127.0.0.1:{port}";

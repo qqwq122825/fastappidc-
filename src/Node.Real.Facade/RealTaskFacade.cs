@@ -244,7 +244,27 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         return view.RowsRead ?? 0;
     }
 
-    /// <summary>契约外的完整行投影（含 SRP/设备/HTTP/业务码/阶段），供 14 列网格显示。</summary>
+    /// <summary>契约外：返回引擎原生视图（供主界面样式网页的直接端点使用）。</summary>
+    public DataFileView ViewOf(Guid owner, Guid id) => workspace.Get(Key(owner), id.ToString("N"));
+
+    /// <summary>契约外：启动任务并返回引擎原生视图。</summary>
+    public DataFileView StartSimulationNative(Guid owner, Guid sourceId, SimulationOptions options)
+    {
+        var key = Key(owner);
+        var settings = store.Load();
+        if (string.IsNullOrWhiteSpace(settings.SourceUrl)) throw new InvalidOperationException("请先保存代理 API。");
+        var pool = GetPool(key);
+        var first = Extract(pool, settings, 1);
+        return workspace.StartSimulation(key, sourceId.ToString("N"),
+            ToFileRequest(options, settings), first,
+            (requested, token) => RefillAsync(pool, settings, requested, token));
+    }
+
+    /// <summary>契约外：返回引擎原生分页。</summary>
+    public DataFilePage PageRows(Guid owner, Guid id, string category, int page, int size)
+        => workspace.PageCommitted(Key(owner), id.ToString("N"), category, page + 1, size);
+
+    /// <summary>契约外：完整行投影（含 SRP/设备/HTTP/业务码/阶段），供 14 列网格显示。</summary>
     public DataFilePage PageRowsEx(Guid owner, Guid id, ResultCategory category, int page, int size)
     {
         var engineCategory = category == ResultCategory.All ? "all" : CategoryToEngine[category];
