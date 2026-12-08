@@ -423,12 +423,15 @@ internal sealed class DashboardPanel : UserControl
         try
         {
             var snapshot = facade.Snapshot(owner, id);
-            totalValue.Text = facade.TotalKnown(owner, id) ? snapshot.Total.ToString("N0") : "统计中";
+            var totalKnown = facade.TotalKnown(owner, id);
+            var rowsRead = facade.RowsRead(owner, id);
+            var shownTotal = Math.Max(snapshot.Total, rowsRead);
+            totalValue.Text = totalKnown ? snapshot.Total.ToString("N0") : (rowsRead > 0 ? rowsRead.ToString("N0") + "+" : "统计中");
             doneValue.Text = snapshot.Committed.ToString("N0");
             // 剩余按"待返回"（已返回 = max(committed, handedOff)），与平均速度口径一致。
             var returned = Math.Max(snapshot.Committed, snapshot.HandedOff);
-            var remaining = Math.Max(0, snapshot.Total - returned);
-            leftValue.Text = remaining.ToString("N0");
+            var remaining = Math.Max(0, shownTotal - returned);
+            leftValue.Text = totalKnown ? remaining.ToString("N0") : "—";
 
             var rate = facade.RowsPerSecond(owner, id);
             speedValue.Text = rate > 0 ? $"{rate:N1}/秒" : "—";

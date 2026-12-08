@@ -237,8 +237,9 @@ async function refresh(){
       speed=rate;
       $('mSpeed').textContent=rate>0?rate.toFixed(1)+'/秒':'—';
       totalKnown=!(c&&c.totalKnown===false);
-    }catch(e){}
-    $('mTotal').textContent=totalKnown?n(s.total):'统计中';
+      const rowsRead=(c&&typeof c.rowsRead==='number')?c.rowsRead:0;
+      $('mTotal').textContent=totalKnown?n(s.total):(rowsRead>0?n(rowsRead)+'+':'统计中');
+    }catch(e){ $('mTotal').textContent=n(s.total); }
     try{const st=await json('offline/tasks/'+runId+'/status');$('phase').textContent=st||(phaseText[lastPhase]||'运行中');}catch(e){$('phase').textContent=phaseText[lastPhase]||'运行中';}
     if(left===0&&(s.committed||0)<s.total)$('estimate').textContent='结果已返回，正在写入';
     else if(left===0)$('estimate').textContent=speed>0?Math.round(speed*3600).toLocaleString()+' 条/小时':'— 条/小时';

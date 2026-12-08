@@ -199,7 +199,7 @@ public sealed class AppleDeviceStateStore
                 if(ready)LoadOrCreate(name);
                 result.Add((name,ready));
             }
-            return result.OrderBy(item=>int.Parse(item.Item1.AsSpan(5),CultureInfo.InvariantCulture)).ToArray();
+            return result.OrderBy(item=>int.TryParse(item.Item1.AsSpan(5),NumberStyles.None,CultureInfo.InvariantCulture,out var slot)?slot:0).ToArray();
         }
     }
 

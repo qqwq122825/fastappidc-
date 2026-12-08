@@ -62,7 +62,7 @@ internal static class ProviderWeb
         group.MapGet("/tasks/{id:guid}/counts", (HttpContext ctx, Guid id) =>
         {
             if (!Authorized(store, ctx)) return Results.StatusCode(401);
-            return Results.Json(new { counts = facade.Counts(owner, id), rate = facade.RowsPerSecond(owner, id), totalKnown = facade.TotalKnown(owner, id) }, Json);
+            return Results.Json(new { counts = facade.Counts(owner, id), rate = facade.RowsPerSecond(owner, id), totalKnown = facade.TotalKnown(owner, id), rowsRead = facade.RowsRead(owner, id) }, Json);
         });
 
         group.MapGet("/tasks/{id:guid}/status", (HttpContext ctx, Guid id) =>

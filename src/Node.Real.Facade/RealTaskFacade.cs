@@ -186,6 +186,13 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         return $"{phase} · {device} · {proxy} · {flight}{latest}{error}";
     }
 
+    /// <summary>已读行数（预读分批推进，扫描中逐步增加）。</summary>
+    public long RowsRead(Guid owner, Guid id)
+    {
+        var view = workspace.Get(Key(owner), id.ToString("N"));
+        return view.RowsRead ?? 0;
+    }
+
     /// <summary>总行数是否已确定（扫描中返回 false，UI 显示“统计中”）。</summary>
     public bool TotalKnown(Guid owner, Guid id)
     {
