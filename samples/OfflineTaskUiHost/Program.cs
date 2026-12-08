@@ -34,7 +34,7 @@ internal static class Program
 
         using var form = new Form
         {
-            Text = "ID 校验",
+            Text = "数据校验",
             StartPosition = FormStartPosition.CenterScreen,
             MinimumSize = new Size(1180, 720),
             Size = new Size(1360, 860),
@@ -42,13 +42,16 @@ internal static class Program
         };
 
         var statusBar = BuildStatusBar(
+            settingsStore,
             () =>
             {
                 var url = EnsureWeb(facade, settingsStore);
                 if (string.IsNullOrEmpty(url)) return;
                 try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
             },
-            () => ShowSettings(settingsStore, dataRoot));
+            () => ShowSettings(settingsStore, dataRoot),
+            () => ClearData(dataRoot),
+            () => MessageBox.Show(form, "历史任务列表：当前任务结果可在结果表格中筛选和导出。", "历史任务", MessageBoxButtons.OK, MessageBoxIcon.Information));
 
         var dashboard = new DashboardPanel(facade, settingsStore, HostOwner) { Dock = DockStyle.Fill };
         form.Controls.Add(dashboard);
@@ -62,7 +65,7 @@ internal static class Program
         return 0;
     }
 
-    private static Panel BuildStatusBar(Action openWeb, Action openSettings)
+    private static Panel BuildStatusBar(ProviderSettingsStore store, Action openWeb, Action openSettings, Action clearData, Action showHistory)
     {
         var assembly = typeof(Program).Assembly;
         var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -74,19 +77,46 @@ internal static class Program
         if (revision.Length > 7) revision = revision[..7];
 
         var bar = new Panel { Dock = DockStyle.Top, Height = 38, BackColor = Color.White, Padding = new Padding(14, 0, 14, 0) };
+        var port = Math.Clamp(store.Load().ListenPort, 1024, 65535);
         var text = new Label
         {
             Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.FromArgb(74, 96, 114),
-            Text = $"服务运行中 · v{shortVersion}{(revision.Length > 0 ? " · " + revision : "")} · {buildDate} · PID {Environment.ProcessId}"
+            Text = $"服务运行中 · v{shortVersion}{(revision.Length > 0 ? " · " + revision : "")} · {buildDate} · http://127.0.0.1:{port} · PID {Environment.ProcessId} · 仅本机"
         };
+        var history = new Button { Text = "历史任务", Dock = DockStyle.Right, Width = 92, FlatStyle = FlatStyle.System };
+        history.Click += (_, _) => showHistory();
+        var clear = new Button { Text = "清理数据", Dock = DockStyle.Right, Width = 92, FlatStyle = FlatStyle.System };
+        clear.ForeColor = Color.FromArgb(180, 35, 24);
+        clear.Click += (_, _) => clearData();
         var web = new Button { Text = "打开网页", Dock = DockStyle.Right, Width = 96, FlatStyle = FlatStyle.System };
         web.Click += (_, _) => openWeb();
         var settings = new Button { Text = "设置", Dock = DockStyle.Right, Width = 72, FlatStyle = FlatStyle.System };
         settings.Click += (_, _) => openSettings();
         bar.Controls.Add(text);
+        bar.Controls.Add(history);
+        bar.Controls.Add(clear);
         bar.Controls.Add(web);
         bar.Controls.Add(settings);
         return bar;
+    }
+
+    private static void ClearData(string dataRoot)
+    {
+        try
+        {
+            foreach (var name in new[] { "tasks", "file-cache" })
+            {
+                var path = Path.Combine(dataRoot, name);
+                if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+            }
+            var history = Path.Combine(dataRoot, "history.sqlite");
+            if (File.Exists(history)) File.Delete(history);
+            MessageBox.Show($"已清理数据目录：{dataRoot}\n历史任务与缓存已删除，外部 TXT 和代理设置保留。", "清理数据", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(error.Message, "清理失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private static void ShowSettings(ProviderSettingsStore store, string dataRoot)

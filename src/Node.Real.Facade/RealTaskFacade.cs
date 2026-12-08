@@ -244,6 +244,13 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         return view.RowsRead ?? 0;
     }
 
+    /// <summary>契约外的完整行投影（含 SRP/设备/HTTP/业务码/阶段），供 14 列网格显示。</summary>
+    public DataFilePage PageRowsEx(Guid owner, Guid id, ResultCategory category, int page, int size)
+    {
+        var engineCategory = category == ResultCategory.All ? "all" : CategoryToEngine[category];
+        return workspace.PageCommitted(Key(owner), id.ToString("N"), engineCategory, page + 1, size);
+    }
+
     /// <summary>总行数是否已确定（扫描中返回 false，UI 显示“统计中”）。</summary>
     public bool TotalKnown(Guid owner, Guid id)
     {

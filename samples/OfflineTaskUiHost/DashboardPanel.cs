@@ -229,10 +229,29 @@ internal sealed class DashboardPanel : UserControl
         grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
         grid.BackgroundColor = Color.White;
-        (string, int)[] columns = [("#", 46), ("账号", 150), ("密码", 150), ("状态", 92), ("验证耗时", 84), ("超时次数", 78), ("尝试次数", 78), ("入口切换", 78), ("使用", 70)];
+        (string, int)[] columns = [
+            ("#", 40), ("账号", 150), ("密码", 150), ("状态", 92),
+            ("验证耗时", 80), ("SRP计算耗", 84), ("超时次数", 70),
+            ("设备ID（缩略）", 110), ("设备型号", 110), ("OS版本", 90),
+            ("使用", 64), ("HTTP", 56), ("业务码", 90), ("阶段", 80)
+        ];
         foreach (var (header, weight) in columns)
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = header, FillWeight = weight, SortMode = DataGridViewColumnSortMode.NotSortable });
     }
+
+    private static string FileStatus(string state) => state switch
+    {
+        "Skipped" => "已跳过", "PasswordCorrect" => "密码正确", "PasswordIncorrect" => "密码错误",
+        "NotActivated" => "未激活", "Locked" => "锁定", "TwoFactor" => "双重验证",
+        "NotExists" => "不存在", "Timeout" => "超时", "Other" => "其他",
+        "Parsed" => "已解析（未业务校验）", "Empty" => "空行", "InvalidUtf8" => "编码错误", "TooLong" => "行过长",
+        _ => state
+    };
+
+    private static string StageText(int? stage) => stage switch
+    {
+        0 => "准备", 1 => "请求", 2 => "响应", 3 => "业务", _ => stage?.ToString() ?? ""
+    };
 
     private static Label Heading(string text) => new() { Text = text, AutoSize = true, Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold), ForeColor = Color.FromArgb(25, 48, 67) };
     private static Label Caption(string text) => new() { Text = text, AutoSize = true, TextAlign = ContentAlignment.MiddleLeft };
@@ -479,18 +498,22 @@ internal sealed class DashboardPanel : UserControl
             stateText.Text = facade.StatusText(owner, id);
             if (snapshot.IsClosed) { start.Enabled = true; pause.Enabled = false; cancel.Enabled = false; pause.Text = "暂停"; }
 
-            var rows = await facade.PageAsync(owner, id, SelectedCategory(), page, 100).ConfigureAwait(true);
+            var rows = facade.PageRowsEx(owner, id, SelectedCategory(), 0, 100);
             grid.SuspendLayout();
             grid.Rows.Clear();
-            foreach (var row in rows.Items)
-                grid.Rows.Add(row.Number, row.Account, row.Password, row.Outcome,
-                    row.ElapsedMs == 0 ? "—" : $"{row.ElapsedMs} ms", row.TimeoutCount, row.AttemptCount, row.EntrySwitchCount,
-                    row.DeviceUsage.Max > 0 ? $"{row.DeviceUsage.Used}/{row.DeviceUsage.Max}" : "—");
+            foreach (var row in rows.Rows)
+                grid.Rows.Add(row.LineNumber.ToString(), row.Account ?? "", row.Password ?? "", FileStatus(row.Status),
+                    row.VerificationElapsedMs > 0 ? $"{row.VerificationElapsedMs} ms" : "—",
+                    row.SrpComputeMicroseconds > 0 ? $"{row.SrpComputeMicroseconds} μs" : "—",
+                    row.TimeoutCount,
+                    row.DeviceId ?? "", row.DeviceModel ?? "", row.DeviceOsVersion ?? "",
+                    row.DeviceMaxUses > 0 ? $"{row.DeviceUsed}/{row.DeviceMaxUses}" : "—",
+                    row.HttpStatus is > 0 ? row.HttpStatus.Value.ToString() : "",
+                    row.BusinessCode ?? "", StageText(row.Stage));
             grid.ResumeLayout();
-            var pages = Math.Max(1, (rows.Total + 99) / 100);
-            pager.Text = $"第 {page + 1} 页 · 每页100行 · 共 {rows.Total:N0} 行";
-            previous.Enabled = page > 0;
-            next.Enabled = page + 1 < pages;
+            pager.Text = $"第1页 · 每页100行 · 共 {rows.Total:N0} 行";
+            previous.Visible = false;
+            next.Visible = false;
         }
         catch (Exception error) { stateText.Text = "刷新失败：" + error.Message; }
     }
