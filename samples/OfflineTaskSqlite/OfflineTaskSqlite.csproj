@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Node.Contracts/Node.Contracts.csproj" />
+    <Compile Include="../OfflineDesktopShared/OfflineFixtureInput.cs" Link="OfflineFixtureInput.cs" />
+    <EmbeddedResource Include="DesktopRows.sql" LogicalName="OfflineTaskSqlite.DesktopRows.sql" />
+  </ItemGroup>
+</Project>

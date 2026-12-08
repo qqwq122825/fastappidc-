@@ -1,14 +1,19 @@
 # 离线任务 UI 接入说明
 
-这里交付可注入的 WinForms 面板、网页和 SQLite v2 建库脚本。两个界面共用一个由宿主提供的 `Node.Contracts.Ui.ITaskFacade`。UI 项目只引用 `Node.Contracts`，不依赖执行器。测试用内存实现固定返回合成结果。已发布的单进程程序 0.7.3 仍可独立使用，旧任务库不会迁移。
+这里交付可注入的 WinForms 面板、网页和 SQLite v2 建库脚本。两个界面共用一个由宿主提供的 `Node.Contracts.Ui.ITaskFacade`。UI 项目只引用 `Node.Contracts`，不依赖执行器。测试用内存实现固定返回合成结果。同一版本的 [SingleProcessPreview.exe](https://github.com/qqwq122825/fastappidc-/releases/download/offline-task-ui-0.9.2/SingleProcessPreview.exe) 可独立运行。旧任务库不会迁移。
 
 ## 宿主提供什么
 
 ```csharp
-var panel = new OfflineTaskUi.TaskPanel(facade, desktopOwner);
+var reader = new OfflineTaskSqlite.SqliteDesktopRows(createReadConnection);
+var panel = new OfflineTaskUi.TaskPanel(facade, desktopOwner, reader.ReadAsync);
 form.Controls.Add(panel);
 OfflineTaskUi.TaskWeb.Map(app, facade, resolveAuthenticatedOwner, stageSyntheticUpload);
 ```
+
+`createReadConnection(owner, taskId)` 由宿主实现：验证所有者和任务，再返回本任务 v2 数据库的一条未打开的只读 `DbConnection`。适配器负责查询和释放；宿主继续使用已有的 SQLite 驱动。桌面默认显示当前分类行号最大的 100 条，不提供分页。精确查询接受 `demo001` 或 `demo001@example.test`，从该任务的已确认前缀返回最多 100 条，示例邮箱仅是离线账号的输入写法。清空输入或点击“返回最近”恢复实时预览。导出不会被查询条件缩小。
+
+旧的双参数 `TaskPanel(facade, owner)` 构造函数仍可查看最近 100 条。它通过原有分页接口直接定位尾部，最多三次读取；由于冻结的接口没有全任务按账号检索的方法，只有注入读取器后才启用精确查询。网页保留原有分页。两端共用原有十字段 RowView。
 
 `resolveAuthenticatedOwner` 从已经验证的宿主会话取得所有者，浏览器不能指定所有者或服务器文件路径。桌面与网页要控制同一个任务时，宿主为同一操作者解析出同一个 owner，并向客户端提供该任务的句柄。桌面组件可用 `AttachTask(id)` 连接已存在的任务；网页可用 `/offline/#task=<guid>` 查看同一任务。链接本身不授予读取权限。上传回调可不提供；提供时由宿主负责检查合成 TXT 并保留临时文件，返回有所有者限制的 sourceId。网页组件不自行打开监听端口。面板和 API 均可脱离旧预览程序使用，Web 请求无需派发给 WinForms 消息循环。
 

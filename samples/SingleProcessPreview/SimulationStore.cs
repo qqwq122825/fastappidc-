@@ -19,7 +19,7 @@ internal readonly record struct StoredDetailTotals(long Rows, long Retries, long
 
 // One private database per synthetic run. Only numeric facts from the local model cross this boundary.
 // A batch owns its transaction and the one prepared insert until COMMIT or ROLLBACK.
-internal sealed class SimulationStore : IDisposable
+internal sealed partial class SimulationStore : IDisposable
 {
     private const int ReadOnly = 1, ReadWrite = 2, Row = 100, Done = 101;
     private readonly Lock owner = new();
@@ -44,7 +44,10 @@ internal sealed class SimulationStore : IDisposable
         {
             db = Open(FilePath, ReadWrite);
             using var schema = DebugTrace.Measure("sqlite.schema");
-            Exec(db, "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-8192;");
+            // A live desktop search has its own read snapshot. Prefer WAL so it cannot pin
+            // the writer behind a long read. Restricted filesystems retain terminal-only lookup.
+            if (!TryEnableWal(db)) DebugTrace.Mark("sqlite.search.after.finish.only");
+            Exec(db, "PRAGMA synchronous=FULL; PRAGMA cache_size=-8192;");
             Exec(db, FormattableString.Invariant($"""
                 BEGIN IMMEDIATE;
                 CREATE TABLE SimulationMeta(
@@ -373,6 +376,31 @@ internal sealed class SimulationStore : IDisposable
         }
     }
 
+    private static bool TryEnableWal(nint handle)
+    {
+        try
+        {
+            if (ReadJournalMode(handle, "PRAGMA journal_mode=WAL") == "wal") return true;
+        }
+        catch (IOException) { /* Try the original journal policy on this volume. */ }
+        if (ReadJournalMode(handle, "PRAGMA journal_mode=DELETE") != "delete")
+            throw new IOException("此数据目录不支持任务日志模式，请选择可写的本地目录。");
+        return false;
+    }
+
+    private static string? ReadJournalMode(nint handle, string pragma)
+    {
+        nint query = Prepare(handle, pragma);
+        try
+        {
+            Expect(Native.sqlite3_step(query), Row);
+            string? mode = Marshal.PtrToStringUTF8(Native.sqlite3_column_text(query, 0));
+            Expect(Native.sqlite3_step(query), Done);
+            return mode;
+        }
+        finally { Check(Native.sqlite3_finalize(query)); }
+    }
+
     private static void Exec(nint handle, string sql) => Check(Native.sqlite3_exec(handle, sql, 0, 0, 0));
 
     private static void TimedExec(nint handle, string sql, string stage, int count)
@@ -435,5 +463,11 @@ internal sealed class SimulationStore : IDisposable
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport(Dll, ExactSpelling = true)]
         internal static extern long sqlite3_column_int64(nint statement, int index);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Dll, ExactSpelling = true)]
+        internal static extern nint sqlite3_column_text(nint statement, int index);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport(Dll, ExactSpelling = true)]
+        internal static extern void sqlite3_interrupt(nint db);
     }
 }

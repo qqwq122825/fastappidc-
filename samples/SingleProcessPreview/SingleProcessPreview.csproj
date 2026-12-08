@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <OutputType>WinExe</OutputType>
-    <Version>0.7.3</Version>
+    <Version>0.9.2</Version>
     <Product>SingleProcessPreview</Product>
     <Description>Independent offline desktop simulation</Description>
     <UseWindowsForms>true</UseWindowsForms>
@@ -20,6 +20,7 @@
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../OfflineDesktopShared/OfflineFixtureInput.cs" Link="OfflineFixtureInput.cs" />
     <ProjectReference Include="../../src/Node.Contracts/Node.Contracts.csproj" />
     <Using Include="Node.Contracts.Ui" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

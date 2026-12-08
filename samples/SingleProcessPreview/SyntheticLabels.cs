@@ -14,6 +14,19 @@ internal sealed class SyntheticLabels
     private SyntheticLabels(ulong[][] pages, int count) => (this.pages, Count) = (pages, count);
 
     internal int Count { get; }
+
+    internal const int SearchBlockSize = PageRows;
+
+    // Search one aligned page of numeric tags in descending source order. Strip no
+    // leading zeroes: the sentinel digit is part of the comparison. No decoded strings.
+    internal int MatchingRows(uint account, int first, int last, Span<int> ordinals)
+    {
+        var page = pages[(first - 1) >> PageBits];
+        int count = 0;
+        for (int offset = last - first; offset >= 0; offset--)
+            if ((uint)(page[offset] >> 32) == account) ordinals[count++] = first + offset;
+        return count;
+    }
     internal string Account(int oneBasedRow) => Format("demo", (uint)(Get(oneBasedRow) >> 32));
     internal string Password(int oneBasedRow) => Format("mock", (uint)Get(oneBasedRow));
 

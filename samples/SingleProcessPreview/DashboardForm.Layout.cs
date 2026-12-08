@@ -73,7 +73,7 @@ internal sealed partial class DashboardForm : Form
 
     private void LayoutDashboard()
     {
-        Text = "数据校验 · 离线模拟 0.7.3";
+        Text = "数据校验 · 离线模拟 0.9.2";
         Name = nameof(DashboardForm);
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -246,10 +246,11 @@ internal sealed partial class DashboardForm : Form
         block.Controls.Add(tail, 0, 5);
         block.Controls.Add(resources, 0, 6);
         right.Controls.Add(block, 0, 0);
-        var table = Stack(35, 0);
+        var table = Stack(35, 35, 0);
         table.Margin = new Padding(0, 12, 0, 0);
         table.BackColor = Color.White;
         table.Padding = new Padding(16, 7, 16, 12);
+        results.Name = "scaleLookupStatus";
         results.Font = bold;
         results.ForeColor = Ink;
         var gridHeader = new TableLayoutPanel { RowCount = 1, ColumnCount = 3, Dock = DockStyle.Fill, Margin = Padding.Empty };
@@ -267,6 +268,7 @@ internal sealed partial class DashboardForm : Form
         tips.SetToolTip(export, "导出当前任务的全部已提交行。选择全部时按类打包 ZIP，单个分类保存 TXT。");
         gridHeader.Controls.Add(export, 2, 0);
         table.Controls.Add(gridHeader, 0, 0);
+        table.Controls.Add(BuildLookupBar(), 0, 1);
         grid.ColumnHeadersDefaultCellStyle.BackColor = Paper;
         grid.ColumnHeadersDefaultCellStyle.ForeColor = Muted;
         grid.ColumnHeadersHeight = 34;
@@ -284,7 +286,7 @@ internal sealed partial class DashboardForm : Form
         grid.Columns[6].ToolTipText = "离线模拟的每行在同一入口重试，入口切换次数为 0。";
         grid.Columns[7].ToolTipText = "包含首次尝试和本行重试。";
         grid.Columns[8].ToolTipText = "本行结束时设备累计用量 / 本次任务的设备用量上限。";
-        table.Controls.Add(grid, 0, 1);
+        table.Controls.Add(grid, 0, 2);
         right.Controls.Add(table, 0, 1);
     }
 

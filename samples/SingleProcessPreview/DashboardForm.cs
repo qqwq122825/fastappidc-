@@ -42,7 +42,7 @@ internal sealed partial class DashboardForm
         taskDirectory.Text = resultDirectory;
         BindFiles();
         BindDebugControls();
-        filter.SelectedIndexChanged += (_, _) => ShowPage();
+        BindDesktopLookup();
         grid.CellValueNeeded += (_, e) =>
         {
             if ((uint)e.RowIndex >= (uint)rows.Length) return;
@@ -81,6 +81,7 @@ internal sealed partial class DashboardForm
         web.Click += (_, _) => WebAccessDialog.ShowFor(this);
         FormClosing += (_, e) =>
         {
+            CancelDesktopLookup();
             DebugTrace.Mark("ui.close.request");
             if (!Busy && !changingTrace) return;
             e.Cancel = true;
@@ -219,8 +220,8 @@ internal sealed partial class DashboardForm
     private void Reset()
     {
         DebugTrace.Mark("ui.clear");
-        filter.SelectedIndex = 0;
         ForgetSelection();
+        filter.SelectedIndex = 0;
         info.Text = "选择或拖入合成 TXT，点“开始任务”后才解析。";
         ioInfo.Text = "每个任务单独保存 SQLite。清空界面不删除结果库或源文件。";
     }
@@ -234,6 +235,7 @@ internal sealed partial class DashboardForm
         stop.Enabled = Busy && !stopping;
         stop.Text = exporting ? "取消导出" : "终止任务";
         export.Enabled = CanExport;
+        UpdateLookupButtons();
         pause.Enabled = simulating && !stopping;
         pause.Text = paused ? "继续" : "暂停";
     }
@@ -268,6 +270,7 @@ internal sealed partial class DashboardForm
         var model = new VirtualSimulation(parsedRows, (int)parallel.Value,
             (int)timeout.Value * 1000, (int)retry.Value, PreviewLog.Testing ? 202607 : Random.Shared.Next(),
             (int)headerUses.Value, (int)deviceUses.Value);
+        lookupDeviceLimit = model.DeviceUses;
         int factor = Factors[speed.SelectedIndex];
         simulating = true;
         filter.SelectedIndex = 0;
@@ -297,6 +300,7 @@ internal sealed partial class DashboardForm
             string root = ResultDirectory;
             store = await Task.Run(() => new SimulationStore(root, model.Total));
             LastDatabase = store.FilePath;
+            UpdateLookupButtons();
             batches = new OfflineBatches(model, store);
             DebugTrace.SetWorkSource(batches.DebugProgress);
             clock.Start();
@@ -374,7 +378,7 @@ internal sealed partial class DashboardForm
     {
         using var elapsed = DebugTrace.Measure("ui.render");
         var s = SimulationView.Current;
-        state.Text = $"单进程  ·  离线模拟 0.7.3    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
+        state.Text = $"单进程  ·  离线模拟 0.9.2    /    {s.Status}" + (PreviewLog.App.HasLoss ? "  ·  日志未完整写入" : "");
         int[] counts = [s.Total, s.Completed, s.Remaining, 0, s.Correct, s.Incorrect, s.Locked, s.Inactive,
             s.TwoFactor, s.Missing, s.TimedOut, s.Other];
         for (int i = 0; i < metrics.Length; i++)
@@ -412,10 +416,9 @@ internal sealed partial class DashboardForm
     private void ShowPage()
     {
         using var elapsed = DebugTrace.Measure("ui.grid");
-        rows = resultPages.Get(Math.Max(filter.SelectedIndex, 0));
-        results.Text = $"当前任务结果  ·  最近 {rows.Length} 行  ·  设备资料为模拟值";
-        if (grid.RowCount != rows.Length) grid.RowCount = rows.Length;
-        grid.Invalidate();
+        if (lookupActive) return;
+        var recent = resultPages.Get(Math.Max(filter.SelectedIndex, 0));
+        PresentResultRows(recent, $"当前任务结果  ·  最近 {recent.Length} 行");
     }
 
     private static string CountText(double count, bool rate) =>
@@ -429,6 +432,7 @@ internal sealed partial class DashboardForm
 
     protected override void Dispose(bool disposing)
     {
+        if (disposing) CancelDesktopLookup();
         base.Dispose(disposing);
         if (disposing && !disposed)
         {

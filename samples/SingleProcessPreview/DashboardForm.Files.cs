@@ -54,6 +54,8 @@ internal sealed partial class DashboardForm
 
     private void ForgetSelection()
     {
+        LeaveDesktopLookup(clearInput: true);
+        previewCount = -1;
         ReleaseUpload();
         samplePath = null;
         LastDatabase = null;
@@ -97,6 +99,8 @@ internal sealed partial class DashboardForm
     {
         if (Busy || exitPending) return;
         if (samplePath is not string path) return;
+        LeaveDesktopLookup(clearInput: true);
+        previewCount = -1;
         parsedRows = 0;
         activeLabels = null;
         LastDatabase = null;

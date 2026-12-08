@@ -1,23 +1,27 @@
 using System.Collections.Immutable;
 using System.Windows.Forms;
 using Node.Contracts.Ui;
+using OfflineDesktop;
 
 namespace OfflineTaskUi;
 
 /// <summary>A desktop view of one owner's offline task. It never opens a task database.</summary>
 public sealed class TaskPanel : UserControl
 {
-    private const int PageSize = 100;
+    private const int RowLimit = 100;
+    private readonly Func<Guid, Guid, ResultCategory, string?, CancellationToken, Task<ImmutableArray<RowView>>>? readDesktopRows;
     private readonly ITaskFacade facade;
     private readonly Guid owner;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
     private readonly Button choose = Button("taskChoose", "选择 TXT"), start = Button("taskStart", "开始任务"),
         pause = Button("taskPause", "暂停"), stop = Button("taskCancel", "终止任务"),
-        previous = Button("taskPrevious", "上一页"), next = Button("taskNext", "下一页"),
+        lookupSubmit = Button("taskLookupSubmit", "查询"), lookupRecent = Button("taskLookupRecent", "返回最近"),
         export = Button("taskExport", "导出");
     private readonly Label file = Label("taskFile", "可拖入合成 TXT 文件"),
-        totals = Label("taskTotals", "尚未开始"), pageInfo = Label("taskPage", "第 1 页"),
+        totals = Label("taskTotals", "尚未开始"), lookupStatus = Label("taskLookupStatus", "最近 0 条"),
         notice = Label("taskNotice", "");
+    private readonly TextBox lookup = new() { Name = "taskLookupText", Width = 203, MaxLength = 254,
+        AccessibleName = "精确查询合成账号或模拟邮箱", PlaceholderText = "合成账号或模拟邮箱" };
     private readonly NumericUpDown concurrency = Number("taskConcurrency", 1, 256, 3),
         timeout = Number("taskTimeout", 1, 6, 5), retries = Number("taskRetries", 0, 3, 1),
         headerUses = Number("taskHeaderUses", 1, 1000, 5), deviceUses = Number("taskDeviceUses", 1, 1000, 29),
@@ -33,18 +37,30 @@ public sealed class TaskPanel : UserControl
     private string? path;
     private Guid? task;
     private Snapshot? snapshot;
-    private (Guid Task, ResultCategory Category, int Page, long Checkpoint)? loaded;
-    private int page;
+    private (Guid Task, ResultCategory Category, string? Account, long Prefix)? loaded;
+    private string? exactAccount;
+    private bool invalidLookup;
     private long viewGeneration;
-    private long matching;
     private bool closed;
-    private CancellationTokenSource? pageRead;
-    private Task pageCancellation = Task.CompletedTask;
+    private CancellationTokenSource? activeRead;
+    private Task pendingCancellation = Task.CompletedTask;
     private CancellationTokenSource? exporting;
     private long exportCount;
 
-    public TaskPanel(ITaskFacade facade, Guid owner)
+    public TaskPanel(ITaskFacade facade, Guid owner) : this(facade, owner, null) { }
+
+    /// <summary>The host reader returns up to 100 matching committed rows in descending line order.
+    /// A null account requests the newest rows in the current filter; a supplied account is exact.
+    /// The host enforces ownership on every read and observes cancellation.</summary>
+    public TaskPanel(ITaskFacade facade, Guid owner,
+        Func<Guid, Guid, ResultCategory, string?, CancellationToken, Task<ImmutableArray<RowView>>>? readDesktopRows)
     {
+        this.readDesktopRows = readDesktopRows;
+        if (readDesktopRows == null)
+        {
+            lookup.PlaceholderText = "宿主未接入精确查询";
+            lookupSubmit.Text = "查询（未接入）";
+        }
         this.facade = facade ?? throw new ArgumentNullException(nameof(facade));
         if (owner == Guid.Empty) throw new ArgumentException("An owner must be assigned by the host.", nameof(owner));
         this.owner = owner;
@@ -57,7 +73,7 @@ public sealed class TaskPanel : UserControl
         layout.Controls.Add(Bar(Label("", "并发"), concurrency, Label("", "超时(秒)"), timeout, Label("", "重试"), retries,
             Label("", "公共头次数"), headerUses, Label("", "设备次数"), deviceUses, Label("", "前冲上限(0=自动)"), window), 0, 1);
         layout.Controls.Add(totals, 0, 2);
-        layout.Controls.Add(Bar(category, previous, pageInfo, next, export), 0, 3);
+        layout.Controls.Add(Bar(category, lookup, lookupSubmit, lookupRecent, lookupStatus, export), 0, 3);
         layout.Controls.Add(grid, 0, 4);
         layout.Controls.Add(notice, 0, 5);
         Controls.Add(layout);
@@ -80,9 +96,20 @@ public sealed class TaskPanel : UserControl
         start.Click += (_, _) => Start();
         pause.Click += (_, _) => Intent(cancel: false);
         stop.Click += (_, _) => Intent(cancel: true);
-        category.SelectedIndexChanged += (_, _) => ChangePage(0);
-        previous.Click += (_, _) => { if (page > 0) ChangePage(page - 1); };
-        next.Click += (_, _) => { if (CanAdvance) ChangePage(page + 1); };
+        category.SelectedIndexChanged += (_, _) => ChangeResults();
+        lookupSubmit.Click += (_, _) => SubmitLookup();
+        lookupRecent.Click += (_, _) => ShowRecent();
+        lookup.TextChanged += (_, _) =>
+        {
+            if (lookup.TextLength == 0 && (exactAccount != null || invalidLookup)) ShowRecent();
+            else UpdateButtons();
+        };
+        lookup.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            SubmitLookup();
+        };
         export.Click += async (_, _) => await ExportAsync();
         timer.Tick += (_, _) => RefreshFromSnapshot();
         UpdateButtons();
@@ -102,7 +129,6 @@ public sealed class TaskPanel : UserControl
         b.Controls.AddRange(children); return b;
     }
     private bool CanChoose => !closed && exporting == null && (task == null || snapshot is { IsClosed: true });
-    private bool CanAdvance => page < int.MaxValue && ((long)page + 1) * PageSize < matching;
     private ResultCategory Filter => (ResultCategory)category.SelectedIndex;
 
     [System.ComponentModel.Browsable(false)]
@@ -122,7 +148,7 @@ public sealed class TaskPanel : UserControl
         {
             task = id; snapshot = null; path = null;
             file.Text = "已连接已有任务";
-            ChangePage(0);
+            ShowRecent();
         }
         notice.Text = "已连接当前任务。";
         SetSnapshot(nextSnapshot);
@@ -136,7 +162,7 @@ public sealed class TaskPanel : UserControl
         if (string.IsNullOrWhiteSpace(path) || !string.Equals(Path.GetExtension(path), ".txt", StringComparison.OrdinalIgnoreCase))
         { notice.Text = "请选择合成 TXT 文件。"; return; }
         this.path = path;
-        task = null; snapshot = null; ChangePage(0);
+        task = null; snapshot = null; ShowRecent();
         totals.Text = "尚未开始";
         file.Text = Path.GetFileName(path);
         notice.Text = "已选择，点开始后才读取。";
@@ -156,7 +182,7 @@ public sealed class TaskPanel : UserControl
             sourceId = null; // the run now owns its preparation
             snapshot = null;
             notice.Text = "已受理，后台正在准备。";
-            ChangePage(0);
+            ShowRecent();
             RefreshFromSnapshot();
         }
         catch (Exception ex) when (Recoverable(ex))
@@ -192,58 +218,104 @@ public sealed class TaskPanel : UserControl
         }
         if (totals.Text != summary) totals.Text = summary;
         UpdateButtons();
-        _ = ReadPageAsync();
+        _ = ReadRowsAsync();
     }
     private static string PhaseName(TaskPhase p) => p switch {
         TaskPhase.Preparing => "准备中", TaskPhase.Ready => "就绪", TaskPhase.Running => "运行中", TaskPhase.Paused => "已暂停",
         TaskPhase.Draining => "正在收尾", TaskPhase.Completed => "已完成", TaskPhase.Cancelled => "已终止", _ => "任务失败"
     };
 
-    private void ChangePage(int value)
+    private void ShowRecent()
     {
-        viewGeneration++; CancelPageRead(); page = value; matching = 0; loaded = null;
-        SetRows([]); pageInfo.Text = $"第 {(long)page + 1} 页"; UpdateButtons();
-        _ = ReadPageAsync();
-    }
-    // A new view invalidates the old read. The timer never cancels a read of the current page.
-    private void CancelPageRead()
-    {
-        if (pageRead is { IsCancellationRequested: false } pending) pageCancellation = pending.CancelAsync();
+        exactAccount = null;
+        invalidLookup = false;
+        lookup.Clear();
+        ChangeResults();
     }
 
-    private async Task ReadPageAsync()
+    private void SubmitLookup()
     {
-        if (pageRead != null || closed || !IsHandleCreated || task is not Guid id || snapshot == null) return;
-        var wanted = (Task: id, Category: Filter, Page: page, Checkpoint: snapshot.Checkpoint);
+        if (closed || task == null) return;
+        if (string.IsNullOrWhiteSpace(lookup.Text)) { ShowRecent(); return; }
+        if (readDesktopRows == null || !OfflineFixtureInput.TryAccount(lookup.Text, out var account))
+        {
+            exactAccount = null;
+            invalidLookup = true;
+            ChangeResults();
+            lookupStatus.Text = readDesktopRows == null ? "宿主未接入精确查询。" : "请输入完整合成账号或模拟邮箱，例如 demo001@example.test。";
+            return;
+        }
+        exactAccount = account;
+        invalidLookup = false;
+        ChangeResults();
+    }
+
+    private void ChangeResults()
+    {
+        viewGeneration++;
+        CancelRead();
+        loaded = null;
+        SetRows([]);
+        if (!invalidLookup) lookupStatus.Text = task == null ? "最近 0 条" :
+            (exactAccount == null ? "正在读取最近结果…" : $"正在查询 {exactAccount}…");
+        UpdateButtons();
+        _ = ReadRowsAsync();
+    }
+
+    private void CancelRead()
+    {
+        if (activeRead is { IsCancellationRequested: false } pending) pendingCancellation = pending.CancelAsync();
+    }
+
+    private async Task ReadRowsAsync()
+    {
+        if (activeRead != null || closed || invalidLookup || !IsHandleCreated || task is not Guid id || snapshot == null) return;
+        string? account = exactAccount;
+        // A submitted search is a point-in-time query. Refresh it only on explicit submission or filter change.
+        var wanted = (Task: id, Category: Filter, Account: account, Prefix: account == null ? snapshot.Checkpoint : -1L);
         if (loaded == wanted) return;
         long generation = viewGeneration;
         using var cts = new CancellationTokenSource();
-        pageRead = cts;
-        pageCancellation = Task.CompletedTask;
+        activeRead = cts;
+        pendingCancellation = Task.CompletedTask;
         try
         {
-            var result = await facade.PageAsync(owner, id, wanted.Category, wanted.Page, PageSize, cts.Token);
-            if (closed || !IsHandleCreated || generation != viewGeneration || task != id || page != wanted.Page || Filter != wanted.Category) return;
-            matching = result.Total;
-            SetRows(result.Items);
-            pageInfo.Text = $"第 {(long)page + 1} 页　共 {matching:N0} 行";
+            var items = readDesktopRows != null
+                ? await readDesktopRows(owner, id, wanted.Category, account, cts.Token)
+                : await DesktopRecentRows.ReadAsync(facade, owner, id, wanted.Category, cts.Token);
+            if (closed || !IsHandleCreated || cts.IsCancellationRequested || generation != viewGeneration) return;
+            if (items.IsDefault || items.Length > RowLimit) throw new InvalidDataException();
+            for (int i = 0; i < items.Length; i++)
+                if (items[i].Number < 1 || (i > 0 && items[i - 1].Number <= items[i].Number) ||
+                    (account != null && !string.Equals(account, items[i].Account, StringComparison.Ordinal)))
+                    throw new InvalidDataException();
+            SetRows(items);
+            lookupStatus.Text = account == null ? $"最近 {items.Length} 条（最多 100 条）" :
+                items.Length == 0 ? $"未找到 {account} 的已提交结果。" : $"{account} · 显示最近 {items.Length} 条匹配（最多 100 条）";
             loaded = wanted;
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
-        catch (Exception e) when (Recoverable(e)) { if (!closed && generation == viewGeneration) notice.Text = "结果页读取失败，将在下次刷新时重试。"; }
+        catch (Exception e) when (Recoverable(e))
+        {
+            if (!closed && generation == viewGeneration)
+            {
+                lookupStatus.Text = account == null ? "最近结果读取失败，下次刷新重试。" : "查询失败，请重新查询。";
+                if (account != null) loaded = wanted;
+            }
+        }
         finally
         {
-            try { await pageCancellation; }
-            catch (Exception e) when (Recoverable(e)) { if (!closed) notice.Text = "上一页未能正常取消。"; }
-            pageRead = null;
+            try { await pendingCancellation; }
+            catch (Exception e) when (Recoverable(e)) { if (!closed) notice.Text = "上一项读取未能正常取消。"; }
+            activeRead = null;
             if (!closed)
             {
                 UpdateButtons();
-                // Keep only one query in flight; skip intermediate filters after rapid changes.
-                if (generation != viewGeneration) _ = ReadPageAsync();
+                if (generation != viewGeneration) _ = ReadRowsAsync();
             }
         }
     }
+
     private void SetRows(ImmutableArray<RowView> value)
     {
         rows = value.IsDefault ? [] : value;
@@ -257,8 +329,8 @@ public sealed class TaskPanel : UserControl
         pause.Enabled = snapshot?.Phase is TaskPhase.Running or TaskPhase.Paused;
         pause.Text = snapshot?.Phase == TaskPhase.Paused ? "继续" : "暂停";
         stop.Enabled = task.HasValue && (snapshot == null || (!snapshot.IsClosed && snapshot.Phase != TaskPhase.Draining));
-        previous.Enabled = page > 0;
-        next.Enabled = CanAdvance;
+        lookup.Enabled = lookupSubmit.Enabled = task.HasValue && readDesktopRows != null;
+        lookupRecent.Enabled = task.HasValue && (exactAccount != null || invalidLookup || lookup.TextLength != 0);
         export.Enabled = exporting != null || snapshot is { IsClosed: true };
         export.Text = exporting == null ? "导出" : "取消导出";
     }
@@ -298,10 +370,10 @@ public sealed class TaskPanel : UserControl
     }
     private static bool Recoverable(Exception e) => e is not OutOfMemoryException and not AccessViolationException;
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); if (!closed) timer.Start(); }
-    protected override void OnHandleDestroyed(EventArgs e) { if (!closed) { timer.Stop(); viewGeneration++; CancelPageRead(); } base.OnHandleDestroyed(e); }
+    protected override void OnHandleDestroyed(EventArgs e) { if (!closed) { timer.Stop(); viewGeneration++; CancelRead(); } base.OnHandleDestroyed(e); }
     protected override void Dispose(bool disposing)
     {
-        if (disposing && !closed) { closed = true; timer.Stop(); timer.Dispose(); CancelPageRead(); exporting?.Cancel(); }
+        if (disposing && !closed) { closed = true; timer.Stop(); timer.Dispose(); CancelRead(); exporting?.Cancel(); }
         base.Dispose(disposing);
     }
 }
