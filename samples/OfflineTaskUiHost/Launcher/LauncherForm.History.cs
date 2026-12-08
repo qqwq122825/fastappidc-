@@ -4,7 +4,6 @@ namespace Node.Host;
 internal sealed partial class LauncherForm
 {
     private readonly CheckBox debugMode=new(){Text="调试模式（额外记录设备/代理/请求轨迹）",AutoSize=true,Checked=false};
-    private readonly Button historyButton=new(){Text="历史任务",AutoSize=true};
     private readonly Button clearDataButton=new(){Text="清理数据",AutoSize=true,ForeColor=System.Drawing.Color.Firebrick};
     private readonly Label historyContext=new(){Text="当前任务 · 选择文件开始",AutoSize=true,MaximumSize=new System.Drawing.Size(285,0),ForeColor=System.Drawing.Color.SlateGray};
     private bool viewingHistory,clearingData;
@@ -53,7 +52,7 @@ internal sealed partial class LauncherForm
         contractApi=(path,body)=>{calls.Add(path);if(path.EndsWith("/select")||path=="/files/current")return view;if(path.Contains("/rows?"))return new DataFilePage{Total=205,Rows=[new(){LineNumber=1,Preview="fixture----MockOnly",Status="Locked",ProxyAddress="127.0.0.1:1234"}]};throw new InvalidOperationException(path);};
         try
         {
-            resultFilter.SelectedIndex=7;SelectHistoryAsync().GetAwaiter().GetResult();
+            resultFilter.SelectedIndex=7;
             if(screenshot is not null){contractPreview=true;Opacity=0;ShowInTaskbar=false;Show();activityTimer.Stop();Application.DoEvents();PerformLayout();using var bitmap=new System.Drawing.Bitmap(Width,Height);DrawToBitmap(bitmap,new System.Drawing.Rectangle(0,0,Width,Height));bitmap.Save(screenshot,System.Drawing.Imaging.ImageFormat.Png);Hide();}
             return new{historyUiVersion=1,batchSize=1000,clearButtonMounted=clearDataButton.Parent is not null,clearConfirmation=true,readOnly=viewingHistory,startDisabled=!testButton.Enabled,category=fileCategory.SelectedIndex,page=dataPage,gridRows=grid.Rows.Count,firstStatus=grid.Rows.Count>0?grid.Rows[0].Cells[2].Value:null,locked=metricLabels[MetricKeys[7]].Text,context=historyContext.Text,calls};
         }
