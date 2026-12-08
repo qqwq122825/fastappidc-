@@ -13,15 +13,15 @@ public sealed class TaskPanel : UserControl
     private readonly ITaskFacade facade;
     private readonly Guid owner;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
-    private readonly Button choose = Button("taskChoose", "选择 TXT"), start = Button("taskStart", "开始验证"),
+    private readonly Button choose = Button("taskChoose", "选择 TXT"), start = Button("taskStart", "开始任务"),
         pause = Button("taskPause", "暂停"), stop = Button("taskCancel", "终止任务"),
         lookupSubmit = Button("taskLookupSubmit", "查询"), lookupRecent = Button("taskLookupRecent", "返回最近"),
         export = Button("taskExport", "导出");
-    private readonly Label file = Label("taskFile", "拖入1个TXT文件"),
+    private readonly Label file = Label("taskFile", "可拖入合成 TXT 文件"),
         totals = Label("taskTotals", "尚未开始"), lookupStatus = Label("taskLookupStatus", "最近 0 条"),
         notice = Label("taskNotice", "");
     private readonly TextBox lookup = new() { Name = "taskLookupText", Width = 203, MaxLength = 254,
-        AccessibleName = "精确查询账号或邮箱", PlaceholderText = "账号或邮箱" };
+        AccessibleName = "精确查询合成账号或模拟邮箱", PlaceholderText = "合成账号或模拟邮箱" };
     private readonly NumericUpDown concurrency = Number("taskConcurrency", 1, 256, 3),
         timeout = Number("taskTimeout", 1, 6, 5), retries = Number("taskRetries", 0, 3, 1),
         headerUses = Number("taskHeaderUses", 1, 1000, 5), deviceUses = Number("taskDeviceUses", 1, 1000, 29),
@@ -90,7 +90,7 @@ public sealed class TaskPanel : UserControl
                 8 => $"{r.DeviceUsage.Used}/{r.DeviceUsage.Max}", 9 => r.Reason, _ => null
             };
         };
-        choose.Click += (_, _) => { using var d = new OpenFileDialog { Filter = "TXT|*.txt" }; if (d.ShowDialog(this) == DialogResult.OK) SelectLocalFile(d.FileName); };
+        choose.Click += (_, _) => { using var d = new OpenFileDialog { Filter = "合成 TXT|*.txt" }; if (d.ShowDialog(this) == DialogResult.OK) SelectLocalFile(d.FileName); };
         DragEnter += (_, e) => e.Effect = CanChoose && e.Data?.GetDataPresent(DataFormats.FileDrop) == true ? DragDropEffects.Copy : DragDropEffects.None;
         DragDrop += (_, e) => { if (e.Data?.GetData(DataFormats.FileDrop) is string[] { Length: 1 } paths) SelectLocalFile(paths[0]); };
         start.Click += (_, _) => Start();
@@ -160,7 +160,7 @@ public sealed class TaskPanel : UserControl
     {
         if (!CanChoose) return;
         if (string.IsNullOrWhiteSpace(path) || !string.Equals(Path.GetExtension(path), ".txt", StringComparison.OrdinalIgnoreCase))
-        { notice.Text = "请选择数据 TXT 文件。"; return; }
+        { notice.Text = "请选择合成 TXT 文件。"; return; }
         this.path = path;
         task = null; snapshot = null; ShowRecent();
         totals.Text = "尚未开始";
@@ -242,7 +242,7 @@ public sealed class TaskPanel : UserControl
             exactAccount = null;
             invalidLookup = true;
             ChangeResults();
-            lookupStatus.Text = readDesktopRows == null ? "宿主未接入精确查询。" : "请输入完整账号或邮箱，例如 demo001@example.test。";
+            lookupStatus.Text = readDesktopRows == null ? "宿主未接入精确查询。" : "请输入完整合成账号或模拟邮箱，例如 demo001@example.test。";
             return;
         }
         exactAccount = account;

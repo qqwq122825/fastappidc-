@@ -27,7 +27,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Node.Ui.Facade/Node.Ui.Facade.csproj" />
-    <ProjectReference Include="../OfflineTaskUi/OfflineTaskUi.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 </Project>

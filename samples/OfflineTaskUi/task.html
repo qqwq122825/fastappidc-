@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ID 校验</title><style>
+<title>单进程离线任务</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#1c2934;font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif}
 header{background:white;border-bottom:1px solid #dce2e6;padding:16px max(18px,4vw);display:flex;gap:1rem;align-items:center}h1,h2{margin:0}h1{font-size:21px}h2{font-size:18px;margin-bottom:14px}
 main{margin:22px auto;padding:0 18px;max-width:1500px;display:grid;grid-template-columns:minmax(250px,315px) minmax(0,1fr);gap:16px;align-items:start}
@@ -8,8 +8,8 @@ section{padding:19px;background:white;border:1px solid #dce2e6;border-radius:12p
 small,.muted{color:#546575}fieldset{border:0;padding:0;margin:0}label{display:block;margin:8px 0}input,button,select,a.button{font:inherit;padding:7px;border:1px solid #a8b4be;border-radius:6px;background:white;color:inherit;max-width:100%}input:not([type=checkbox]),select{width:100%}
 button,a.button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button.main{background:#11695d;color:white;border-color:#11695d}.actions{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}.pair{display:grid;grid-template-columns:1fr 1fr;gap:7px}dl{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:10px}dt{color:#546575}dd{margin:0;font-size:22px;font-weight:650}table{border-collapse:collapse;min-width:830px;width:100%;font-size:14px}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid #dce2e6}th{white-space:nowrap;background:#f4f6f8}.scroll{overflow:auto}footer{margin:8px 0}#message{min-height:1.5em;overflow-wrap:anywhere}a.button{text-decoration:none}#file{padding:10px;border-style:dashed}#page{align-self:center}#filter{width:auto}
 @media(max-width:760px){main{grid-template-columns:1fr;padding:0 10px;margin-top:10px}section{padding:13px}}
-</style></head><body><header><h1>ID 校验</h1></header><main>
-<aside><section><h2>任务设置</h2><fieldset id="settings"><label>数据 TXT<input id="file" type="file" accept=".txt,text/plain"></label>
+</style></head><body><header><h1>单进程任务控制台</h1><small>离线模拟</small></header><main>
+<aside><section><h2>任务设置</h2><fieldset id="settings"><label>合成数据 TXT<input id="file" type="file" accept=".txt,text/plain"></label>
 <div class="actions"><button id="upload">上传 TXT</button></div>
 <label>已准备的数据源 ID<input id="source" placeholder="上传后自动填写，也可粘贴数据源 ID" autocomplete="off" spellcheck="false"></label>
 <div class="pair"><label>并发数<input id="workers" type="number" min="1" max="256" value="3"></label>
@@ -20,7 +20,7 @@ button,a.button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button.
 <label>时钟档位<select id="speed"><option value="0">×1</option><option value="1">×100</option><option value="2">×10000</option><option value="3">×100000</option><option value="4">不限速</option></select></label></div>
 <label>前冲上限（留空为自动）<input id="windowLimit" type="number" min="1" max="65536" step="1"></label>
 <label><input id="prefetch" type="checkbox" checked> 自动预读</label></fieldset>
-<div class="actions"><button class="main" id="start">开始验证</button><button id="pause" disabled>暂停</button><button id="cancel" disabled>终止</button></div>
+<div class="actions"><button class="main" id="start">开始模拟</button><button id="pause" disabled>暂停</button><button id="cancel" disabled>终止</button></div>
 <p id="message" role="status" aria-live="polite"></p></section></aside>
 <div><section><h2>进度与结果</h2><dl><div><dt>状态</dt><dd id="phase">空闲</dd></div><div><dt>总数</dt><dd id="total">0</dd></div><div><dt>已交接</dt><dd id="handedOff">0</dd></div><div><dt>已提交</dt><dd id="committed">0</dd></div><div><dt>待提交</dt><dd id="pending">0</dd></div><div><dt>恢复位置</dt><dd id="checkpoint">0</dd></div></dl><p id="telemetry" class="muted" hidden></p></section>
 <section><h2>当前任务结果</h2><div class="actions"><select id="filter" aria-label="结果分类"><option>全部</option><option>密码正确</option><option>密码错误</option><option>未激活</option><option>锁定</option><option>双重验证</option><option>不存在</option><option>超时</option><option>其他</option><option>解析成功未验证</option><option>空行</option><option>编码非法</option><option>超长行</option><option>已成功跳过</option></select>
@@ -43,7 +43,7 @@ function buttons(){
 }
 async function http(path,opts){
  const r=await fetch(base+path,{cache:'no-store',credentials:'same-origin',...opts});
- if(!r.ok){const why={400:'参数或文件格式有误',401:'会话已过期，请在宿主重新登录',403:'来源未获授权',404:'找不到当前任务或数据源',409:'任务状态已变化',413:'文件过大',501:'本宿主未提供上传，请填写已准备的数据源 ID'};throw Error(why[r.status]||('请求失败（'+r.status+'）'))} return r.json()
+ if(!r.ok){const why={400:'参数或合成文件格式有误',401:'会话已过期，请在宿主重新登录',403:'来源未获授权',404:'找不到当前任务或数据源',409:'任务状态已变化',413:'文件过大',501:'本宿主未提供上传，请填写已准备的数据源 ID'};throw Error(why[r.status]||('请求失败（'+r.status+'）'))} return r.json()
 }
 const post=(path,body)=>http(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 async function action(fn){if(busy)return;busy=true;buttons();report('');try{await fn()}catch(e){report(e.message)}finally{busy=false;buttons()}}
@@ -73,7 +73,7 @@ async function refresh(knownSnapshot=null){
  if(t!==task)void refresh()}
 }
 $('upload').onclick=()=>action(async()=>{const f=$('file').files[0];if(!f)return;if(f.size>384*1024*1024)throw Error('文件过大');
- const src=await http('/sources',{method:'POST',headers:{'Content-Type':'text/plain; charset=utf-8'},body:f});$('source').value=src.sourceId;report('上传完成，点击开始验证。')});
+ const src=await http('/sources',{method:'POST',headers:{'Content-Type':'text/plain; charset=utf-8'},body:f});$('source').value=src.sourceId;report('上传完成，点击开始模拟。')});
 $('start').onclick=()=>action(async()=>{const o={concurrency:+$('workers').value,timeoutSeconds:+$('timeout').value,retries:+$('retries').value,speed:+$('speed').value,autoPrefetch:$('prefetch').checked,headerUses:+$('headers').value,deviceUses:+$('uses').value};
  const limit=$('windowLimit');if(limit.value!==''){if(!limit.checkValidity()||!Number.isInteger(limit.valueAsNumber))throw Error('前冲上限须为 1 到 65,536 的整数。');o.maxUnacknowledged=limit.valueAsNumber}
  const h=await post('/tasks',{sourceId:$('source').value.trim(),options:o});if(!uuid(h.id))throw Error('任务句柄无效');snapshotController?.abort();task=h.id;history.replaceState(null,'',location.pathname+'#task='+task);snap=null;serial++;page=0;$('filter').selectedIndex=0;resetRows();$('phase').textContent='已受理';void refresh()});
