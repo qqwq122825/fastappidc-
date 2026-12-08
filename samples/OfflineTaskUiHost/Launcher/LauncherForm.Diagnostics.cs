@@ -15,7 +15,7 @@ internal sealed partial class LauncherForm
     {
         if(stallCaptureBusy)return;
         stallCaptureBusy=true;stallSampleButton.Enabled=false;stallSampleResult.Text="已启动单次追踪；超时后仍有界等待服务端记录，请保持任务运行…";
-        var expectedUrl=baseUrl;var key=adminKey;var id=currentDataFile?.Id??"";var expectedPid=child?.Id??0;
+        var expectedUrl=baseUrl;var key=adminKey;var id=currentDataFile?.Id??"";var expectedPid=Environment.ProcessId;
         var path=Path.Combine(AppContext.BaseDirectory,"data","diagnostics","stall-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")+".jsonl");
         try
         {

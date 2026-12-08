@@ -16,16 +16,16 @@ internal sealed partial class LauncherForm
     private async Task PollDevicePoolAsync()
     {
         if(!devicePoolStatus.Visible||devicePoolPolling||string.IsNullOrEmpty(baseUrl)||IsDisposed)return;devicePoolPolling=true;
-        var expectedUrl=baseUrl;var expectedPid=child?.Id??0;
+        var expectedUrl=baseUrl;var expectedPid=Environment.ProcessId;
         try
         {
             using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(3));
             var view=await ApiAsync<DevicePoolStatus>("/devices/pool",token:budget.Token);
-            if(view is not null&&!IsDisposed&&baseUrl==expectedUrl&&(child?.Id??0)==expectedPid)ShowDevicePool(view);
+            if(view is not null&&!IsDisposed&&baseUrl==expectedUrl&&(Environment.ProcessId)==expectedPid)ShowDevicePool(view);
         }
         catch
         {
-            if(!IsDisposed&&baseUrl==expectedUrl&&(child?.Id??0)==expectedPid)
+            if(!IsDisposed&&baseUrl==expectedUrl&&(Environment.ProcessId)==expectedPid)
                 devicePoolStatus.Text=DevicePoolStatusText.Format(lastDevicePool,(int)mockConcurrency.Value,lastDevicePoolAt==0?0:System.Diagnostics.Stopwatch.GetElapsedTime(lastDevicePoolAt).TotalMilliseconds,requestFailed:true);
         }
         finally{devicePoolPolling=false;}
