@@ -298,15 +298,24 @@ internal static class HostEndpoints
         {
             if (!Authorized(store, ctx)) return Results.StatusCode(401);
             var s = store.Load();
+            // 对齐 Node.Contracts.ProxyApiSettings：ProxyKind 是枚举，JSON 用数字（Socks5=2）。
             return Results.Json(new
             {
-                sourceUrl = s.SourceUrl, proxyKind = s.ProxyKind, concurrency = s.Concurrency,
-                retryCount = s.RetryCount, timeoutSeconds = s.TimeoutSeconds, startRow = s.StartRow,
-                publicHeaderReuse = s.PublicHeaderReuse, deviceMaxUses = s.DeviceMaxUses,
-                deviceCooldownSeconds = s.DeviceCooldownSeconds, lowIpMode = s.LowIpMode,
+                listenPort = s.ListenPort,
+                startRow = (long)s.StartRow,
                 publicHeadersThroughProxy = s.PublicHeadersThroughProxy,
-                skipAfterAccountSuccess = s.SkipAfterAccountSuccess, debugMode = s.DebugMode,
-                listenPort = s.ListenPort, externalHttp = s.ExternalHttp
+                publicHeaderReuse = s.PublicHeaderReuse,
+                proxyMaxUses = 0,
+                deviceMaxUses = s.DeviceMaxUses,
+                deviceCooldownSeconds = s.DeviceCooldownSeconds,
+                skipAfterAccountSuccess = s.SkipAfterAccountSuccess,
+                lowIpMode = s.LowIpMode,
+                debugMode = s.DebugMode,
+                sourceUrl = s.SourceUrl,
+                proxyKind = 2,
+                concurrency = s.Concurrency,
+                retryCount = s.RetryCount,
+                timeoutSeconds = s.TimeoutSeconds
             }, Json);
         });
 
@@ -365,7 +374,8 @@ internal static class HostEndpoints
             int Int(string name, int fallback) => root.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : fallback;
             bool Bool(string name, bool fallback) => root.TryGetProperty(name, out var v) ? v.ValueKind == JsonValueKind.True : fallback;
             s.SourceUrl = Str("sourceUrl", s.SourceUrl);
-            s.ProxyKind = Str("proxyKind", s.ProxyKind);
+            // proxyKind 由引擎固定为 SOCKS5，客户端发送的枚举值不再覆盖字符串存储。
+
             s.Concurrency = Int("concurrency", s.Concurrency);
             s.RetryCount = Int("retryCount", s.RetryCount);
             s.TimeoutSeconds = Int("timeoutSeconds", s.TimeoutSeconds);
