@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.IO.Compression;
+using System.Text;
 using Node.Contracts;
 using Node.Contracts.Ui;
 using Node.Engine;
@@ -128,17 +129,24 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
                 stream, ct, (_, count) => { rows = count; progress?.Report(count); }).ConfigureAwait(false);
             return rows;
         }
-        // 全量：打包有账号密码的分类为 ZIP
-        var entries = new (string Category, string Name)[]
+        // 全量：八个验证分类固定打包（空则零字节），解析/跳过按需，异常行只写物理行号。
+        var fixedCredential = new (string Category, string Name)[]
         {
             ("PasswordCorrect","密码正确.txt"), ("PasswordIncorrect","密码错误.txt"),
             ("NotActivated","未激活.txt"), ("Locked","锁定.txt"), ("TwoFactor","双重验证.txt"),
-            ("NotExists","不存在.txt"), ("Timeout","超时.txt"), ("Other","其他.txt"),
+            ("NotExists","不存在.txt"), ("Timeout","超时.txt"), ("Other","其他.txt")
+        };
+        var optionalCredential = new (string Category, string Name)[]
+        {
             ("Parsed","解析成功未验证.txt"), ("Skipped","已成功跳过.txt")
+        };
+        var optionalPhysical = new (string Category, string Name)[]
+        {
+            ("Empty","空行.txt"), ("InvalidUtf8","编码错误.txt"), ("TooLong","行过长.txt")
         };
         long totalRows = 0;
         using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
-        foreach (var (engineCategory, name) in entries)
+        foreach (var (engineCategory, name) in fixedCredential)
         {
             var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
             await using var entryStream = entry.Open();
@@ -148,12 +156,61 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
                 await workspace.ExportAccountPasswordAsync(key, idStr, engineCategory, entryStream, ct,
                     (_, count) => categoryRows = count).ConfigureAwait(false);
             }
-            catch (FormatException) { /* 空分类或该分类无账号密码：保留零字节条目 */ }
+            catch (FormatException) { /* 空分类：保留零字节条目 */ }
             totalRows += categoryRows;
+            progress?.Report(totalRows);
+        }
+        foreach (var (engineCategory, name) in optionalCredential)
+        {
+            if (CategoryCount(key, idStr, engineCategory) == 0) continue;
+            var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
+            await using var entryStream = entry.Open();
+            long categoryRows = 0;
+            try
+            {
+                await workspace.ExportAccountPasswordAsync(key, idStr, engineCategory, entryStream, ct,
+                    (_, count) => categoryRows = count).ConfigureAwait(false);
+            }
+            catch (FormatException) { }
+            totalRows += categoryRows;
+            progress?.Report(totalRows);
+        }
+        foreach (var (engineCategory, name) in optionalPhysical)
+        {
+            if (CategoryCount(key, idStr, engineCategory) == 0) continue;
+            var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
+            await using var entryStream = entry.Open();
+            var lineRows = await ExportPhysicalLineNumbersAsync(key, idStr, engineCategory, entryStream, ct).ConfigureAwait(false);
+            totalRows += lineRows;
             progress?.Report(totalRows);
         }
         await stream.FlushAsync(ct).ConfigureAwait(false);
         return totalRows;
+    }
+
+    private long CategoryCount(string owner, string id, string category)
+        => workspace.PageCommitted(owner, id, category, 1, 1).Total;
+
+    private async Task<long> ExportPhysicalLineNumbersAsync(string owner, string id, string category, Stream output, CancellationToken ct)
+    {
+        long rows = 0;
+        long page = 1;
+        var newline = Encoding.UTF8.GetBytes("\r\n");
+        while (true)
+        {
+            var dataPage = workspace.PageCommitted(owner, id, category, page, 500);
+            if (dataPage.Rows.Count == 0) break;
+            foreach (var row in dataPage.Rows)
+            {
+                var bytes = Encoding.UTF8.GetBytes(row.LineNumber.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                await output.WriteAsync(bytes, ct).ConfigureAwait(false);
+                await output.WriteAsync(newline, ct).ConfigureAwait(false);
+                rows++;
+            }
+            if (dataPage.Rows.Count < 500) break;
+            page++;
+        }
+        return rows;
     }
 
     public Snapshot Snapshot(Guid owner, Guid id)
