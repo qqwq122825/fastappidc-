@@ -8,7 +8,8 @@ using Node.Engine;
 using Node.Engine.Apple;
 using Node.Engine.Verification;
 var cases=new List<object>();var specs=new List<Spec>();
-foreach(var ec in new long[]{-332000,-22404,-22405}){var value=ec;specs.Add(new("EC:"+ec,()=>FromEc(value,""),"Timeout"));}
+foreach(var ec in new long[]{-1,-332000,-22404,-22405}){var value=ec;specs.Add(new("EC:"+ec,()=>FromEc(value,""),"Timeout"));}
+specs.Add(new("EC:-1_screenshot",()=>FromEc(-1,"We cannot process your request, please try again later."),"Timeout"));
 foreach(var text in new[]{"This action could not be completed. Try again.","This action cannot be completed at this time."}){var value=text;specs.Add(new(AppleVerdict.Classify(null,text).Code,()=>FromEc(null,value),"Timeout"));}
 foreach(var status in new[]{407,429,500,502,503,504,404,501}){var value=status;specs.Add(new("HTTP:"+status,()=>HttpFailure(value),"Timeout"));}
 foreach(var code in new[]{"NET_TIMEOUT","STAGE_TIMEOUT","NET_PROXY","NET_TLS","NET_NETWORK"}){var value=code;specs.Add(new(code,()=>new(AccountOutcome.Timeout,Evidence:new(null,value){IsTimeout=value is "NET_TIMEOUT" or "STAGE_TIMEOUT"},Retryable:true),"Timeout"));}

@@ -50,14 +50,24 @@ var builder=WebApplication.CreateSlimBuilder();builder.Logging.ClearProviders();
 var url=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();using var http=new HttpClient(){BaseAddress=new Uri(url)};using var poll=new HttpRequestMessage(HttpMethod.Get,"/files/current");poll.Headers.Add("X-Node-Client","web");poll.Headers.Add("X-Node-UI-Poll-Ms","6000");poll.Headers.Add("X-Node-UI-Render-Age-Ms","6500");using var response=await http.SendAsync(poll);response.EnsureSuccessStatusCode();
 var backend=await http.GetFromJsonAsync<StallBackendSnapshot>("/diagnostics/stall?id="+job.Id);Check(backend is {ProcessProbeMs:>=0,WorkProbeMs:>=0,HandlerMs:>=0,StatusPoll:{Completed:>=1,PreviousWebRoundTripMs:6000,PreviousWebRenderAgeMs:6500}}&&backend.BuildVersion.Length>0,"status API stage/web timing missing");Privacy(JsonSerializer.Serialize(backend));
 evidence.Add(new{check="web_poll_and_backend_subphase_timings",passed=true});await app.StopAsync();
-// Hold history SQLite writer: sideband must identify the actual existing wait,
-// not optimize it away or manufacture completed rows.
-using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=lab.HistoryDatabasePath,Pooling=false}.ToString()))
+// v30 removed the history SQLite writer: the only ordered writer left is the job.json
+// metadata checkpoint. The sideband must never invent a history wait, and sampling the
+// paused job must not change business result counts.
+var historyPhases=new List<string>();var metadataWrites=0L;var historyWrites=0L;
+try
 {
- db.Open();using var tx=db.BeginTransaction();
- try{lab.Pause("self",job.Id,true);await Until(()=>lab.CaptureSidebandSnapshot(job.Id).OrderedCommit?.CheckpointPersistence is {HistoryActive:true});var blocked=lab.CaptureSidebandSnapshot(job.Id);Check(blocked.OrderedCommit is {NextPhysicalRow:1,ActualRowsWritten:0}&&blocked.RowsFinished==3,"checkpoint wait changed business result counts");evidence.Add(new{check="history_checkpoint_wait_identified",phase=blocked.OrderedCommit!.Phase,passed=true});}
- finally{tx.Rollback();lab.Pause("self",job.Id,false);}
+ lab.Pause("self",job.Id,true);
+ for(var i=0;i<6;i++)
+ {
+  var sample=lab.CaptureSidebandSnapshot(job.Id);var persistence=sample.OrderedCommit?.CheckpointPersistence;Check(persistence is not null,"sideband lost the checkpoint persistence sample");
+  Check(!persistence!.HistoryActive&&persistence.HistoryWrites==0&&persistence.Phase is "MetadataFile" or "Idle","removed history checkpoint channel still reported");
+  Check(sample.OrderedCommit is {NextPhysicalRow:1,ActualRowsWritten:0}&&sample.RowsFinished==3,"checkpoint sampling changed business result counts");
+  historyPhases.Add(persistence.Phase);metadataWrites=Math.Max(metadataWrites,persistence.MetadataWrites);historyWrites=Math.Max(historyWrites,persistence.HistoryWrites);await Task.Delay(20);
+ }
+ Check(historyPhases.All(p=>p!="HistorySqlite"),"history sqlite phase still reported");
+ evidence.Add(new{check="history_channel_removed",phases=historyPhases.Distinct().ToArray(),metadataWrites,historyWrites,passed=true});
 }
+finally{lab.Pause("self",job.Id,false);}
 verifier.Release.TrySetResult();await Until(()=>lab.Get("self",job.Id).State!="Running");var final=lab.Get("self",job.Id);Check(final.State=="Completed"&&final.RowsCommitted==4&&final.Counts["PasswordCorrect"]==4&&final.RowsRecovered==0,"diagnostics changed verification outcomes");
 evidence.Add(new{check="original_verification_outcomes_preserved",final.RowsCommitted,final.RowsRecovered,passed=true});
 var finalSideband=lab.CaptureSidebandSnapshot(job.Id);Check(finalSideband.OrderedCommit!.Timings.Any(t=>t.Phase=="WriteOrderedRow"&&t.Completed==4)&&finalSideband.OrderedCommit.Timings.Any(t=>t.Phase=="CheckpointSave"&&t.Completed>0),"phase timing completions missing");

@@ -65,7 +65,7 @@ public sealed partial class DataFileWorkspace
             {
                 // Low-IP mode targets200. Multi-IP mode targets the task concurrency.
                 // Returned entries start work immediately; the one-second refiller fills the deficit.
-                var ids=history.RegisterProxies(owner,id,selectedProxyNodes);
+                var ids=catalogue.RegisterProxies(owner,id,selectedProxyNodes);
                 livePool=new(proxyPoolTarget,options.ProxyTtlSeconds,refillFloor:options.LowIpMode?null:proxyPoolTarget,rotateBatches:refill is not null);livePool.Merge(selectedProxyNodes.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),livePool.Timestamp-(long)(Math.Max(0,options.InitialProxyAgeMs)/1000d*TimeProvider.System.TimestampFrequency));
             }
             var initialPool=livePool?.Snapshot();
@@ -82,7 +82,10 @@ public sealed partial class DataFileWorkspace
             job.DeviceBaseline=job.Devices?.Snapshot();
             job.View=job.View with{DeviceCooldownMs=job.Devices?.CooldownMilliseconds??0,RequestStageTimeoutSeconds=options.ProxyTimeoutSeconds};
             lock (sync) jobs[owner + ":" + id] = job;
-            Save(job);Store(Path.Combine(OwnerRoot(owner), "current.json"), id);
+            Save(job);lock(sync)lastTaskKey=owner+":"+id;
+            // A new run starts from a clean sheet: finished tasks keep only their
+            // files/results, never progress, proxies or devices in memory.
+            ForgetFinishedTasks(owner,id,source.View.Id);
             job.Runner = Task.Run(() => RunSimulationGuardedAsync(job, options)); return Get(owner,id);
         }
         catch(Exception startupError)
@@ -91,9 +94,9 @@ public sealed partial class DataFileWorkspace
             {
                 lock(sync)failed.View=failed.View with{State="Failed",Paused=false,Stopping=false,CurrentRowsPerSecond=0,Error="任务未启动："+DescribeSimulationFailure(startupError)};
                 try{TaskFailureLog.Append(failed.Folder,failed.View.Id,startupError,"TaskStartup");}catch{}
-                // Save targets metadata and history independently. A failed pointer must not
-                // leave a Running job with no Runner to finish or cancel it.
-                try{Save(failed);}catch{try{history.Upsert(failed.Owner,failed.View,failed.SourcePath);}catch{}}
+                // Metadata is the only durable record; a failed save must not leave a
+                // Running job with no Runner to finish or cancel it.
+                try{Save(failed);}catch{}
                 failed.Cancellation?.Dispose();failed.StopRequested?.Dispose();failed.StopRequested=null;
                 ReleaseSimulationGate(failed);
             }
@@ -199,6 +202,12 @@ public sealed partial class DataFileWorkspace
     private static readonly VerificationEvidence AccountAlreadySucceeded=new(null,"ACCOUNT_ALREADY_SUCCEEDED","未执行","该账号已验证成功，已跳过");
     private readonly record struct MockLine(long Row, long Offset, long Length, long Span, int Status, byte Reason = 0, int ProxyIndex = -1, int DeviceIndex = 0,int DeviceUsed=0,int DeviceLimit=0,VerificationEvidence? Evidence=null,AccountKey? AccountKey=null,double VerificationElapsedMs=0,int TimeoutCount=0,int SrpComputeMicroseconds=0,bool DeferredRetry=false,string LastProxyAddress="");
     private sealed record TerminalTaskFailure(Exception Error,string Origin);
+    // Allocate terminal-only closures in separate methods. A lambda created
+    // inside SimulateAsync would share its display class and retain the pipeline.
+    private static Func<OrderedCommitSample> FreezeOrderedCapture(OrderedCommitSample sample)=>()=>sample;
+    private Func<string,StallWorkSnapshot> FreezeSidebandCapture(string owner,string id,StallWorkSnapshot sample)
+        =>requested=>owner!="self"||(requested.Length!=0&&requested!=id)
+            ?new(){WorkspaceLock=workspaceLock.Capture()}:sample with{WorkspaceLock=workspaceLock.Capture()};
     private void ReleaseSimulationGate(Job job){if(Interlocked.Exchange(ref job.SimulationGateReleased,1)==0)scanGate.Release();}
     private async Task RunSimulationGuardedAsync(Job job,FileSimulationRequest options)
     {
@@ -244,7 +253,7 @@ public sealed partial class DataFileWorkspace
             catch(Exception loggingError){errorLogWriteFailure=loggingError.GetType().Name+": "+SafeTerminalMessage(loggingError);}
         }
         lock(sync)job.RequestStages=requestStages;
-        var deviceCatalogue=options.UseDevicePool?new DeviceCatalogue(history,job.Owner,job.View.Id,capacity):null;
+        var deviceCatalogue=options.UseDevicePool?new DeviceCatalogue(catalogue,job.Owner,job.View.Id,capacity):null;
         var trace=options.DebugMode?Channel.CreateBounded<ProxyAttemptTrace>(new BoundedChannelOptions(capacity){SingleReader=true,FullMode=BoundedChannelFullMode.Wait}):null;
         long tracesWritten=0,proxyEntryFailures=0,businessTimeouts=0,deferredQueued=0,deferredCompleted=0,deferredResolved=0;
         bool ReportPreparationRouteFailure(ExpiringProxyPool.Lease lease,Exception error)
@@ -261,7 +270,7 @@ public sealed partial class DataFileWorkspace
         {
             if(job.LivePool is null)return;
             try{while(true){await Task.Delay(1000,refillStop.Token);job.LivePool.RetireLowestQuality();if(job.Refill is null)continue;await WaitForResumeAsync(job,refillStop.Token);if(!job.LivePool.TryBeginRefill(out var requested))continue;var stamp=job.LivePool.Timestamp;providerAttempt++;
-                try{var batch=await job.Refill(requested,refillStop.Token);refillStop.Token.ThrowIfCancellationRequested();var selected=batch.Take(requested).ToArray();var ids=history.RegisterProxies(job.Owner,job.View.Id,selected);await job.LivePool.MergeAsync(selected.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),stamp,refillStop.Token);if(trace is not null)await trace.Writer.WriteAsync(new(0,providerAttempt,DateTimeOffset.UtcNow,"ProxyExtraction","",$"Requested:{requested};ImportedEntries:{selected.Length}",false,0),refillStop.Token);}
+                try{var batch=await job.Refill(requested,refillStop.Token);refillStop.Token.ThrowIfCancellationRequested();var selected=batch.Take(requested).ToArray();var ids=catalogue.RegisterProxies(job.Owner,job.View.Id,selected);await job.LivePool.MergeAsync(selected.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),stamp,refillStop.Token);if(trace is not null)await trace.Writer.WriteAsync(new(0,providerAttempt,DateTimeOffset.UtcNow,"ProxyExtraction","",$"Requested:{requested};ImportedEntries:{selected.Length}",false,0),refillStop.Token);}
                 catch(OperationCanceledException)when(refillStop.IsCancellationRequested){break;}
                 catch(Exception error){job.LivePool.RefillFailed("补池失败；保留未过期入口，缺口等待下一秒补充。");if(trace is not null)await trace.Writer.WriteAsync(new(0,providerAttempt,DateTimeOffset.UtcNow,"ProxyExtraction","","Failed:"+error.GetType().Name,true,0),refillStop.Token);}
             }}catch(OperationCanceledException)when(refillStop.IsCancellationRequested){}
@@ -376,11 +385,13 @@ public sealed partial class DataFileWorkspace
         var rowDeadlineTicks=(long)(rowDeadlineSeconds*(double)Stopwatch.Frequency);
         var orderedObservation=new OrderedCommitObservation{HeadRow=firstRow};
         using(workspaceLock.Observe(sync,"AttachOrderedObservation"))job.StallOrderedCounters=()=>orderedObservation.Capture(job.View.RowsCommitted,rowDeadlineSeconds,head=>pendingRows.TryGetValue(head,out var at)?at:null,job.CheckpointObservation.Capture());
-        Volatile.Write(ref sidebandCapture,id=>
+        // A previous runner may clean up after the next run publishes its sideband.
+        Func<string,StallWorkSnapshot> runSidebandCapture=id=>
         {
             if(job.Owner!="self"||(id.Length!=0&&id!=job.View.Id))return new(){WorkspaceLock=workspaceLock.Capture()};
             var view=job.View;var ordered=job.StallOrderedCounters?.Invoke();return new StallWorkSnapshot{HeadRequestsRow=ordered?.NextPhysicalRow??0,HeadRequests=requestStages.CaptureHeadRequests(ordered?.NextPhysicalRow??0),OutputChannelCount=job.StallResultQueueCount?.Invoke(),UsesDevices=view.UseDevicePool,UsesProxy=view.ProxyFlow,DeviceIdle=view.DeviceIdle,DeviceLeased=view.DeviceLeased,DeviceRegistering=view.DeviceRegistering,ProxyAvailable=view.ProxyPoolAvailable,ProxyUsable=view.ProxyPoolUsable,ProxyCooling=view.ProxyPoolCooling,Availability="SidebandAggregate",State=job.Finalizing?"Saving":view.State,Paused=view.Paused,Stopping=view.Stopping,RowsRead=Interlocked.Read(ref producedRows),RowsFinished=Interlocked.Read(ref finishedRows),RowsCommitted=view.RowsCommitted,ResultsAwaitingCommit=Math.Max(0,Interlocked.Read(ref finishedRows)-view.RowsCommitted),InFlight=Volatile.Read(ref inFlight),Concurrency=view.Concurrency,WorkspaceLock=workspaceLock.Capture(),OrderedCommit=ordered,Requests=requestStages.CaptureRequestTotals()};
-        });
+        };
+        Volatile.Write(ref sidebandCapture,runSidebandCapture);
         Task runningCheckpoint=Task.CompletedTask;
         var heapPeak = GC.GetTotalMemory(false); long wsPeak = 0; double cpuPeak = 0, lastCpu = initialCpu; long lastSample = 0;
         var lastCommit = 0L;
@@ -1581,7 +1592,17 @@ public sealed partial class DataFileWorkspace
                 WriteTerminalDiagnostics("Failed",job.View.Error,primary.Error);
                 try{Save(job);}catch(Exception saveError){LogTerminalFailure(saveError,"CleanupTerminalSave");}
             }
-            lock(sync){job.RequestStages=null;job.StallCounters=null;job.StallResultQueueCount=null;job.LiveStages=null;if(!gateReleased)ReleaseSimulationGate(job);job.Finalizing=false;}
+            // Preserve bounded terminal diagnostics, not delegates capturing unread
+            // input/channel buffers. Never replace a newer run's sideband delegate.
+            var terminalSideband=FreezeSidebandCapture(job.Owner,job.View.Id,runSidebandCapture(job.View.Id));
+            Interlocked.CompareExchange(ref sidebandCapture,terminalSideband,runSidebandCapture);
+            lock(sync)
+            {
+                var terminalOrdered=job.StallOrderedCounters?.Invoke();
+                job.StallOrderedCounters=terminalOrdered is null?null:FreezeOrderedCapture(terminalOrdered);
+                job.RequestStages=null;job.StallCounters=null;job.StallResultQueueCount=null;job.LiveStages=null;
+                if(!gateReleased)ReleaseSimulationGate(job);job.Finalizing=false;
+            }
         }
     }
 }

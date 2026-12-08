@@ -18,8 +18,12 @@ public sealed partial class DataFileWorkspace : IDisposable
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly string root;
     private readonly string tasksRoot;
-    private readonly TaskHistoryStore history;
-    private readonly HashSet<string> historyImported=[];
+    // v30: no SQLite task history. The catalogue and every folder mapping exist
+    // only for this process; a restart starts from an empty task list.
+    private readonly TaskCatalogue catalogue=new();
+    private readonly Dictionary<string,string> folders=new(StringComparer.Ordinal);
+    private readonly string dataRoot;
+    private string? lastTaskKey;
     private readonly object sync = new();
     private readonly WorkspaceLockObservation workspaceLock=new();
     private Func<string,StallWorkSnapshot>? sidebandCapture;
@@ -29,18 +33,25 @@ public sealed partial class DataFileWorkspace : IDisposable
     private readonly Dictionary<string, SemaphoreSlim> uploadLocks = new();
     private readonly CancellationTokenSource stopping = new();
     public bool IsBusy => scanGate.CurrentCount == 0 || exportGate.CurrentCount == 0;
+    /// <summary>Absolute data directory owned by this workspace (file-cache/tasks live here).</summary>
+    public string DataRoot => dataRoot;
 
-    public DataFileWorkspace(string dataRoot,IDeviceRegistrar? deviceRegistrar=null,IAccountVerifier? accountVerifier=null) { registrar=deviceRegistrar??new MockDeviceRegistrar();verifier=accountVerifier??new MockAccountVerifier();var data=Path.GetFullPath(dataRoot);root = Path.Combine(data, "file-cache");tasksRoot=Path.Combine(data,"tasks"); Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);history=new(Path.Combine(data,"history.sqlite")); }
-    public string HistoryDatabasePath=>history.Path;
+    public DataFileWorkspace(string dataRoot,IDeviceRegistrar? deviceRegistrar=null,IAccountVerifier? accountVerifier=null) { registrar=deviceRegistrar??new MockDeviceRegistrar();verifier=accountVerifier??new MockAccountVerifier();this.dataRoot=Path.GetFullPath(dataRoot);root = Path.Combine(this.dataRoot, "file-cache");tasksRoot=Path.Combine(this.dataRoot,"tasks"); Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot); }
     public bool ProxyFlowBusy { get { lock (sync) return jobs.Values.Any(j => (j.View.State == "Running"||j.Finalizing) && j.View.ProxyFlow); } }
     private string OwnerRoot(string owner) => Path.Combine(root, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(owner))));
     private string Folder(string owner, string id)
     {
         if (!Guid.TryParseExact(id, "N", out _)) throw new ArgumentException("Invalid input id.");
-        var legacy=Path.Combine(OwnerRoot(owner), id);if(Directory.Exists(legacy))return legacy;
-        var relative=history.ResultDirectory(owner,id);if(relative.Length==0)return legacy;
-        var resolved=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(root)!,relative));
-        if(!resolved.StartsWith(tasksRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||!Path.GetFileName(resolved).EndsWith("_"+id,StringComparison.Ordinal))throw new InvalidDataException("Invalid task directory.");return resolved;
+        lock(sync) if (folders.TryGetValue(owner + ":" + id, out var known)) return known;
+        // v30: directories are never discovered from disk. A new input gets a
+        // UTC+8 time-named folder, so leftover data from an earlier run can not
+        // be adopted as a resumable task.
+        var local = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
+        var relative = Path.Combine("tasks", local.ToString("yyyy-MM-dd"), local.ToString("HH-mm-ss-fff") + "_" + id);
+        var resolved = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(root)!, relative));
+        if (!resolved.StartsWith(tasksRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !Path.GetFileName(resolved).EndsWith("_" + id, StringComparison.Ordinal)) throw new InvalidDataException("Invalid task directory.");
+        lock (sync) folders[owner + ":" + id] = resolved;
+        return resolved;
     }
     private static void Store<T>(string path, T value)
     {
@@ -153,7 +164,7 @@ public sealed partial class DataFileWorkspace : IDisposable
             var job = new Job { Owner = owner, Folder = folder, SourcePath = source, ModifiedTicks = info.LastWriteTimeUtc.Ticks,
                 View = new() { Id = id, Name = name, Source = kind, State = "Running", TotalBytes = info.Length, RowsRead=0, Counts = Categories.ToDictionary(c => c, _ => 0L) }, Cancellation = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token) };
             lock (sync) jobs[owner + ":" + id] = job;
-            Save(job);Store(Path.Combine(OwnerRoot(owner), "current.json"), id);
+            Save(job);lock(sync)lastTaskKey=owner+":"+id;
             job.Runner=Task.Run(() => Scan(job)); return Get(owner,id);
         }
         catch { scanGate.Release(); throw; }
@@ -169,19 +180,14 @@ public sealed partial class DataFileWorkspace : IDisposable
             job.DurableCounts??=new(job.View.Counts);
             var snapshot=new Persisted{Options=job.RunOptions,Owner=job.Owner,View=job.View with{Counts=new(job.DurableCounts),ActiveStages=new(job.View.ActiveStages)},SourcePath=job.SourcePath,ModifiedTicks=job.ModifiedTicks,ProxyNodes=[..job.ProxyNodes]};
             void Failed(Exception error){lock(sync){job.PersistenceFailure=error;if(job.View.State=="Running")job.View=job.View with{Error="任务检查点保存失败："+error.GetType().Name};}}
-            // Independent ordered writers: an old history transaction must not
-            // prevent the latest terminal metadata file from being published.
-            // Every save acknowledgement still requires BOTH destinations.
+            // One ordered writer, one destination: the task metadata file. There is
+            // no second (SQLite) catalogue to keep in step with it any more.
             job.MetadataCheckpoints??=new OrderedCheckpointWriter<Persisted>(saved=>
             {
                 using(job.CheckpointObservation.Measure(1))Store(Path.Combine(job.Folder,"job.json"),saved);
             },Failed);
-            job.Checkpoints??=new OrderedCheckpointWriter<Persisted>(saved=>
-            {
-                using(job.CheckpointObservation.Measure(2))history.Upsert(saved.Owner,saved.View,saved.SourcePath);
-            },Failed);
             var version=++job.CheckpointVersion;
-            return Task.WhenAll(job.MetadataCheckpoints.Submit(version,snapshot),job.Checkpoints.Submit(version,snapshot));
+            return job.MetadataCheckpoints.Submit(version,snapshot);
         }
     }
     private void Save(Job job)
@@ -194,88 +200,15 @@ public sealed partial class DataFileWorkspace : IDisposable
         var saved=QueueSave(job);
         _=saved.ContinueWith(task=>{_=task.Exception;},CancellationToken.None,TaskContinuationOptions.OnlyOnFaulted|TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
     }
-    private static Task DrainCheckpoints(IEnumerable<Job> jobs)=>Task.WhenAll(jobs.SelectMany(j=>new[]{j.MetadataCheckpoints?.WhenIdle()??Task.CompletedTask,j.Checkpoints?.WhenIdle()??Task.CompletedTask}));
-    private static bool IsTerminal(string state)=>state is "Completed" or "Cancelled" or "Failed" or "Interrupted";
+    private static Task DrainCheckpoints(IEnumerable<Job> jobs)=>Task.WhenAll(jobs.Select(job=>job.MetadataCheckpoints?.WhenIdle()??Task.CompletedTask));
     private static long CommittedLastLine(DataFileView view)=>checked(Math.Max(1,view.StartRow)-1+view.RowsCommitted);
-    private static void ValidateCommittedPrefix(DataFileView view,string folder)
-    {
-        try
-        {
-            if(view.StartRow<0||view.RowsCommitted<0||view.Counts is null||view.Counts.Any(p=>p.Value<0||p.Value!=0&&!Categories.Contains(p.Key))||view.Counts.Values.Sum()!=view.RowsCommitted)
-                throw new InvalidDataException("Committed result counts are invalid.");
-            var last=CommittedLastLine(view);
-            if(view.SqliteResultsVersion!=0)
-            {
-                if(view.SqliteResultsVersion!=1)throw new InvalidDataException("Unsupported SQLite result version.");
-                // A primary-key count INSIDE this exact interval proves continuity.
-                // Extra durable rows outside the published prefix are not adopted.
-                if(view.RowsCommitted>0||File.Exists(Path.Combine(folder,"results.sqlite")))
-                    SqliteResultStore.ValidatePrefix(folder,Math.Max(1,view.StartRow),last,view.Counts);
-            }
-            if (view.SqliteResultsVersion==0&&((view.VerificationEvidenceVersion>0&&(view.VerificationEvidenceVersion!=1||new FileInfo(Path.Combine(folder,"evidence.idx")).Length<checked(view.RowsCommitted*8))) ||
-                (view.VerificationDurationVersion>0&&(view.VerificationDurationVersion!=1||new FileInfo(Path.Combine(folder,"verification-ms.idx")).Length<checked(view.RowsCommitted*4))) || view.RowsCommitted < 0 || view.Counts.Values.Sum() != view.RowsCommitted ||
-                (view.SrpComputeDurationVersion>0&&(view.SrpComputeDurationVersion!=1||new FileInfo(Path.Combine(folder,"srp-compute-us.idx")).Length<checked(view.RowsCommitted*4))) ||
-                (view.UseDevicePool&&(view.DeviceIndexVersion!=1||new FileInfo(Path.Combine(folder,"devices.idx")).Length<checked(view.RowsCommitted*12))) ||
-                new FileInfo(Path.Combine(folder, "rows.bin")).Length < checked(view.RowsCommitted * 32) ||
-                Categories.Any(c => view.Counts.GetValueOrDefault(c) > 0 && new FileInfo(Path.Combine(folder, c + ".idx")).Length < checked(view.Counts.GetValueOrDefault(c) * 8))))
-                throw new InvalidDataException("Committed index prefix is incomplete; refusing corrupted recovery.");
-        }
-        catch(OverflowException error){throw new InvalidDataException("Committed result interval or counts overflow.",error);}
-    }
-    private static string TerminalCause(string? error)
-    {
-        error??="";
-        // Only these generated recovery annotations are volatile; do not strip
-        // arbitrary diagnostic text that may be the actual failure cause.
-        foreach(var marker in new[]{"；已恢复历史终态，元数据修复失败：","；已恢复元数据终态，历史修复失败："})
-        {var at=error.IndexOf(marker,StringComparison.Ordinal);if(at>=0)error=error[..at];}
-        return error;
-    }
-    private Persisted ReconcileTerminal(string owner,Persisted saved,string folder)
-    {
-        if(!saved.View.ValidationStarted)return saved;
-        var other=history.ReadView(owner,saved.View.Id);
-        if(other is null)return saved;
-        if(other.Id!=saved.View.Id||other.ResultDirectory!=saved.View.ResultDirectory)
-            throw new InvalidDataException("任务终态记录冲突：历史与元数据身份或目录不一致。");
-        var metadataTerminal=IsTerminal(saved.View.State);var historyTerminal=IsTerminal(other.State);
-        if(metadataTerminal&&historyTerminal&&(saved.View.State!=other.State||saved.View.RowsCommitted!=other.RowsCommitted||
-            saved.View.StartRow!=other.StartRow||saved.View.SqliteResultsVersion!=other.SqliteResultsVersion||saved.View.Counts is null||other.Counts is null||
-            saved.View.Counts.Keys.Concat(other.Counts.Keys).Any(c=>saved.View.Counts.GetValueOrDefault(c)!=other.Counts.GetValueOrDefault(c))||TerminalCause(saved.View.Error)!=TerminalCause(other.Error)))
-            throw new InvalidDataException($"任务终态记录冲突：元数据={saved.View.State}/{saved.View.RowsCommitted}，历史={other.State}/{other.RowsCommitted}；未覆盖任一原始记录。");
-        if(saved.View.State=="Running"&&historyTerminal)
-        {
-            if(other.RowsCommitted<saved.View.RowsCommitted)throw new InvalidDataException("任务终态记录冲突：历史终态提交前缀落后。");
-            ValidateCommittedPrefix(other,folder);
-            saved=saved with{View=other with{Paused=false,Stopping=false,ActiveStages=new()}};
-            try{Store(Path.Combine(folder,"job.json"),saved);}
-            catch(Exception error)when(error is IOException or UnauthorizedAccessException)
-            {saved=saved with{View=saved.View with{Error=saved.View.Error+"；已恢复历史终态，元数据修复失败："+error.GetType().Name}};}
-        }
-        else if(metadataTerminal&&other.State=="Running")
-        {
-            if(saved.View.RowsCommitted<other.RowsCommitted)throw new InvalidDataException("任务终态记录冲突：元数据终态提交前缀落后。");
-            ValidateCommittedPrefix(saved.View,folder);
-            try{history.Upsert(owner,saved.View,saved.SourcePath);}
-            catch(Exception error)when(error is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
-            {saved=saved with{View=saved.View with{Error=saved.View.Error+"；已恢复元数据终态，历史修复失败："+error.GetType().Name}};}
-        }
-        return saved;
-    }
+    // v30: no disk catalogue is reconciled and no job.json is adopted on start.
+    // A task exists only while this process owns it, so a leftover directory from
+    // an earlier run can never reappear as a resumable task or a stale progress bar.
     private Job Find(string owner, string id)
     {
-        lock(sync)if(jobs.TryGetValue(owner+":"+id,out var cached))return cached;
-        lock(maintenanceSync)
-        {
-            lock(sync)if(jobs.TryGetValue(owner+":"+id,out var found))return found;
-            var folder = Folder(owner, id); var saved = Load<Persisted>(Path.Combine(folder, "job.json"));
-            saved=ReconcileTerminal(owner,saved,folder);
-            var view = saved.View;
-            ValidateCommittedPrefix(view,folder);
-            if (view.State == "Running") view = view with { State = "Interrupted", Paused=false, Error = "进程中断；历史结果只读，请重新选择TXT并填写开始行号。" };
-            var job = new Job { RunOptions=saved.Options,Owner = owner, Folder = folder, SourcePath = saved.SourcePath, ModifiedTicks = saved.ModifiedTicks, ProxyNodes = saved.ProxyNodes, View = view };
-            lock(sync)jobs[owner + ":" + id] = job;StartPreload(job);return job;
-        }
+        lock (sync) if (jobs.TryGetValue(owner + ":" + id, out var found)) return found;
+        throw new InvalidOperationException("任务不存在或已结束；本版本不保留历史任务，请重新选择TXT。");
     }
     public DataFileView Get(string owner,string id)
     {
@@ -293,7 +226,10 @@ public sealed partial class DataFileWorkspace : IDisposable
     };
     public DataFileView? Current(string owner)
     {
-        var p = Path.Combine(OwnerRoot(owner), "current.json"); return File.Exists(p) ? Get(owner, Load<string>(p)) : null;
+        string? key; lock (sync) key = lastTaskKey;
+        if (key is null || !key.StartsWith(owner + ":", StringComparison.Ordinal)) return null;
+        Job? job; lock (sync) { jobs.TryGetValue(key, out job); }
+        return job is null ? null : Get(owner, job.View.Id);
     }
     public DataFileView Cancel(string owner, string id)
     {
@@ -448,7 +384,7 @@ public sealed partial class DataFileWorkspace : IDisposable
             if(live is not null)
                 rows=rows.Concat(live.Rows).GroupBy(row=>row.LineNumber).Select(group=>group.First()).OrderBy(row=>row.LineNumber).Take(101).ToList();
             more=rows.Count>100||live?.HasMore==true;if(rows.Count>100)rows.RemoveAt(100);
-            var proxies=history.ProxyAddresses(owner,id,rows.Select(row=>row.ProxyCatalogId).ToArray());var devices=history.DeviceDetails(owner,id,rows.Select(row=>row.DeviceCatalogId).ToArray());
+            var proxies=catalogue.ProxyAddresses(owner,id,rows.Select(row=>row.ProxyCatalogId).ToArray());var devices=catalogue.DeviceDetails(owner,id,rows.Select(row=>row.DeviceCatalogId).ToArray());
             for(var i=0;i<rows.Count;i++){var row=rows[i];rows[i]=row with{ProxyAddress=proxies.GetValueOrDefault(row.ProxyCatalogId,row.ProxyAddress)};if(devices.TryGetValue(row.DeviceCatalogId,out var device))rows[i]=rows[i] with{DeviceId=device.Id,DeviceModel=device.Model,DeviceOsVersion=device.OsVersion};}
         }
         else
@@ -466,8 +402,8 @@ public sealed partial class DataFileWorkspace : IDisposable
         {
             var sqlTotal=category=="all"?view.RowsCommitted:view.Counts.GetValueOrDefault(category);var sqlSkip=checked((page-1)*size);
             var sqlRows=sqlSkip>=sqlTotal?[]:SqliteResultStore.Read(job.Folder,category,sqlSkip,(int)Math.Min(size,sqlTotal-sqlSkip),Math.Max(1,view.StartRow)-1,CommittedLastLine(view));
-            var sqlProxy=history.ProxyAddresses(owner,id,sqlRows.Select(row=>row.ProxyCatalogId).ToArray());
-            var sqlDevices=history.DeviceDetails(owner,id,sqlRows.Select(row=>row.DeviceCatalogId).ToArray());
+            var sqlProxy=catalogue.ProxyAddresses(owner,id,sqlRows.Select(row=>row.ProxyCatalogId).ToArray());
+            var sqlDevices=catalogue.DeviceDetails(owner,id,sqlRows.Select(row=>row.DeviceCatalogId).ToArray());
             for(var i=0;i<sqlRows.Count;i++)
             {
                 var row=sqlRows[i];sqlRows[i]=row with{ProxyAddress=sqlProxy.GetValueOrDefault(row.ProxyCatalogId,"")};
@@ -499,7 +435,7 @@ public sealed partial class DataFileWorkspace : IDisposable
             var srpComputeUs=0;if(srpCompute is not null){if(srpCompute.Position!=row*4)srpCompute.Position=row*4;srpCompute.ReadExactly(index.AsSpan(0,4));srpComputeUs=BinaryPrimitives.ReadInt32LittleEndian(index);}
             result.Add(new() { Account=account,Password=password,Reason=MockDetail(record[25]),TimeoutDetail=record[24]==10?MockDetail(record[25]):"",VerificationElapsedMs=verificationMs,SrpComputeMicroseconds=srpComputeUs,TimeoutCount=record[27]>0?record[27]:record[24]==10?1:0,LineNumber = row + 1, Detail = MockDetail(record[25]), ProxyAddress = proxyIndex>=0&&proxyIndex<job.ProxyNodes.Count?job.ProxyNodes[proxyIndex].Address:"", Status = Categories[record[24]], ByteOffset = start, ByteLength = length, Preview = Encoding.UTF8.GetString(preview, 0, take).TrimStart('\uFEFF'), Truncated = length > take });
         }
-        var addresses=history.ProxyAddresses(owner,id,proxyIds);for(var i=0;i<result.Count;i++)if(proxyIds[i]>0)result[i]=result[i] with{ProxyAddress=addresses.GetValueOrDefault(proxyIds[i],"")};
+        var addresses=catalogue.ProxyAddresses(owner,id,proxyIds);for(var i=0;i<result.Count;i++)if(proxyIds[i]>0)result[i]=result[i] with{ProxyAddress=addresses.GetValueOrDefault(proxyIds[i],"")};
         AttachDeviceIds(owner,id,job.Folder,view.UseDevicePool,result);
         if(view.VerificationEvidenceVersion>0)VerificationEvidenceStore.Attach(job.Folder,result);
         var firstPhysicalLine=Math.Max(1,view.StartRow);for(var i=0;i<result.Count;i++)result[i]=result[i] with{LineNumber=firstPhysicalLine+result[i].LineNumber-1};
@@ -532,7 +468,7 @@ public sealed partial class DataFileWorkspace : IDisposable
             rows.Add(new(){ProxyCatalogId=item.ProxyIndex,DeviceCatalogId=item.DeviceIndex,Stage=evidence?.Stage,Ec=evidence?.Ec,Hsc=evidence?.Hsc,Au=evidence?.Au,SoftwareError=evidence?.SoftwareError,Account=account,Password=password,HttpStatus=evidence?.HttpStatus,HttpIsSimulated=evidence?.IsSimulated??false,BusinessCode=evidence?.BusinessCode??"",WebReview=evidence?.WebReview??"未执行",Reason=reason,AppleRawReason=AppleRawReason(evidence,Categories[item.Status],view.DebugMode),TimeoutDetail=timeout,VerificationElapsedMs=(int)Math.Clamp(Math.Round(item.VerificationElapsedMs),0,int.MaxValue),SrpComputeMicroseconds=item.SrpComputeMicroseconds,TimeoutCount=item.TimeoutCount,DeviceUsed=item.DeviceUsed,DeviceMaxUses=item.DeviceLimit,LineNumber=item.Row,Status=Categories[item.Status],ByteOffset=item.Offset,ByteLength=item.Length,Detail=reason,Preview=Encoding.UTF8.GetString(preview,0,take).TrimStart('\uFEFF'),Truncated=item.Length>take});
             proxyIds.Add(item.ProxyIndex);deviceIds.Add(item.DeviceIndex);
         }
-        var addresses=history.ProxyAddresses(owner,id,proxyIds);var devices=history.DeviceDetails(owner,id,deviceIds);
+        var addresses=catalogue.ProxyAddresses(owner,id,proxyIds);var devices=catalogue.DeviceDetails(owner,id,deviceIds);
         for(var i=0;i<rows.Count;i++)
         {
             if(proxyIds[i]>0)rows[i]=rows[i] with{ProxyAddress=addresses.GetValueOrDefault(proxyIds[i],"")};
@@ -585,12 +521,12 @@ public sealed partial class DataFileWorkspace : IDisposable
     {
         stopping.Cancel();Task[] running;lock(sync)running=jobs.Values.Where(job=>job.Runner is not null).Select(job=>job.Runner!).ToArray();
         // A published terminal state can precede the runner's finally block. Wait for
-        // SQLite/file writers to close before callers move/delete a task directory.
+        // the metadata writer to close before callers move/delete a task directory.
         try{Task.WhenAll(running).GetAwaiter().GetResult();Job[] completed;lock(sync)completed=jobs.Values.ToArray();DrainCheckpoints(completed).GetAwaiter().GetResult();}catch(Exception error)when(error is not (OutOfMemoryException or AccessViolationException)){}
     }
     private sealed class Job
     {
-        public int SimulationGateReleased;public bool Finalizing;public double FinalizingSpeed;public Dictionary<string,long>? DurableCounts;public OrderedCheckpointWriter<Persisted>? Checkpoints,MetadataCheckpoints;public long CheckpointVersion,LastCheckpointTimestamp;public Exception? PersistenceFailure;public readonly CheckpointPersistenceObservation CheckpointObservation=new();
+        public int SimulationGateReleased;public bool Finalizing;public double FinalizingSpeed;public Dictionary<string,long>? DurableCounts;public OrderedCheckpointWriter<Persisted>? MetadataCheckpoints;public long CheckpointVersion,LastCheckpointTimestamp;public Exception? PersistenceFailure;public readonly CheckpointPersistenceObservation CheckpointObservation=new();
         public FileSimulationRequest? RunOptions;public Task? Runner;public RequestStageRunner? RequestStages;public Func<(long Read,long Finished,int InFlight)>? StallCounters;public Func<OrderedCommitSample>? StallOrderedCounters;public Func<int?>? StallResultQueueCount;public System.Collections.Concurrent.ConcurrentDictionary<string,int>? LiveStages;
         public string Owner = "", Folder = "", SourcePath = ""; public long ModifiedTicks;public TaskCompletionSource? PauseSignal;
         public DevicePool? Devices;public DevicePoolSnapshot? DeviceBaseline;public long DeviceUses;

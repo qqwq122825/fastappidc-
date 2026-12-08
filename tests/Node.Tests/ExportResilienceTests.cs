@@ -78,22 +78,32 @@ internal static class ExportResilienceTests
  {
   using var resource=typeof(RecoveryBatch).Assembly.GetManifestResourceStream("Node.Host.RecoveryExport.bat")!;using var reader=new StreamReader(resource);var s=reader.ReadToEnd();var okay=s.Contains("TryParse")&&s.Contains("-LiteralPath")&&s.Contains("-File")&&s.Contains("Start-Process")&&s.Contains("-Wait")&&!s.Contains("EnableDelayedExpansion")&&s.Split('\n').All(x=>x.Length<8191);Console.WriteLine($"OBS recovery-wrapper validated-literal-wait={okay}; Windows cmd execution=NOT_RUN_MACOS");Check(okay,"recovery wrapper needs numeric validation, actual files, literal paths and explicit GUI wait");return Task.CompletedTask;
  }
+
+ // v30 helpers: the task lives in memory only, so tests publish injected
+ // categories into the live job view instead of reopening a second database.
+ static DataFileWorkspace v30Lab(string data)=>new(data);
+ static void v30Publish(DataFileWorkspace workspace,string id,DataFileView view)
+ {
+  var jobs=(System.Collections.IDictionary)typeof(DataFileWorkspace).GetField("jobs",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(workspace)!;
+  var job=jobs["self:"+id]??throw new InvalidOperationException("fixture task missing");
+  job.GetType().GetField("View")!.SetValue(job,view);
+ }
  sealed class Fixture:IDisposable
  {
   public string Root="",Data="",Source="",Folder="";public string Db=>Path.Combine(Folder,"results.sqlite");public DataFileWorkspace Lab=null!;public DataFileView Job=null!;
   public static async Task<Fixture> Create(int count,int[] invalid,bool single=false)
   {
    var f=new Fixture{Root=Path.Combine(Path.GetTempPath(),"node-export-resilience-"+Guid.NewGuid().ToString("N"))};Directory.CreateDirectory(f.Root);f.Data=Path.Combine(f.Root,"data");f.Source=Path.Combine(f.Root,"input.txt");File.WriteAllText(f.Source,string.Join('\n',Enumerable.Range(1,count).Select(n=>$"fixture{n}@example.test----MockOnly{n} trailing ")));
-   using(var lab=new DataFileWorkspace(f.Data)){var ready=lab.StartLocal("self",f.Source,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false,SuccessPercent=100});var end=DateTime.UtcNow.AddSeconds(15);while(job.State=="Running"){Check(DateTime.UtcNow<end,"fixture task deadline");await Task.Delay(5);job=lab.Get("self",job.Id);}Check(job.State=="Completed",job.Error);f.Job=job;f.Folder=Path.Combine(f.Data,job.ResultDirectory);}
+   var lab=new DataFileWorkspace(f.Data);{var ready=lab.StartLocal("self",f.Source,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false,SuccessPercent=100});var end=DateTime.UtcNow.AddSeconds(15);while(job.State=="Running"){Check(DateTime.UtcNow<end,"fixture task deadline");await Task.Delay(5);job=lab.Get("self",job.Id);}Check(job.State=="Completed",job.Error);f.Job=job;f.Folder=Path.Combine(f.Data,job.ResultDirectory);}
    using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Db,Pooling=false}.ToString())){db.Open();foreach(var n in invalid){using var cmd=db.CreateCommand();cmd.CommandText="UPDATE results SET account=NULL,password=NULL,result=$result WHERE line=$line";cmd.Parameters.AddWithValue("$result",single?"PasswordCorrect":"Other");cmd.Parameters.AddWithValue("$line",n);Check(cmd.ExecuteNonQuery()==1,"fixture bad line exists");}}
    var manifest=Path.Combine(f.Folder,"job.json");var json=JsonNode.Parse(File.ReadAllText(manifest))!;var counts=json["view"]!["counts"]!.AsObject();foreach(var key in counts.Select(x=>x.Key).ToArray())counts[key]=0;counts["PasswordCorrect"]=single?count:count-invalid.Length;if(!single)counts["Other"]=invalid.Length;File.WriteAllText(manifest,json.ToJsonString());
    // This fixture tests malformed credentials, NOT conflicting checkpoints.
    // Keep both durable summaries consistent with the injected SQL categories;
    // RecoveryPolicy.Tests separately proves one-sided corruption is rejected.
    var view=json["view"]!.Deserialize<DataFileView>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-   using(var history=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(f.Data,"history.sqlite"),Pooling=false}.ToString()))
-   {history.Open();using var update=history.CreateCommand();update.CommandText="UPDATE tasks SET view_json=$view WHERE owner='self' AND id=$id";update.Parameters.AddWithValue("$view",JsonSerializer.Serialize(view));update.Parameters.AddWithValue("$id",f.Job.Id);Check(update.ExecuteNonQuery()==1,"fixture history exists");}
-   f.Lab=new(f.Data);f.Job=f.Lab.Get("self",f.Job.Id);return f;
+   // v30: there is no history catalogue to keep in step, so the injected
+   // categories are published into the live task view directly.
+   v30Publish(lab,f.Job.Id,view);f.Lab=lab;f.Job=lab.Get("self",f.Job.Id);return f;
   }
   public void Dispose(){Lab.Dispose();Directory.Delete(Root,true);}
  }

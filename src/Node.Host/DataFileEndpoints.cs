@@ -213,8 +213,6 @@ internal static class DataFileEndpoints
             finally { mockStartGate.Release(); }
         });
         app.MapGet("/files/current", (HttpContext c) => Safe(() => lab.Current(Owner(c)) is { } current ? Results.Json(current) : Results.NoContent()));
-        app.MapGet("/files/history", (HttpContext c) => Safe(()=>Results.Json(lab.History(Owner(c),int.TryParse(c.Request.Query["offset"],out var offset)?offset:0,int.TryParse(c.Request.Query["limit"],out var limit)?limit:50,c.Request.Query["resultsOnly"]=="true"))));
-        app.MapPost("/files/history/{id}/select", (string id,HttpContext c) => Safe(()=>Results.Json(lab.SelectHistory(Owner(c),id))));
         app.MapGet("/files/{id}/debug-attempts",(string id,HttpContext c)=>Safe(()=>Results.Json(lab.DebugTrace(Owner(c),id,int.TryParse(c.Request.Query["offset"],out var offset)?offset:0,int.TryParse(c.Request.Query["limit"],out var limit)?limit:100))));
         app.MapGet("/files/{id}", (string id, HttpContext c) => Safe(() => Results.Json(lab.Get(Owner(c), id))));
         app.MapPost("/files/{id}/cancel",(string id,HttpContext c)=>
@@ -226,18 +224,8 @@ internal static class DataFileEndpoints
         app.MapPost("/files/{id}/resume",(string id,HttpContext c)=>
         {
             var owner=Owner(c);var view=lab.Get(owner,id);
-            return view.State=="Running"?Safe(()=>Results.Json(lab.Pause(owner,id,false))):Results.Conflict(new{error="历史任务只读；请重新选择TXT并填写开始行号。"});
+            return view.State=="Running"?Safe(()=>Results.Json(lab.Pause(owner,id,false))):Results.Conflict(new{error="任务已结束；请重新选择TXT并填写开始行号。"});
         });
-        app.MapPost("/files/history/{id}/delete",(string id,ClearDataRequest request,HttpContext c)=>request.Confirm?Safe(()=>
-        {
-            var owner=Owner(c);var result=lab.DeleteHistory(owner,id);
-            lock(ticketSync)
-            {
-                foreach(var key in tickets.Where(item=>item.Value.Owner==owner&&item.Value.Id==id).Select(item=>item.Key).ToArray())tickets.Remove(key);
-                foreach(var key in exportTickets.Where(item=>item.Value.Owner==owner&&item.Value.FileId==id).Select(item=>item.Key).ToArray())exportTickets.Remove(key);
-            }
-            return Results.Json(result);
-        }):Results.BadRequest(new{error="需要确认删除任务结果；原始TXT保留。"}));
         app.MapGet("/files/{id}/rows", (string id, HttpContext c) => Safe(() =>
         {
             var page = long.TryParse(c.Request.Query["page"], out var p) ? p : 1;

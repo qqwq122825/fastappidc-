@@ -32,14 +32,18 @@ internal static class SoftwareErrorTests
                         Check(!File.Exists(Path.Combine(folder,"errors.txt")),"recoverable HTTP/network/timeout outcomes create no fatal log");
                         Check(File.Exists(Path.Combine(folder,"attempts.jsonl"))==debug,"debug is additive only");
                         using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite")+";Pooling=False");db.Open();using var command=db.CreateCommand();command.CommandText="SELECT password FROM results WHERE line=1";Check((string)command.ExecuteScalar()! =="Synthetic-Pass-1","password really in SQLite");
+                        File.Delete(source);
+                        Check(lab.Page("self",id,"all",1,100).Rows.Count==5,"read without original TXT");
+                        var exported=await Export(lab,id,"details");var detail=await File.ReadAllTextAsync(lab.ExportDownloadPath("self",exported.Id));
+                        Check(detail.Contains("fixture2@example.test\tSynthetic-Pass-2")&&detail.Contains("\tinit\t503\t")&&detail.Contains("\tcomplete\t")&&detail.Contains("苹果原始原因")&&detail.Contains("真实苹果原因"),"details export includes original business fields and Apple reason");
+                        exported=await Export(lab,id,"accountPassword");var text=await File.ReadAllTextAsync(lab.ExportDownloadPath("self",exported.Id));Check(text.Contains("fixture1@example.test----Synthetic-Pass-1\r\n")&&!text.Contains("阶段"),"original account/password export shape");
                     }
-                    File.Delete(source);
+                    // v30: a new process never reopens the task; the database stays for CLI export.
                     using(var reopened=new DataFileWorkspace(data))
                     {
-                        Check(reopened.Page("self",id,"all",1,100).Rows.Count==5,"read without original TXT");
-                        var exported=await Export(reopened,id,"details");var detail=await File.ReadAllTextAsync(reopened.ExportDownloadPath("self",exported.Id));
-                        Check(detail.Contains("fixture2@example.test\tSynthetic-Pass-2")&&detail.Contains("\tinit\t503\t")&&detail.Contains("\tcomplete\t")&&detail.Contains("苹果原始原因")&&detail.Contains("真实苹果原因"),"details export includes original business fields and Apple reason");
-                        exported=await Export(reopened,id,"accountPassword");var text=await File.ReadAllTextAsync(reopened.ExportDownloadPath("self",exported.Id));Check(text.Contains("fixture1@example.test----Synthetic-Pass-1\r\n")&&!text.Contains("阶段"),"original account/password export shape");
+                        var blocked=false;try{reopened.Page("self",id,"all",1,100);}catch(InvalidOperationException error){blocked=error.Message.Contains("任务不存在");}
+                        Check(blocked,"restart does not reopen the task");
+                        Check(TaskDatabaseInspector.List(data).Single(item=>item.Id==id).DatabaseRows==5,"database keeps every row for command-line export");
                     }
                 }
             }

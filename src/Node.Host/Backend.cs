@@ -40,6 +40,7 @@ public static class Backend
             if(external)options.ListenAnyIP(port);else options.Listen(IPAddress.Loopback,port);
         });
         var app = builder.Build();
+        BackendOwnerWatchdog.SetStopAction(app.Lifetime.StopApplication);
         StallProbeTimeline.Attach(app,"EarlyApplicationMiddleware");
         var coordinators = new Dictionary<string, RunCoordinator>(StringComparer.Ordinal);
         var pools = new Dictionary<string, ProxyPoolService>(StringComparer.Ordinal);

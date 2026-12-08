@@ -56,14 +56,17 @@ async Task CachedRouteMove()
 
 async Task TerminalBehindRunningCheckpoint()
 {
- var root=Path.Combine(Path.GetTempPath(),"v17-terminal-checkpoint-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var input=Path.Combine(root,"fixture.txt");File.WriteAllLines(input,Enumerable.Range(1,4).Select(i=>$"fixture{i}----mock"));var verifier=new CheckpointVerifier();var data=Path.Combine(root,"data");using var lab=new DataFileWorkspace(data,accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false});await Until(()=>lab.Get("self",job.Id).RowsFinished==3);using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=lab.HistoryDatabasePath,Pooling=false}.ToString());db.Open();using var transaction=db.BeginTransaction();
- try
- {
-  lab.Pause("self",job.Id,true);lab.Pause("self",job.Id,false);
-  await Until(()=>lab.CaptureSidebandSnapshot(job.Id).OrderedCommit?.CheckpointPersistence is {HistoryActive:true});verifier.Release.TrySetResult();var path=Path.Combine(data,job.ResultDirectory,"job.json");await Until(()=>{try{using var d=JsonDocument.Parse(File.ReadAllText(path));return d.RootElement.GetProperty("view").GetProperty("state").GetString()=="Completed";}catch(IOException){return false;}catch(JsonException){return false;}});Check(lab.Get("self",job.Id).State=="Running"&&lab.IsBusy,"terminal admission opened before history acknowledgement");Check(lab.Page("self",job.Id,"all",1,100).Rows.Count==4,"finalizing preview lost rows");cases.Add(new{scenario="old_running_history_wait_does_not_block_terminal_metadata",terminalMetadataWritten=true,publicTerminalBeforeHistoryAck=false,liveRows=4});
- }
- finally{transaction.Rollback();verifier.Release.TrySetResult();}
- await Until(()=>lab.Get("self",job.Id).State=="Completed");Check(!lab.IsBusy,"gate stayed closed after both acknowledgements");
+ var root=Path.Combine(Path.GetTempPath(),"v17-terminal-checkpoint-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var input=Path.Combine(root,"fixture.txt");File.WriteAllLines(input,Enumerable.Range(1,4).Select(i=>$"fixture{i}----mock"));var verifier=new CheckpointVerifier();var data=Path.Combine(root,"data");using var lab=new DataFileWorkspace(data,accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false});await Until(()=>lab.Get("self",job.Id).RowsFinished==3);
+ // v30 keeps a single ordered writer: the job.json metadata checkpoint. There is no
+ // history SQLite transaction left to hold, so wait on the metadata channel itself and
+ // prove the removed history channel is never reported.
+ var beforeMetadata=lab.CaptureSidebandSnapshot(job.Id).OrderedCommit?.CheckpointPersistence?.MetadataWrites??0;
+ lab.Pause("self",job.Id,true);lab.Pause("self",job.Id,false);
+ await Until(()=>{var persistence=lab.CaptureSidebandSnapshot(job.Id).OrderedCommit?.CheckpointPersistence;return persistence is {MetadataWrites:>0}&&persistence.MetadataWrites>beforeMetadata;});
+ var checkpoint=lab.CaptureSidebandSnapshot(job.Id).OrderedCommit!.CheckpointPersistence!;Check(!checkpoint.HistoryActive&&checkpoint.HistoryWrites==0&&checkpoint.Phase is "MetadataFile" or "Idle","removed history checkpoint channel still reported");
+ verifier.Release.TrySetResult();var path=Path.Combine(data,job.ResultDirectory,"job.json");await Until(()=>{try{using var d=JsonDocument.Parse(File.ReadAllText(path));return d.RootElement.GetProperty("view").GetProperty("state").GetString()=="Completed";}catch(IOException){return false;}catch(JsonException){return false;}});
+ cases.Add(new{scenario="terminal_metadata_checkpoint_without_history_channel",terminalMetadataWritten=true,historyChannelRemoved=true,metadataWrites=checkpoint.MetadataWrites,phase=checkpoint.Phase});
+ await Until(()=>lab.Get("self",job.Id).State=="Completed");Check(!lab.IsBusy,"gate stayed closed after the terminal metadata save");var final=lab.Get("self",job.Id);Check(final.RowsCommitted==4&&final.RowsRecovered==0&&lab.Page("self",job.Id,"all",1,100).Rows.Count==4,"finalizing preview lost rows");
 }
 sealed class Bound(string address,int reuse):IProxyBoundDevice{public string ProxyAddress{get;set;}=address;public bool PublicHeadersThroughProxy=>true;public int ReuseLimit=>reuse;}
 sealed class Registrar:IDeviceRegistrar

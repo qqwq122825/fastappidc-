@@ -3,7 +3,6 @@ using Node.Engine.Verification;
 using Node.Contracts;
 using System.Reflection;
 using System.Security.Cryptography;
-using Microsoft.Data.Sqlite;
 var root=Path.Combine(Path.GetTempPath(),"storage-probe-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
 var storeType=typeof(DataFileWorkspace).Assembly.GetType("Node.Engine.Verification.VerificationEvidenceStore")!;
 var append=storeType.GetMethod("Append")!;var attach=storeType.GetMethod("Attach")!;
@@ -50,7 +49,12 @@ try {
    if(bounded&&debug&&job.DebugAttemptsWritten!=new FileInfo(Path.Combine(resultFolder,"attempts.idx")).Length/8)throw new Exception("debug trace count mismatch");
    var page=lab.Page("self",id,"all",1,100);if(page.Rows.Count!=100||page.Rows[0].Account!="fixture0@example.test")throw new Exception("page regression");
   }
-  using(var db=new SqliteConnection("Data Source="+Path.Combine(data,"history.sqlite")+";Pooling=False")){db.Open();foreach(var table in new[]{"tasks","proxy_entries","device_entries"}){using var cmd=db.CreateCommand();cmd.CommandText="SELECT count(*) FROM "+table;Console.WriteLine($"SQLITE debug={debug} table={table} rows={cmd.ExecuteScalar()}");}}
+   // v30 no longer creates data/history.sqlite (it carried the tasks/proxy_entries/
+   // device_entries tables). Task databases are read-only input for TaskDatabaseInspector.
+   if(File.Exists(Path.Combine(data,"history.sqlite")))throw new Exception("legacy history database must not be recreated");
+   var summaries=TaskDatabaseInspector.List(data);var found=summaries.SingleOrDefault(item=>item.Id==id)??throw new Exception("task database not enumerable");
+   Console.WriteLine($"SQLITE debug={debug} history.sqlite=False databases={summaries.Count} rows={found.DatabaseRows} committed={found.Committed} state={found.State} sourceAvailable={found.SourceAvailable}");
+   if(bounded&&(summaries.Count!=1||found.DatabaseRows!=1000||found.Committed!=1000||found.State!="Completed"||!found.SourceAvailable))throw new Exception("task database summary regression");
   var after=SHA256.HashData(await File.ReadAllBytesAsync(source));if(!hash.SequenceEqual(after))throw new Exception("source changed");
  }
 
@@ -71,7 +75,16 @@ try {
   Console.WriteLine($"INTEGRATED state={job.State} rows={job.RowsCommitted} evidence={bytes} lastLimited={tail.BusinessCode=="NORMAL_DETAIL_LIMIT"} exportExact=True");
   if(bounded&&(bytes>8*1024*1024||tail.BusinessCode!="FIXTURE_10000"+new string('码',90)))throw new Exception("SQL outcome must survive optional cache limit");
  }
- using(var reopened=new DataFileWorkspace(integratedData)){var tail=reopened.Page("self",integratedId,"all",100,100).Rows[^1];if(tail.Account!="fixture9999"||(bounded&&tail.BusinessCode!="FIXTURE_10000"+new string('码',90)))throw new Exception("history reopen failed");}
+ // v30 keeps no in-process history: a cold workspace must refuse the task, and the
+ // only durable view is the per-task results.sqlite surfaced by TaskDatabaseInspector.
+ using(var reopened=new DataFileWorkspace(integratedData)){
+  var refused=false;try{reopened.Get("self",integratedId);}catch(InvalidOperationException){refused=true;}
+  if(!refused)throw new Exception("v30 must not resume a task from disk");
+  if(File.Exists(Path.Combine(integratedData,"history.sqlite")))throw new Exception("legacy history database must not be recreated");
+  var database=TaskDatabaseInspector.List(integratedData).SingleOrDefault(item=>item.Id==integratedId)??throw new Exception("task database not enumerable");
+  Console.WriteLine($"REOPEN state=unavailable databaseRows={database.DatabaseRows} committed={database.Committed} sourceAvailable={database.SourceAvailable}");
+  if(bounded&&(database.DatabaseRows!=10000||database.Committed!=10000||!database.SourceAvailable))throw new Exception("task database readback failed");
+ }
  Console.WriteLine("PASS: synthetic storage, source unchanged, page readback, debug detail, normal no attempts; no external requests");
 } finally {Directory.Delete(root,true);}
 

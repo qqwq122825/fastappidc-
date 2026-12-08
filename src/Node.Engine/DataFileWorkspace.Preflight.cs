@@ -56,7 +56,7 @@ public sealed partial class DataFileWorkspace
             {
                 jobs[owner+":"+id]=job;
             }
-            Save(job);Store(Path.Combine(OwnerRoot(owner),"current.json"),id);
+            Save(job);lock(sync)lastTaskKey=owner+":"+id;
             return job.View;
         }
         finally{scanGate.Release();}

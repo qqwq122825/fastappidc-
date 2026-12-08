@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
 using Node.Contracts;
 using Node.Engine;
 using Node.Engine.Verification;
@@ -26,12 +25,6 @@ var slow=new Slow();using(var ws=new DataFileWorkspace(Path.Combine(root,"slow")
  var mid=ws.Get("self",j.Id);slow.Release.TrySetResult();await Until(()=>ws.Get("self",j.Id).State!="Running");var final=ws.Get("self",j.Id);var row=ws.Page("self",j.Id,"all",1,20).Rows.Single(x=>x.LineNumber==1);
  Print(new{test="one_active_local_stage_within_its_own_budget",rowDeadlineSeconds=1,stageBudgetSeconds=10,stageHeldMs=slow.HeldMs,mid.RowsCommitted,mid.RowsRecovered,activeAtSnapshot=mid.ActiveStages,workerReturned=slow.Returned,final.State,finalRow=row.Status,code=row.BusinessCode});
 }
-var held=new Slow();using(var ws=new DataFileWorkspace(Path.Combine(root,"lock"),accountVerifier:held)){
- var src=ws.StartLocal("self",Input("lock",1),true);var j=ws.StartSimulation("self",src.Id,new(){Concurrency=1,DelayMs=1,ValidateRowFormat=false,ProxyTimeoutSeconds=15});await held.Entered.Task.WaitAsync(TimeSpan.FromSeconds(8));
- using var conn=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=ws.HistoryDatabasePath,Pooling=false}.ToString());conn.Open();using var tx=conn.BeginTransaction();
- var pause=Task.Run(()=>ws.Pause("self",j.Id,true));await Task.Delay(400);var get=Task.Run(()=>ws.Get("self",j.Id));await Task.Delay(200);bool got=get.IsCompletedSuccessfully,paused=pause.IsCompletedSuccessfully;tx.Rollback();await pause;await get;ws.Pause("self",j.Id,false);held.Release.TrySetResult();await Until(()=>ws.Get("self",j.Id).State!="Running");Print(new{test="history_sqlite_writer_held",pauseReturnedBeforeRelease=paused,getReturnedBeforeRelease=got,final=ws.Get("self",j.Id).State});
-}
-
 var clock=new Manual();var pool=new ExpiringProxyPool(1,60,clock);pool.Merge([new LiveProxyEntry("fixture",1)],pool.Timestamp);using var old=await pool.AcquireAsync();
 clock.Advance(50);var view=pool.Snapshot();Print(new{test="soft_cutoff_view",view.State,view.Available,view.Usable,heldValid=old.Valid,heldAllowsNew=old.CanStartAccount});
 var c=new Manual();var p=new ExpiringProxyPool(1,60,c);p.Merge([new LiveProxyEntry("withdrawn-fixture",1)],p.Timestamp);using var retained=await p.AcquireAsync();
@@ -43,9 +36,8 @@ void Check(bool ok,string name){if(!ok)throw new Exception("Policy regression: "
 var stopCase=Case("user_stop_during_persistent_preparation");Check(stopCase.GetProperty("State").GetString()=="Cancelled"&&!stopCase.GetProperty("IsBusy").GetBoolean()&&stopCase.GetProperty("RowsCommitted").GetInt64()==0&&stopCase.GetProperty("callsAtStop").GetInt32()==stopCase.GetProperty("callsAfter").GetInt32(),"pre-admission stop");
 var header=Case("claimed_header_in_progress_no_external_io");Check(header.GetProperty("RowsRecovered").GetInt64()==0&&header.GetProperty("RowsCommitted").GetInt64()==0,"headers must be ready before claim");
 var active=Case("one_active_local_stage_within_its_own_budget");Check(active.GetProperty("RowsRecovered").GetInt64()==0&&active.GetProperty("finalRow").GetString()=="PasswordCorrect","in-budget result must survive");
-var locks=Case("history_sqlite_writer_held");Check(locks.GetProperty("pauseReturnedBeforeRelease").GetBoolean()&&locks.GetProperty("getReturnedBeforeRelease").GetBoolean(),"history lock responsiveness");
 Check(view.State!="Ready"&&view.Usable==0&&!old.CanStartAccount&&old.Valid,"soft cutoff view");Check(!issued&&pv.Evicted==1,"deleted reference cannot reinsert itself after cooldown");
-Console.WriteLine("PASS RuntimePolicy 6/6; externalRequests=0");
+Console.WriteLine("PASS RuntimePolicy 5/5; externalRequests=0");
 
 sealed class Down:IAppleHeadersSource{public int Calls;public Task<ApplePublicHeaders> GetAsync(RegisteredDevice? d,CancellationToken ct){ct.ThrowIfCancellationRequested();Interlocked.Increment(ref Calls);throw new IOException("offline fixture");}}
 sealed class Slow:IAccountVerifier{

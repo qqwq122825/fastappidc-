@@ -25,7 +25,7 @@ internal sealed partial class LauncherForm
         }
         catch(Exception e)when(e is ArgumentException or IOException or NotSupportedException or System.Runtime.InteropServices.ExternalException){error="无法读取拖入的文件路径。";return false;}
     }
-    private bool FileInputAvailable=>!clearingData&&!registeringFile&&!fileStarting&&!fileExporting&&!string.IsNullOrEmpty(baseUrl)&&currentDataFile?.State!="Running";
+    private bool FileInputAvailable=>!closingUiActive&&!clearingData&&!registeringFile&&!fileStarting&&!fileExporting&&!string.IsNullOrEmpty(baseUrl)&&currentDataFile?.State!="Running";
     private void FileInputError(string error)
     {
         fileInputFailed=true;fileSelectionEpoch++;fileOpenProgress.Visible=false;dataFileInfo.ForeColor=Color.Firebrick;dataFileInfo.Text=error;UpdateButtons();

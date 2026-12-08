@@ -27,13 +27,18 @@ internal static class PreviewTests
      Check(lab.Preview("self",id,"all","person1205@example.test").Rows.Count==1,"old SQL tasks lazily gain index");
      var jobs=(System.Collections.IDictionary)typeof(DataFileWorkspace).GetField("jobs",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(lab)!;foreach(var job in jobs.Values){var cache=job!.GetType().GetField("LiveResults")!.GetValue(job)!;var count=(int)cache.GetType().GetProperty("Count")!.GetValue(cache)!;Check(count==0,"terminal task releases live display cache");}
      var after=SHA256.HashData(await File.ReadAllBytesAsync(source));Check(hash.SequenceEqual(after),"source unchanged");
-    }
     File.Delete(source);
-    using(var reopened=new DataFileWorkspace(data))
-    {
-     Check(reopened.Preview("self",id,"all","person1205@example.test").Rows.Single().Password=="MockOnly1205","search without source TXT");
-     var export=reopened.StartExport("self",id,"all","accountPassword");var end=DateTime.UtcNow.AddSeconds(10);while(export.State=="Running"){Check(DateTime.UtcNow<end,"export bounded");await Task.Delay(10);export=reopened.GetExport("self",export.Id);}Check(export.State=="Completed"&&export.RowsWritten==1205,"export not capped100");
-    }
+    // v30: the running process still reads and exports without the source file;
+    // a new process must not reopen the task at all.
+    Check(lab.Preview("self",id,"all","person1205@example.test").Rows.Single().Password=="MockOnly1205","search without source TXT");
+     var export=lab.StartExport("self",id,"all","accountPassword");var exportEnd=DateTime.UtcNow.AddSeconds(10);while(export.State=="Running"){Check(DateTime.UtcNow<exportEnd,"export bounded");await Task.Delay(10);export=lab.GetExport("self",export.Id);}Check(export.State=="Completed"&&export.RowsWritten==1205,"export not capped100");
+   }
+   using(var reopened=new DataFileWorkspace(data))
+   {
+    var blocked=false;try{reopened.Preview("self",id,"all","person1205@example.test");}catch(InvalidOperationException error){blocked=error.Message.Contains("任务不存在");}
+    Check(blocked,"restart does not reopen the task");
+    Check(TaskDatabaseInspector.List(data).Single(x=>x.Id==id).DatabaseRows==1205,"database keeps every row for command-line export");
+   }
    }
    finally{Directory.Delete(dir,true);}
   });

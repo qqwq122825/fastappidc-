@@ -19,11 +19,13 @@ public static class AppleVerdict
     public const string TransientRetryCode = "EC:-332000";
     public const long RequestNotCompletedRetryEc = -22404;
     public const string RequestNotCompletedRetryCode = "EC:-22404";
+    public const long CannotProcessRetryEc = -1;
+    public const string CannotProcessRetryCode = "EC:-1";
     public const long CannotCompleteRetryEc = -22405;
     public const string CannotCompleteRetryCode = "EC:-22405";
 
     public static bool IsRetryCode(string? code)
-        => code is TryAgainCode or TransientRetryCode or CannotCompleteRetryCode or RequestNotCompletedRetryCode or ActionUnavailableCode;
+        => code is TryAgainCode or TransientRetryCode or CannotCompleteRetryCode or RequestNotCompletedRetryCode or ActionUnavailableCode or CannotProcessRetryCode;
 
     public static (AccountOutcome Outcome, string Code, string Detail) Classify(long? ec, string? message)
     {
@@ -54,6 +56,10 @@ public static class AppleVerdict
             em.Contains("has been locked", StringComparison.Ordinal) || em.Contains("has been disabled", StringComparison.Ordinal) ||
             em.Contains("accountdisabled", StringComparison.Ordinal))
             return (AccountOutcome.Locked, Code(ec), Text(message));
+        // Keep explicit account verdicts above. A generic EC:-1 means the
+        // request was not processed, not a password/account conclusion.
+        if (ec == CannotProcessRetryEc)
+            return (AccountOutcome.Timeout, CannotProcessRetryCode, "Apple 暂时无法处理请求（EC:-1），按当前重试配置重新验证。");
         return (AccountOutcome.Other, Code(ec), $"ec={ec} {Text(message)}".Trim());
     }
 

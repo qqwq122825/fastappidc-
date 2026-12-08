@@ -95,7 +95,7 @@ internal sealed partial class LauncherForm
     }
     private async Task StartDataSimulationAsync()
     {
-        if (viewingHistory || clearingData || fileInputFailed || fileStarting || registeringFile || fileExporting || currentDataFile is null || currentDataFile.State == "Running" || string.IsNullOrEmpty(baseUrl)) return;
+        if (clearingData || fileInputFailed || fileStarting || registeringFile || fileExporting || currentDataFile is null || currentDataFile.State == "Running" || string.IsNullOrEmpty(baseUrl)) return;
         using var startStop=new CancellationTokenSource();fileStartCancellation=startStop;
         fileStarting = true;RunLog.Info("task","start-click",$"fileId={currentDataFile.Id} startRow={(long)startRow.Value} concurrency={(int)mockConcurrency.Value}");UpdateButtons();
         try
@@ -122,7 +122,7 @@ internal sealed partial class LauncherForm
     private async Task RegisterLocalDataFileAsync(string path)
     {
         if(!FileInputAvailable){FileInputError("服务未就绪或任务正在运行，请稍后选择文件。");return;}
-        registeringFile = true;fileSelectionEpoch++;fileInputFailed=false;viewingHistory=false;historyContext.Text="当前任务 · "+Path.GetFileName(path);RunLog.Info("file","open",$"name={Path.GetFileName(path)} bytes={(File.Exists(path)?new FileInfo(path).Length:0)}");UpdateButtons(); openDataFile.Enabled = false;dataFileInfo.ForeColor=Color.SlateGray; dataFileInfo.Text = $"正在识别编码：{Path.GetFileName(path)}";fileOpenProgress.Visible=true;fileOpenProgress.Style=ProgressBarStyle.Marquee;fileOpenProgress.MarqueeAnimationSpeed=25;
+        registeringFile = true;fileSelectionEpoch++;fileInputFailed=false;currentTaskLabel.Text="当前任务 · "+Path.GetFileName(path);RunLog.Info("file","open",$"name={Path.GetFileName(path)} bytes={(File.Exists(path)?new FileInfo(path).Length:0)}");UpdateButtons(); openDataFile.Enabled = false;dataFileInfo.ForeColor=Color.SlateGray; dataFileInfo.Text = $"正在识别编码：{Path.GetFileName(path)}";fileOpenProgress.Visible=true;fileOpenProgress.Style=ProgressBarStyle.Marquee;fileOpenProgress.MarqueeAnimationSpeed=25;
         try
         {
             var opening=await ApiAsync<LocalFileOpenView>("/local-file-open",HttpMethod.Post,new LocalDataFileRequest{Path=path,PrepareOnly=true})??throw new IOException("后台未返回文件打开任务。");
@@ -168,7 +168,7 @@ internal sealed partial class LauncherForm
             if(!fileStarting&&!fileExporting)operationResult.Text=view.State=="Running"&&view.ValidationStarted&&!view.Paused&&!view.Stopping
                 ?"验证中；瞬时代理/公共头异常由当前 Worker 自动重试，不会终止任务。"
                 :FilePhaseText(view);
-            fileSimulate.Enabled = !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && view.State != "Running";
+            fileSimulate.Enabled = !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && view.State != "Running";
             cancelBatch.Enabled = activeExportId.Length > 0 || fileStarting || (!fileExporting && view.State == "Running"); fileExport.Enabled = !fileInputFailed && !fileExporting && view.State != "Running" && view.RowsCommitted > 0;
             var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)]; var stamp = $"{view.Id}/{view.State}/{view.RowsCommitted}/{view.RowsFinished}/{dataPage}/{category}/{resultQuery}";
             if (stamp != fileRowsStamp)

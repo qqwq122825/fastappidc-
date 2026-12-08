@@ -34,6 +34,8 @@ internal sealed partial class LauncherForm : Form
     private readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web);
     private readonly HttpClient http = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(150) };
     private Process? child;
+    private BackendProcessLifetime? backendLifetime;
+    private BackendShutdownSettings shutdownSettings=new();
     private string adminKey = "", baseUrl = "", lastRunId = "", lastStatusStamp = "";
     private bool busy, saving, testPending, localNetworkBusy, allowClose, activityPolling;private int activityFailures;
     private bool contractPreview;
@@ -47,7 +49,7 @@ internal sealed partial class LauncherForm : Form
     public LauncherForm()
     {
         BuildDashboardLayout();
-        try{externalPort=new ProxyApiSettingsStore().Load("self").ListenPort;}catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or JsonException or ArgumentException){settingsResult.Text="无法读取全局配置，请检查 C:\\NodeController 权限或配置文件。";}
+        try{var store=new ProxyApiSettingsStore();externalPort=store.Load("self").ListenPort;shutdownSettings=new BackendShutdownSettingsStore(store.DirectoryPath).Load();}catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or JsonException or ArgumentException){settingsResult.Text="无法读取全局配置，请检查 C:\\NodeController 权限或配置文件。";}
         mockConcurrency.ValueChanged+=(_,_)=>{if(lastDevicePool is not null)ShowDevicePool(lastDevicePool);};
         settingsButton.Click += async (_, _) => await ShowSettingsAsync();
         updateButton.Click += async (_, _) => await CheckForUpdatesAsync(true);
@@ -56,7 +58,7 @@ internal sealed partial class LauncherForm : Form
         testButton.Click += async (_, _) => await StartDataSimulationAsync();
         activityTimer.Tick += async (_, _) => { Interlocked.Exchange(ref uiHeartbeat,Stopwatch.GetTimestamp()); await PollActivityAsync(); await PollDataFileAsync(); };
         activityTimer.Start(); Shown += async (_, _) => { if(!contractPreview){await StartAsync(false);_ = CheckForUpdatesAsync(false);} };
-        FormClosing += OnFormClosing; FormClosed += (_, _) => { stallCaptureStop.Cancel(); activityTimer.Dispose(); http.Dispose(); };
+        FormClosing += OnFormClosing; FormClosed += (_, _) => { EndClosingUi(false);backendLifetime?.Dispose(); stallCaptureStop.Cancel(); activityTimer.Dispose(); http.Dispose(); };
         UpdateButtons();
     }
 
@@ -67,7 +69,7 @@ internal sealed partial class LauncherForm : Form
 
     private void UpdateButtons()
     {
-        if (IsDisposed || Disposing) return;
+        if (IsDisposed || Disposing || closingUiActive) return;
         var running = child is { HasExited: false };
         var networkBusy = testPending || localNetworkBusy || lastActivity?.NetworkBusy == true;
         settingsButton.Enabled = !busy && !saving && !testPending && !updateBusy;
@@ -75,11 +77,11 @@ internal sealed partial class LauncherForm : Form
         openConsole.Enabled = running && !busy;
         saveButton.Enabled = running && !busy && !saving && !fileStarting && !connectivityBusy && !updateBusy;saveTaskConfiguration.Enabled=saveButton.Enabled;
         proxyConnectivity.Enabled=running&&!busy&&!connectivityBusy&&!fileStarting&&currentDataFile?.State!="Running";
-        testButton.Enabled = running && !busy && !saving && !connectivityBusy && !updateBusy && !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && currentDataFile is { State: not "Running" };
+        testButton.Enabled = running && !busy && !saving && !connectivityBusy && !updateBusy && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && currentDataFile is { State: not "Running" };
         sourceUrl.Enabled = concurrency.Enabled = !busy && !saving && !networkBusy;
         retryCount.Enabled = timeoutSeconds.Enabled = !busy && !saving && !networkBusy;
-        debugMode.Enabled=historyList.Enabled=!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&currentDataFile?.State!="Running";
-        historyButton.Enabled=running&&!clearingData;pauseTask.Enabled=running&&!fileStarting&&!viewingHistory&&currentDataFile is {State:"Running",Stopping:false};pauseTask.Text=currentDataFile?.Paused==true?"继续":"暂停";
+        debugMode.Enabled=!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&currentDataFile?.State!="Running";
+        pauseTask.Enabled=running&&!fileStarting&&currentDataFile is {State:"Running",Stopping:false};pauseTask.Text=currentDataFile?.Paused==true?"继续":"暂停";
         clearDataButton.Enabled=running&&!clearingData&&!registeringFile&&!fileExporting&&!fileStarting&&!busy&&currentDataFile?.State!="Running";
         if(clearingData)openDataFile.Enabled=false;else openDataFile.Enabled=running&&!updateBusy&&!registeringFile&&currentDataFile?.State!="Running";
         cancelBatch.Text=fileStarting?"取消启动":currentDataFile?.Stopping==true?"停止中":"终止任务";cancelBatch.Enabled = running && !busy && (dataResultsView ? activeExportId.Length > 0 || fileStarting || (!fileExporting && currentDataFile is {State:"Running",Stopping:false}) : !testPending && localNetworkBusy);
@@ -251,13 +253,22 @@ internal sealed partial class LauncherForm : Form
         using var dialog = new Form
         {
             Text = "设置", StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
-            MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(470, 500), Font = Font, AutoScaleMode = AutoScaleMode.Dpi
+            MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(500, 630), Font = Font, AutoScaleMode = AutoScaleMode.Dpi
         };
-        var content = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 7 };
+        var content = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 9 };
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125)); content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var enableHttp = new CheckBox { Text = "允许外部 HTTP 访问", Checked = externalEnabled, AutoSize = true };
         var port = new NumericUpDown { Minimum = 1024, Maximum = 65535, Value = externalPort, Width = 120 };
         var password = new TextBox { Text = accessPassword, UseSystemPasswordChar = true, Dock = DockStyle.Fill };
+        var forceKill=new CheckBox{Text="关闭超时自动强杀后台",Checked=shutdownSettings.ForceKillOnClose,AutoSize=true};
+        var exitWait=new NumericUpDown{Minimum=1,Maximum=60,Value=shutdownSettings.GraceWaitSeconds,Width=120};
+        bool SaveExitSettings()
+        {
+            var value=new BackendShutdownSettings{ForceKillOnClose=forceKill.Checked,GraceWaitSeconds=(int)exitWait.Value};
+            try{new BackendShutdownSettingsStore(new ProxyApiSettingsStore().DirectoryPath).Save(value);shutdownSettings=value;return true;}
+            catch(Exception error)when(error is IOException or UnauthorizedAccessException or ArgumentException)
+            {MessageBox.Show(this,"退出设置未保存："+error.GetType().Name,"保存失败",MessageBoxButtons.OK,MessageBoxIcon.Warning);return false;}
+        }
         void Field(int row, string text, Control control)
         {
             content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -266,12 +277,13 @@ internal sealed partial class LauncherForm : Form
         }
         content.Controls.Add(enableHttp, 0, 0); content.SetColumnSpan(enableHttp, 2); content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Field(1, "服务端口（内外共用）", port); Field(2, "访问密码", password);
+        Field(3,"关闭行为",forceKill);Field(4,"关闭总等待（秒）",exitWait);
         var note = new Label
         {
             AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray, Margin = new Padding(0, 18, 0, 0),
-            Text = "本地和外部共用上述端口；关闭外部仅监听127.0.0.1。外部 HTTP 不加密，仅适合可信网络；本程序不会开放防火墙。应用将显式重启服务，终止当前任务。"
+            Text = "本地和外部共用上述端口；关闭外部仅监听127.0.0.1。外部 HTTP 不加密，仅适合可信网络；本程序不会开放防火墙。应用将显式重启服务，终止当前任务。\n退出设置可单独保存，不重启服务。先正常停止，超时才强杀本窗口启动的后台；强杀可能丢失未提交结果。关闭强杀时，后台未退出则保留窗口。UI进程异常消失时，后台另有固定5秒的独立自回收，不受此开关影响。"
         };
-        content.Controls.Add(note, 0, 3); content.SetColumnSpan(note, 2); content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        content.Controls.Add(note, 0, 5); content.SetColumnSpan(note, 2); content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var footer = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 20, 0, 0) };
         var apply = new Button { Text = "应用并重启服务", AutoSize = true };
         var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
@@ -282,8 +294,10 @@ internal sealed partial class LauncherForm : Form
             { MessageBox.Show(dialog, "请设置访问密码。", "缺少访问密码"); return; }
             dialog.DialogResult = DialogResult.OK; dialog.Close();
         };
-        footer.Controls.Add(apply); footer.Controls.Add(cancel); footer.Controls.Add(stop);
-        content.Controls.Add(footer, 0, 4); content.SetColumnSpan(footer, 2); dialog.Controls.Add(content); dialog.CancelButton = cancel;
+        var saveExit=new Button{Text="保存退出设置",AutoSize=true};
+        saveExit.Click+=(_,_)=>{if(SaveExitSettings()){settingsResult.Text="退出设置已保存，立即生效；未重启服务。";dialog.DialogResult=DialogResult.Ignore;dialog.Close();}};
+        footer.WrapContents=true;footer.Controls.Add(apply);footer.Controls.Add(saveExit);footer.Controls.Add(cancel);footer.Controls.Add(stop);
+        content.Controls.Add(footer, 0, 6); content.SetColumnSpan(footer, 2); dialog.Controls.Add(content); dialog.CancelButton = cancel;
         enableHttp.CheckedChanged += (_, _) => { password.Enabled = enableHttp.Checked;port.Enabled=true; };
         password.Enabled = enableHttp.Checked;port.Enabled=true;
         var choice = dialog.ShowDialog(this);
@@ -294,6 +308,7 @@ internal sealed partial class LauncherForm : Form
         }
         if (choice != DialogResult.OK) return;
         if (child is { HasExited: false } && MessageBox.Show(this, "应用设置将停止并重启当前服务，正在执行的任务也会终止。确定继续？", "应用并重启", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        if(!SaveExitSettings())return;
         var pending = CurrentSettings() with { ProxyKind = ProxyKind.Socks5,ListenPort=(int)port.Value };
         externalEnabled = enableHttp.Checked; externalPort = (int)port.Value; accessPassword = password.Text;
         proxyProtocol = pending.ProxyKind;
@@ -333,7 +348,11 @@ internal sealed partial class LauncherForm : Form
                 info.Environment["NODE_REMOTE_USERS"] = JsonSerializer.Serialize(new Dictionary<string, string> { ["self"] = accessPassword });
             }
             else info.Environment.Remove("NODE_REMOTE_USERS");
+            info.Environment["NODE_LAUNCHER_PID"]=Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            using(var launcher=Process.GetCurrentProcess())info.Environment["NODE_LAUNCHER_START_TICKS"]=launcher.StartTime.ToUniversalTime().Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            info.Environment["NODE_LAUNCHER_EXIT_WAIT_SECONDS"]="5"; // orphan cleanup is always bounded, independent of the UI close policy
             child = Process.Start(info) ?? throw new InvalidOperationException("无法启动 C# 后端。");
+            backendLifetime=BackendProcessLifetime.Attach(child);
             var errorRead = child.StandardError.ReadToEndAsync();
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             while (true)
@@ -369,33 +388,31 @@ internal sealed partial class LauncherForm : Form
 
     private async Task StopCoreAsync()
     {
-        testCancellation?.Cancel(); var process = child; if (process is null) return;
+        testCancellation?.Cancel();fileStartCancellation?.Cancel();var process=child;if(process is null)return;
+        BackendStopResult stopped;
         try
         {
-            if (!process.HasExited && !string.IsNullOrEmpty(baseUrl))
+            stopped=await BackendShutdown.StopAsync(process,string.IsNullOrEmpty(baseUrl)?null:async token=>
             {
-                using var request = new HttpRequestMessage(HttpMethod.Post, baseUrl.TrimEnd('/') + "/shutdown");
-                request.Headers.Add("X-Node-Token", adminKey); using var response = await http.SendAsync(request);
-            }
-            if (!process.HasExited)
-            {
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)); await process.WaitForExitAsync(deadline.Token);
-            }
+                using var request=new HttpRequestMessage(HttpMethod.Post,baseUrl.TrimEnd('/')+"/shutdown");
+                request.Headers.Add("X-Node-Token",adminKey);
+                using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token);
+                response.EnsureSuccessStatusCode();
+            },shutdownSettings.ForceKillOnClose,shutdownSettings.GraceWaitSeconds);
         }
-        catch
+        catch(Exception error)
         {
-            // Only the exact backend process started by this launcher is owned here.
-            if (!process.HasExited) { process.Kill(); await process.WaitForExitAsync(); }
+            // Never forget a live process or allow the window to disappear merely
+            // because shutdown/kill failed. The caller can show the error and retry.
+            RunLog.Error("service","stop-unconfirmed",error,$"pid={process.Id}");throw;
         }
-        finally
-        {
-            RunLog.Info("service","stopped",$"pid={process.Id}");
-            process.Dispose(); child = null; baseUrl = ""; adminKey = "";categoryPreviewCache.Clear();previewCacheTask="";
-            lastDevicePool=null;lastDevicePoolAt=0;devicePoolStatus.Text="当前设备池：等待服务启动。";
-            nodeRows.Clear(); grid.Rows.Clear(); lastRunId = lastStatusStamp = "";
-            localNetworkBusy = testPending = false; lastActivity = null;activityFailures=0;
-            tableTitle.Text = "结果"; activity.Text = "服务已停止";
-        }
+        RunLog.Info("service","stopped",$"pid={process.Id} forced={stopped.Forced}");
+        backendLifetime?.Dispose();backendLifetime=null;
+        process.Dispose();child=null;baseUrl="";adminKey="";categoryPreviewCache.Clear();previewCacheTask="";
+        lastDevicePool=null;lastDevicePoolAt=0;devicePoolStatus.Text="当前设备池：等待服务启动。";
+        nodeRows.Clear();grid.Rows.Clear();lastRunId=lastStatusStamp="";
+        localNetworkBusy=testPending=false;lastActivity=null;activityFailures=0;
+        tableTitle.Text="结果";activity.Text="服务已停止";
     }
 
     private async Task StopAsync()
@@ -409,12 +426,20 @@ internal sealed partial class LauncherForm : Form
     private async void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
         if (allowClose) return;
+        if(closingUiActive){e.Cancel=true;return;}
         if (busy || saving || updateBusy) { e.Cancel = true; return; }
         if (child is { HasExited: false })
         {
             e.Cancel = true;
-            if (MessageBox.Show(this, "退出将停止服务和正在运行的任务，确定退出？", "停止服务并退出", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-            await StopAsync(); allowClose = true; Close();
+            if (MessageBox.Show(this, shutdownSettings.ForceKillOnClose?$"退出将停止服务和正在运行的任务。\n总共等待 {shutdownSettings.GraceWaitSeconds} 秒；超时将强杀本窗口启动的后台，尚未提交的结果可能丢失。确定退出？":"退出将停止服务和正在运行的任务。\n超时强杀已关闭；后台未退出时会保留窗口。确定退出？", "停止服务并退出", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            BeginClosingUi();
+            await Task.Yield(); // Let the overlay paint before shutdown work starts.
+            try{await StopAsync();if(child is {HasExited:false})throw new InvalidOperationException("后台退出未确认。");allowClose=true;Close();}
+            catch(Exception error)
+            {
+                EndClosingUi();status.Text="后台退出未确认，窗口已保留。";activityTimer.Start();
+                MessageBox.Show(this,DisplayText(error.Message),"未能完成退出",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            }
         }
         else allowClose = true;
     }

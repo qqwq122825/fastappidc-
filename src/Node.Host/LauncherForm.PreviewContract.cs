@@ -26,9 +26,8 @@ internal sealed partial class LauncherForm
    if(!countLabels.SequenceEqual(new[]{"42.77万+","42.74万","326+","695.2","36.05万","6.68万"}))throw new InvalidOperationException("Native dashboard count units failed: "+string.Join(",",countLabels));
    if(allCache!=100||rareCache!=9||allAgain!=100||categoryPreviewCache.Values.Any(p=>p.Rows.Count>100))throw new InvalidOperationException("Native independent category caches failed.");
    EnsurePreviewCacheTask("different-task");if(categoryPreviewCache.Values.Any(p=>p.Rows.Count!=0))throw new InvalidOperationException("Native old task caches retained.");
-   using var history=new HistoryResultsForm(this);var historyRows=history.BoundedPreviewContract(view);
-   if(first!=100||query!=17||reset!=100||historyRows!=100)throw new InvalidOperationException("Preview UI row bounds failed.");
-   return new{categoryCachesIndependent=true,allCache,rareCache,allAgain,countLabels,firstRows=first,queryRows=query,resetRows=reset,historyRows,previewRequests=calls.Count(x=>x.Contains("preview=true")),noPager=!filePrevious.Visible&&!fileNext.Visible};
+   if(first!=100||query!=17||reset!=100)throw new InvalidOperationException("Preview UI row bounds failed.");
+   return new{categoryCachesIndependent=true,allCache,rareCache,allAgain,countLabels,firstRows=first,queryRows=query,resetRows=reset,previewRequests=calls.Count(x=>x.Contains("preview=true")),noPager=!filePrevious.Visible&&!fileNext.Visible};
   }
   finally{contractApi=null;baseUrl="";}
  }

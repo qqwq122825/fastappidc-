@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Reflection;
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Node.Contracts;
@@ -17,33 +16,17 @@ const bool fixedBuild=true;
 const bool fixedBuild=false;
 #endif
 var results=new List<object>();
-await SaveContention();await HttpGate();await CallbackContention();await LoggingMutex();await DevicePermits();await ProxyWait();await ImportPermits();
+await HttpGate();await CallbackContention();await LoggingMutex();await DevicePermits();await ProxyWait();await ImportPermits();
 #if LOCK_FIX
-await CheckpointOrder();await KeyedLifetimes();await SuccessIndexRace();await DurablePrefix();await TerminalAdmission();await DownloadMaintenance();
+// v30: history.sqlite and its single SQLite writer are gone, so the two former
+// "hold a history-DB transaction" cases (checkpoint_save_under_workspace_lock and
+// terminal_ack_admission_and_preview_atomicity) no longer have the object they were
+// measuring. They are removed instead of being re-pointed at a locking primitive the
+// process no longer uses.
+await CheckpointOrder();await KeyedLifetimes();await SuccessIndexRace();await DurablePrefix();await DownloadMaintenance();
 #endif
 var text=JsonSerializer.Serialize(new{label=args[1],fixedBuild,cases=results,allPassed=true,externalRequests=0},new JsonSerializerOptions{WriteIndented=true});File.WriteAllText(args[0],text);Console.WriteLine(text);
 
-async Task SaveContention()
-{
- var dir=NewDir();var input=Path.Combine(dir,"rows.txt");File.WriteAllText(input,"fixture----MockOnly\n");var verifier=new HeldVerifier();
- using var lab=new DataFileWorkspace(Path.Combine(dir,"data"),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ValidateRowFormat=false});
- await verifier.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
- using var blocker=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=lab.HistoryDatabasePath,Pooling=false}.ToString());blocker.Open();using var transaction=blocker.BeginTransaction();
- var pause=Dedicated(()=>lab.Pause("self",job.Id,true));
- try
- {
-  await Until(()=>{try{using var d=JsonDocument.Parse(File.ReadAllText(Path.Combine(dir,"data",job.ResultDirectory,"job.json")));return d.RootElement.GetProperty("view").GetProperty("paused").GetBoolean();}catch(IOException){return false;}catch(JsonException){return false;}});
-  Check(pause.IsCompleted==fixedBuild,"pause response must not wait on SQLite in fixed build");
-  var get=Dedicated(()=>lab.Get("self",job.Id));await Task.Delay(180);var blocked=!get.IsCompleted;var pauseReturnedBeforeDatabaseReleased=pause.IsCompleted;
-  var method=typeof(DataFileWorkspace).GetMethod("CaptureStallSnapshot");var snapshot=method?.Invoke(lab,["self",job.Id]);var status=snapshot?.GetType().GetProperty("Availability")?.GetValue(snapshot)?.ToString()??"Unavailable";
-  Check(blocked!=fixedBuild,"workspace Get still blocked behind checkpoint writer");
-  transaction.Rollback();await pause.WaitAsync(TimeSpan.FromSeconds(4));await get.WaitAsync(TimeSpan.FromSeconds(4));
-  results.Add(new{check="checkpoint_save_under_workspace_lock",sqliteWriterHeld=true,taskGetBlocked=blocked,pauseReturnedBeforeDatabaseReleased,diagnostics=status,classification=fixedBuild?"state available while persistence waits":"confirmed baseline contention"});
- }
- finally{try{transaction.Rollback();}catch(InvalidOperationException){}verifier.Release.TrySetResult();}
- if(lab.Get("self",job.Id).State=="Running")lab.Pause("self",job.Id,false);
- await Until(()=>lab.Get("self",job.Id).State!="Running");Check(lab.Get("self",job.Id).RowsCommitted==1,"fixture result not preserved");
-}
 async Task HttpGate()
 {
  var dir=NewDir();var input=Path.Combine(dir,"rows.txt");File.WriteAllText(input,"fixture----MockOnly\n");using var lab=new DataFileWorkspace(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",input,true);
@@ -166,29 +149,11 @@ async Task DurablePrefix()
   var view=document.RootElement.GetProperty("view");Check(view.GetProperty("rowsCommitted").GetInt64()==0&&view.GetProperty("counts").EnumerateObject().Sum(x=>x.Value.GetInt64())==0,"checkpoint persisted live counts beyond durable prefix");
  }
  Check(lab.Get("self",job.Id).Counts.Values.Sum()==3,"live returned counts were changed");
- using(var reopened=new DataFileWorkspace(Path.Combine(dir,"data")))Check(reopened.Get("self",job.Id).State=="Interrupted","bounded checkpoint could not reopen");
+ // v30: job.json is written but never read back, so a second process instance must
+ // report the left-behind task directory as absent instead of resuming it.
+ var resurrected=false;using(var reopened=new DataFileWorkspace(Path.Combine(dir,"data"))){try{reopened.Get("self",job.Id);resurrected=true;}catch(InvalidOperationException){}Check(!resurrected&&reopened.Current("self")==null,"v30 resurrected a task from the on-disk manifest");}
  verifier.Release.TrySetResult();lab.Pause("self",job.Id,false);await Until(()=>lab.Get("self",job.Id).State!="Running");Check(lab.Get("self",job.Id).RowsCommitted==4&&lab.Get("self",job.Id).Counts["PasswordCorrect"]==4,"business outcomes changed while draining checkpoint");
- results.Add(new{check="checkpoint_durable_prefix_and_reopen",passed=true,liveReturnedBeforeFirstRow=3,durablePrefixBeforeFirstRow=0,finalRows=4});
-}
-async Task TerminalAdmission()
-{
- var dir=NewDir();var input=Path.Combine(dir,"rows.txt");File.WriteAllLines(input,Enumerable.Range(1,4).Select(i=>"fixture"+i+"----mock"));var verifier=new FirstHeldVerifier();using var lab=new DataFileWorkspace(Path.Combine(dir,"data"),accountVerifier:verifier);
- var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false});await Until(()=>lab.Get("self",job.Id).RowsFinished==3&&lab.Get("self",job.Id).CurrentRowsPerSecond>0);var heldRate=lab.Get("self",job.Id).CurrentRowsPerSecond;
- using var connection=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=lab.HistoryDatabasePath,Pooling=false}.ToString());connection.Open();using var transaction=connection.BeginTransaction();
- try
- {
-  verifier.Release.TrySetResult();var path=Path.Combine(dir,"data",job.ResultDirectory,"job.json");
-  await Until(()=>{try{using var document=JsonDocument.Parse(File.ReadAllText(path));return document.RootElement.GetProperty("view").GetProperty("state").GetString()=="Completed";}catch(IOException){return false;}catch(JsonException){return false;}});
-  Check(lab.Get("self",job.Id).State=="Running"&&lab.IsBusy,"terminal became visible before its durable acknowledgement/admission release");
-  Check(lab.Get("self",job.Id).CurrentRowsPerSecond==heldRate,"finalizing changed current speed without a new sample");
-  var live=lab.Page("self",job.Id,"all",1,100);Check(live.Rows.Count==4&&live.Rows.All(row=>row.Status=="PasswordCorrect"),"finalizing preview recursed or lost the returned cache");
-  Check(lab.Cancel("self",job.Id).State=="Running","cancel exposed a premature terminal state");
- }
- finally{transaction.Rollback();}
- await Until(()=>lab.Get("self",job.Id).State=="Completed");Check(!lab.IsBusy,"terminal is visible but next-task gate is still held");
- var second=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ValidateRowFormat=false});await Until(()=>lab.Get("self",second.Id).State=="Completed");
- Check(lab.Get("self",second.Id).RowsCommitted==4,"immediate next task failed");
- results.Add(new{check="terminal_ack_admission_and_preview_atomicity",passed=true,prematureTerminalPrevented=true,nextTaskStarted=true});
+ results.Add(new{check="checkpoint_durable_prefix_without_disk_resume",passed=true,liveReturnedBeforeFirstRow=3,durablePrefixBeforeFirstRow=0,finalRows=4,diskResumeRejected=true});
 }
 async Task DownloadMaintenance()
 {
@@ -214,11 +179,6 @@ static string NewDir(){var p=Path.Combine(Path.GetTempPath(),"lock-audit-"+Guid.
 static Task<T> Dedicated<T>(Func<T> f)=>Task.Factory.StartNew(f,CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
 static void Check(bool condition,string message){if(!condition)throw new Exception(message);}
 static async Task Until(Func<bool> condition){var timer=Stopwatch.StartNew();while(!condition()){if(timer.ElapsedMilliseconds>6000)throw new Exception("fixture deadline");await Task.Delay(10);}}
-sealed class HeldVerifier:IAccountVerifier
-{
- public TaskCompletionSource Entered=new(TaskCreationOptions.RunContinuationsAsynchronously),Release=new(TaskCreationOptions.RunContinuationsAsynchronously);
- public async Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token){Entered.TrySetResult();await Release.Task.WaitAsync(token);return new(AccountOutcome.PasswordCorrect);}
-}
 sealed class FailingRegistrar:IDeviceRegistrar
 {
  private int attempts;

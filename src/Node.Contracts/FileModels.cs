@@ -287,28 +287,6 @@ public sealed record FileSimulationRequest
     public int Seed { get; init; } = 20261201;
 }
 
-public sealed record TaskHistoryItem
-{
-    public string Id { get; init; }="";
-    public string Name { get; init; }="";
-    public string SourcePath { get; init; }="";
-    public string State { get; init; }="";
-    public string CreatedUtc { get; init; }="";
-    public string UpdatedUtc { get; init; }="";
-    public bool SourceAvailable { get; init; }
-    public bool DebugMode { get; init; }
-    public long RowsCommitted { get; init; }
-    public long TotalBytes { get; init; }
-    public DataFileView View { get; init; }=new();
-}
-public sealed record TaskHistoryPage
-{
-    public long Total { get; init; }
-    public int Offset { get; init; }
-    public int Limit { get; init; }
-    public List<TaskHistoryItem> Items { get; init; }=[];
-}
-
 public sealed record FileExportView
 {
     // RowsWritten counts processed rows; rejected credentials are retained in the ZIP report.

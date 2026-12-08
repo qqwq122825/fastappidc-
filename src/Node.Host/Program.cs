@@ -9,7 +9,14 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        var recoveryAt=Array.IndexOf(args,"--recovery-export-task");
+        // Install owner-loss protection BEFORE settings, recovery, networking or engine startup.
+        if(args.Contains("--serve",StringComparer.Ordinal))
+        {
+            try{BackendOwnerWatchdog.StartFromEnvironment();}
+            catch(Exception error)when(error is not (OutOfMemoryException or AccessViolationException))
+            {Console.Error.WriteLine("START_FAILED: "+error.GetType().Name+": launcher ownership unavailable");Environment.ExitCode=1;return;}
+        }
+        var recoveryAt=Array.IndexOf(args,"--recovery-export-task");if(recoveryAt<0)recoveryAt=Array.IndexOf(args,"--export-db");
         AppDomain.CurrentDomain.ProcessExit+=(_,_)=>RunLog.FlushAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
         RunLog.Initialize(recoveryAt>=0?"recovery-export":args.Contains("--serve",StringComparer.Ordinal)?"backend":"launcher");
         AppDomain.CurrentDomain.UnhandledException+=(_,e)=>RunLog.Error("runtime","unhandled",e.ExceptionObject as Exception??new Exception("non-exception"),$"terminating={e.IsTerminating}");
@@ -34,6 +41,13 @@ internal static class Program
                 RunLog.Error("recovery","export-failed",error);Environment.ExitCode=5;
             }
             return;
+        }
+        var listAt=Array.IndexOf(args,"--list-tasks");
+        if(listAt>=0)
+        {
+            // Command-line inventory: no window, no HTTP, no in-app history needed.
+            var data=listAt+1<args.Length&&!args[listAt+1].StartsWith("--",StringComparison.Ordinal)?Path.GetFullPath(args[listAt+1]):RecoveryBatch.DataRoot();
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(Node.Engine.TaskDatabaseInspector.List(data)));return;
         }
         if(args.Contains("--settings-contract",StringComparer.Ordinal))
         {Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(SettingsContract.Run()));return;}
@@ -60,10 +74,6 @@ internal static class Program
         if(args.Contains("--device-ui-contract",StringComparer.Ordinal))
         {
             using var form=new LauncherForm();Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(form.DeviceUiContract(args.Contains("--screenshot",StringComparer.Ordinal)?args[Array.IndexOf(args,"--screenshot")+1]:null)));return;
-        }
-        if(args.Contains("--history-ui-contract",StringComparer.Ordinal))
-        {
-            using var form=new LauncherForm();Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(form.HistoryUiContract(args.Contains("--screenshot",StringComparer.Ordinal)?args[Array.IndexOf(args,"--screenshot")+1]:null)));return;
         }
         if(args.Contains("--speed-file-contract",StringComparer.Ordinal))
         {

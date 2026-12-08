@@ -165,8 +165,11 @@ internal static class DevicePersistenceTests
         var active=lab.StartSimulation("self",ready.Id,options);await verifier.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));lab.Cancel("self",active.Id);verifier.Release.TrySetResult();
         var first=await Done(active.Id);Check(first.State=="Cancelled","explicit stop must drain and checkpoint claimed work");
         using(var db=new SqliteConnection("Data Source="+f.Store.LifecycleDatabasePath+";Pooling=False")){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT used||':'||reserved_through FROM device_lifetimes WHERE deleted=0";Check((string?)cmd.ExecuteScalar()=="2:2","first task did not checkpoint exact remaining uses");}
+        // v30 drops the previous task's in-memory state when a new one starts,
+        // so the first task's rows are read while it is still the current task.
+        var one=lab.Page("self",first.Id,"all",1,100).Rows;
         var second=await Done(lab.StartSimulation("self",ready.Id,options).Id);
-        var one=lab.Page("self",first.Id,"all",1,100).Rows;var two=lab.Page("self",second.Id,"all",1,100).Rows;
+        var two=lab.Page("self",second.Id,"all",1,100).Rows;
         Check(first.DeviceIdle==1&&second.DevicesReused==1&&second.DevicesRegistered==0,"second task did not reuse the in-memory pool");
         Check(one[0].DeviceId==two[0].DeviceId&&two.Select(row=>row.DeviceUsed).SequenceEqual(new[]{3,4}),"cross-task identity/count continuity lost");
     }

@@ -10,7 +10,7 @@ internal static class BugfixRegressionTests
     public static IEnumerable<(string Name,Func<Task> Run)> Cases()
     {
         yield return ("Raw export starts at the first committed record, including a full-category selection",ExportStart);
-        yield return ("History deletion removes exports from memory and after restart",DeleteExports);
+        yield return ("Restart does not reopen tasks and keeps exported files for command-line export",DeleteExports);
         yield return ("Final timeout commits without requiring a replacement proxy",()=>FinalTimeout(false));
         yield return ("Final thrown stage timeout commits without requiring a replacement proxy",()=>FinalTimeout(true));
         yield return ("Expired sticky proxy is replaced before the next account starts",Ttl);
@@ -40,10 +40,13 @@ internal static class BugfixRegressionTests
         using(var lab=new DataFileWorkspace(data)){var ready=lab.StartLocal("self",input,true);var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1}).Id);taskId=done.Id;var exported=await Export(lab,taskId);exportId=exported.Id;exportPath=lab.ExportDownloadPath("self",exportId);}
         using(var restarted=new DataFileWorkspace(data))
         {
-            var loaded=restarted.Get("self",taskId);var loadedExport=restarted.GetExport("self",exportId);
-            restarted.DeleteHistory("self",taskId);Check(!File.Exists(exportPath),"persisted export survived deletion");
-            try{restarted.ExportDownloadPath("self",exportId);throw new Exception("deleted export remained downloadable");}catch(IOException){}
+            // v30: a restart never reopens an earlier task, so no stale progress or
+            // history entry can appear. Files stay on disk for command-line export.
+            var blocked=false;try{restarted.Get("self",taskId);}catch(InvalidOperationException error){blocked=error.Message.Contains("任务不存在",StringComparison.Ordinal);}
+            Check(blocked,"restart must not reopen an old task");
+            Check(File.Exists(exportPath),"exported file stays available for command-line export");
             Check(File.Exists(input),"original source preserved");
+            Check(Node.Engine.TaskDatabaseInspector.List(data).Any(item=>item.Id==taskId),"task database still discoverable from the command line");
         }
     }
     static async Task FinalTimeout(bool thrown)
