@@ -1582,6 +1582,8 @@ public sealed partial class DataFileWorkspace
                 try{Save(job);}catch(Exception saveError){LogTerminalFailure(saveError,"CleanupTerminalSave");}
             }
             lock(sync){job.RequestStages=null;job.StallCounters=null;job.StallResultQueueCount=null;job.LiveStages=null;if(!gateReleased)ReleaseSimulationGate(job);job.Finalizing=false;}
+            // 任务结束：清空设备池空闲句柄，释放内存；保留复用能力（下次按需重建）。
+            if (job.Devices is not null) { try { await job.Devices.ClearIdleAsync().ConfigureAwait(false); } catch { } }
         }
     }
 }
