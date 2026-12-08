@@ -46,12 +46,8 @@ public static class Backend
         var fileDataRoot = Environment.GetEnvironmentVariable("NODE_DATA_DIR");
         var dataRoot = string.IsNullOrWhiteSpace(fileDataRoot) ? Path.Combine(AppContext.BaseDirectory, "data") : fileDataRoot;
         RunLog.Initialize("backend",dataRoot);
-        // NODE_APPLE_MODE=real (default) drives the live GSA protocol; simulate keeps the
-        // seeded local lab. Real mode never fabricates an Apple verdict.
-        var appleMode = (Environment.GetEnvironmentVariable("NODE_APPLE_MODE") ?? "real").Trim().ToLowerInvariant();
-        using var fileWorkspace = appleMode is "simulate" or "sim" or "mock"
-            ? new DataFileWorkspace(dataRoot)
-            : CreateAppleWorkspace(dataRoot);
+        // Real Apple verification only: GSA SRP + IDMSA + Anisette. No simulated mode.
+        using var fileWorkspace = CreateAppleWorkspace(dataRoot);
         using var fileStopRegistration = app.Lifetime.ApplicationStopping.Register(fileWorkspace.Dispose);
         using var diagnosticSideband=new StallSidebandWriter(Path.Combine(dataRoot,"diagnostics"),fileWorkspace);
         var networkSync = new object();
