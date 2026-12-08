@@ -546,7 +546,8 @@ public sealed partial class DataFileWorkspace : IDisposable
         Category(category);
         if(page<1||size is <1 or >500)throw new ArgumentException("Invalid page.");
         var clock=Stopwatch.StartNew();var job=Find(owner,id);var view=Get(owner,id);
-        var total=category=="all"?view.RowsCommitted:view.Counts.GetValueOrDefault(category);
+        // 分类总数与行列表都取自同一已提交前缀，避免 Total 与 Items 口径不一致。
+        var total=category=="all"?view.RowsCommitted:SqliteResultStore.CountCategory(job.Folder,category,Math.Max(1,view.StartRow)-1,CommittedLastLine(view));
         var skip=checked((page-1)*size);
         var rows=skip>=total?[]:SqliteResultStore.Read(job.Folder,category,skip,(int)Math.Min(size,total-skip),Math.Max(1,view.StartRow)-1,CommittedLastLine(view));
         return new(){Total=total,Page=page,PageSize=size,Rows=rows,QueryMs=clock.Elapsed.TotalMilliseconds};

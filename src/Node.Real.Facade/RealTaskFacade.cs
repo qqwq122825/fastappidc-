@@ -122,9 +122,11 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         var idStr = id.ToString("N");
         if (category != ResultCategory.All)
         {
-            // 单分类：账号----密码 TXT
-            return await workspace.ExportAccountPasswordAsync(key, idStr, CategoryToEngine[category],
-                stream, ct, (_, count) => progress?.Report(count)).ConfigureAwait(false);
+            // 单分类：账号----密码 TXT；返回逻辑行数而非字节数。
+            long rows = 0;
+            await workspace.ExportAccountPasswordAsync(key, idStr, CategoryToEngine[category],
+                stream, ct, (_, count) => { rows = count; progress?.Report(count); }).ConfigureAwait(false);
+            return rows;
         }
         // 全量：打包有账号密码的分类为 ZIP
         var entries = new (string Category, string Name)[]

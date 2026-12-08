@@ -177,7 +177,7 @@ internal sealed class DashboardPanel : UserControl
         AddMetric(metrics, 0, "总数", totalValue);
         AddMetric(metrics, 1, "完成", doneValue);
         AddMetric(metrics, 2, "剩余", leftValue);
-        AddMetric(metrics, 3, "速度", speedValue);
+        AddMetric(metrics, 3, "平均速度", speedValue);
         for (var i = 0; i < 8; i++) { categoryValues[i] = Metric(); AddMetric(metrics, i + 4, CategoryLabels[i], categoryValues[i]); }
         progress.Controls.Add(metrics, 0, 1);
 
@@ -420,14 +420,21 @@ internal sealed class DashboardPanel : UserControl
             var snapshot = facade.Snapshot(owner, id);
             totalValue.Text = snapshot.Total.ToString("N0");
             doneValue.Text = snapshot.Committed.ToString("N0");
-            var remaining = Math.Max(0, snapshot.Total - snapshot.Committed);
+            // 剩余按"待返回"（已返回 = max(committed, handedOff)），与平均速度口径一致。
+            var returned = Math.Max(snapshot.Committed, snapshot.HandedOff);
+            var remaining = Math.Max(0, snapshot.Total - returned);
             leftValue.Text = remaining.ToString("N0");
 
             var rate = facade.RowsPerSecond(owner, id);
             speedValue.Text = rate > 0 ? $"{rate:N1}/秒" : "—";
-            estimateText.Text = rate > 0 && remaining > 0
-                ? $"{rate * 3600:N0} 条/小时 · 预计剩余 {TimeSpan.FromSeconds(remaining / rate):hh:mm:ss}"
-                : "— 条/小时 · 预计剩余 未开始";
+            if (remaining == 0 && snapshot.Committed < snapshot.Total)
+                estimateText.Text = "结果已返回，正在写入";
+            else if (remaining == 0)
+                estimateText.Text = rate > 0 ? $"{rate * 3600:N0} 条/小时" : "— 条/小时";
+            else
+                estimateText.Text = rate > 0
+                    ? $"{rate * 3600:N0} 条/小时 · 预计剩余 {TimeSpan.FromSeconds(remaining / rate):hh:mm:ss}"
+                    : "— 条/小时 · 预计剩余 计算中";
 
             var counts = facade.Counts(owner, id);
             for (var i = 0; i < 8; i++) categoryValues[i].Text = counts[i].ToString("N0");

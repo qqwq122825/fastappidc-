@@ -120,6 +120,14 @@ internal sealed class SqliteResultStore : IDisposable
         pendingWrites=false;
     }
     public void Dispose(){transaction.Dispose();insert.Dispose();db.Dispose();errors?.Dispose();diagnostics?.Dispose();}
+    public static long CountCategory(string folder,string category,long afterLine,long maximumLine)
+    {
+        using var db=Open(folder,true);using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT count(*) FROM results WHERE result=$category AND line>$after AND line<=$maximum";
+        cmd.Parameters.AddWithValue("$category",category);cmd.Parameters.AddWithValue("$after",afterLine);cmd.Parameters.AddWithValue("$maximum",maximumLine);
+        return (long)cmd.ExecuteScalar()!;
+    }
+
     public static long Count(string folder){using var db=Open(folder,true);using var cmd=db.CreateCommand();cmd.CommandText="SELECT count(*) FROM results";return (long)cmd.ExecuteScalar()!;}
     public static void ValidatePrefix(string folder,long first,long last,IReadOnlyDictionary<string,long> expected)
     {
