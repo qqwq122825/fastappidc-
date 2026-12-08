@@ -118,8 +118,11 @@ public static class TaskWeb
             Guid owner = Owner(ctx);
             // Verify ownership before setting attachment headers or writing any response bytes.
             _ = tasks.Snapshot(owner, id);
+            var stamp = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd_HH-mm-ss");
             ctx.Response.ContentType = cat == 0 ? "application/zip" : "text/plain; charset=utf-8";
-            ctx.Response.Headers["Content-Disposition"] = cat == 0 ? "attachment; filename=results.zip" : $"attachment; filename=results-{cat}.txt";
+            ctx.Response.Headers["Content-Disposition"] = cat == 0
+                ? $"attachment; filename={stamp}_全部结果_账号密码.zip"
+                : $"attachment; filename={stamp}_结果-{cat}_账号密码.txt";
             await tasks.ExportAsync(owner, id, (ResultCategory)cat, ctx.Response.Body, ctx.RequestAborted);
             return Results.Empty;
         });

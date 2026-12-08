@@ -129,56 +129,41 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
                 stream, ct, (_, count) => { rows = count; progress?.Report(count); }).ConfigureAwait(false);
             return rows;
         }
-        // 全量：八个验证分类固定打包（空则零字节），解析/跳过按需，异常行只写物理行号。
-        var fixedCredential = new (string Category, string Name)[]
+        // 全量：有记录的分类才打包，条目名带行数（对齐主界面的按需 + 计数格式）。
+        var credential = new (string Category, string Name)[]
         {
-            ("PasswordCorrect","密码正确.txt"), ("PasswordIncorrect","密码错误.txt"),
-            ("NotActivated","未激活.txt"), ("Locked","锁定.txt"), ("TwoFactor","双重验证.txt"),
-            ("NotExists","不存在.txt"), ("Timeout","超时.txt"), ("Other","其他.txt")
+            ("PasswordCorrect","密码正确"), ("PasswordIncorrect","密码错误"),
+            ("NotActivated","未激活"), ("Locked","锁定"), ("TwoFactor","双重验证"),
+            ("NotExists","不存在"), ("Timeout","超时"), ("Other","其他"),
+            ("Parsed","解析成功未验证"), ("Skipped","已成功跳过")
         };
-        var optionalCredential = new (string Category, string Name)[]
+        var physical = new (string Category, string Name)[]
         {
-            ("Parsed","解析成功未验证.txt"), ("Skipped","已成功跳过.txt")
-        };
-        var optionalPhysical = new (string Category, string Name)[]
-        {
-            ("Empty","空行.txt"), ("InvalidUtf8","编码错误.txt"), ("TooLong","行过长.txt")
+            ("Empty","空行"), ("InvalidUtf8","编码错误"), ("TooLong","行过长")
         };
         long totalRows = 0;
         using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
-        foreach (var (engineCategory, name) in fixedCredential)
+        foreach (var (engineCategory, name) in credential)
         {
-            var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
+            var count = CategoryCount(key, idStr, engineCategory);
+            if (count == 0) continue;
+            var entry = archive.CreateEntry($"{name}({count})_账号密码.txt", CompressionLevel.Optimal);
             await using var entryStream = entry.Open();
             long categoryRows = 0;
             try
             {
                 await workspace.ExportAccountPasswordAsync(key, idStr, engineCategory, entryStream, ct,
-                    (_, count) => categoryRows = count).ConfigureAwait(false);
-            }
-            catch (FormatException) { /* 空分类：保留零字节条目 */ }
-            totalRows += categoryRows;
-            progress?.Report(totalRows);
-        }
-        foreach (var (engineCategory, name) in optionalCredential)
-        {
-            if (CategoryCount(key, idStr, engineCategory) == 0) continue;
-            var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
-            await using var entryStream = entry.Open();
-            long categoryRows = 0;
-            try
-            {
-                await workspace.ExportAccountPasswordAsync(key, idStr, engineCategory, entryStream, ct,
-                    (_, count) => categoryRows = count).ConfigureAwait(false);
+                    (_, c) => categoryRows = c).ConfigureAwait(false);
             }
             catch (FormatException) { }
             totalRows += categoryRows;
             progress?.Report(totalRows);
         }
-        foreach (var (engineCategory, name) in optionalPhysical)
+        foreach (var (engineCategory, name) in physical)
         {
-            if (CategoryCount(key, idStr, engineCategory) == 0) continue;
-            var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
+            var count = CategoryCount(key, idStr, engineCategory);
+            if (count == 0) continue;
+            var entry = archive.CreateEntry($"{name}({count})_物理行号.txt", CompressionLevel.Optimal);
             await using var entryStream = entry.Open();
             var lineRows = await ExportPhysicalLineNumbersAsync(key, idStr, engineCategory, entryStream, ct).ConfigureAwait(false);
             totalRows += lineRows;
@@ -186,6 +171,15 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         }
         await stream.FlushAsync(ct).ConfigureAwait(false);
         return totalRows;
+    }
+
+    /// <summary>导出文件名（带 UTC+8 时间与行数），对齐主界面命名。</summary>
+    public static string ExportFileName(ResultCategory category, long rows)
+    {
+        var time = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd_HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture);
+        var name = category == ResultCategory.All ? "全部结果" : ResultCategories.Label(category);
+        var ext = category == ResultCategory.All ? "zip" : "txt";
+        return $"{time}_{name}({rows.ToString(System.Globalization.CultureInfo.InvariantCulture)})_账号密码.{ext}";
     }
 
     private long CategoryCount(string owner, string id, string category)

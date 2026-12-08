@@ -384,20 +384,24 @@ internal sealed class DashboardPanel : UserControl
     private async Task ExportAsync(ResultCategory category)
     {
         if (runHandle is not Guid id) { stateText.Text = "没有可导出的任务。"; return; }
+        long committed;
+        try { committed = facade.Snapshot(owner, id).Committed; }
+        catch { committed = 0; }
         using var dialog = new SaveFileDialog
         {
             Filter = category == ResultCategory.All ? "压缩包|*.zip" : "文本|*.txt",
-            FileName = category == ResultCategory.All ? "导出.zip" : "导出.txt"
+            FileName = RealTaskFacade.ExportFileName(category, committed)
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         var final = dialog.FileName;
         var temp = final + ".part";
+        var progress = new Progress<long>(n => stateText.Text = $"正在导出… {n:N0} 行");
         try
         {
             await using (var stream = File.Create(temp))
             {
-                var written = await facade.ExportAsync(owner, id, category, stream, CancellationToken.None).ConfigureAwait(true);
-                stateText.Text = $"已导出 {written:N0} 行。";
+                var written = await facade.ExportAsync(owner, id, category, stream, CancellationToken.None, progress).ConfigureAwait(true);
+                stateText.Text = $"已导出 {written:N0} 行 → {Path.GetFileName(final)}";
             }
             File.Move(temp, final, overwrite: true);
         }
