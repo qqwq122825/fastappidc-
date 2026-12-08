@@ -432,17 +432,7 @@ internal sealed class DashboardPanel : UserControl
             var counts = facade.Counts(owner, id);
             for (var i = 0; i < 8; i++) categoryValues[i].Text = counts[i].ToString("N0");
 
-            stateText.Text = snapshot.Phase switch
-            {
-                TaskPhase.Preparing => "准备中",
-                TaskPhase.Ready => "就绪",
-                TaskPhase.Running => snapshot.Pending > 0 ? $"运行中 · 待提交 {snapshot.Pending:N0}" : "运行中",
-                TaskPhase.Paused => "已暂停",
-                TaskPhase.Draining => "正在收尾",
-                TaskPhase.Completed => "已完成",
-                TaskPhase.Cancelled => "已终止",
-                _ => "任务失败"
-            };
+            stateText.Text = facade.StatusText(owner, id);
             if (snapshot.IsClosed) { start.Enabled = true; pause.Enabled = false; cancel.Enabled = false; pause.Text = "暂停"; }
 
             var rows = await facade.PageAsync(owner, id, SelectedCategory(), page, 100).ConfigureAwait(true);

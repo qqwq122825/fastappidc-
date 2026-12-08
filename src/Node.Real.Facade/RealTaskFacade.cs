@@ -160,6 +160,30 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         return SnapshotOf(view);
     }
 
+    /// <summary>任务步骤/诊断描述：阶段、设备、代理池、并发、最新问题。</summary>
+    public string StatusText(Guid owner, Guid id)
+    {
+        var view = workspace.Get(Key(owner), id.ToString("N"));
+        var phase = view.State switch
+        {
+            "Preparing" => "准备中",
+            "Completed" => "已完成",
+            "Cancelled" => "已终止",
+            "Failed" => "任务失败",
+            "Running" when view.Stopping => "停止中（不再领号，等待已领取线程入库）",
+            "Running" when view.Paused => "已暂停（不再领号，已领取线程继续）",
+            _ => "验证中"
+        };
+        var device = $"设备 注册{view.DeviceRegistering}/使用{view.DeviceLeased}/空闲{view.DeviceIdle}（准备失败{view.DevicePreparationFailures}）";
+        var proxy = $"代理 可用{view.ProxyPoolUsable}/补池{view.ProxyPoolAvailable}/冷却{view.ProxyPoolCooling}";
+        var flight = $"并发 在飞{view.InFlight}/峰值{view.PeakInFlight}";
+        var latest = view.LatestIssue.Length > 0
+            ? $" · 最新：{view.LatestIssue}" + (view.LatestIssueRow > 0 ? $"（第{view.LatestIssueRow}行）" : "")
+            : "";
+        var error = view.Error.Length > 0 && view.Error != view.LatestIssue ? $" · {view.Error}" : "";
+        return $"{phase} · {device} · {proxy} · {flight}{latest}{error}";
+    }
+
     /// <summary>累计平均速度（条/秒，引擎维护，含全部分类）。</summary>
     public double RowsPerSecond(Guid owner, Guid id)
     {

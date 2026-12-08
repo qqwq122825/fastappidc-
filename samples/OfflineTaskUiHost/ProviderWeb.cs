@@ -52,5 +52,7 @@ internal static class ProviderWeb
 
         group.MapGet("/tasks/{id:guid}/counts", (Guid id) =>
             Results.Json(new { counts = facade.Counts(owner, id), rate = facade.RowsPerSecond(owner, id) }, Json));
+
+        group.MapGet("/tasks/{id:guid}/status", (Guid id) => Results.Json(facade.StatusText(owner, id), Json));
     }
 }

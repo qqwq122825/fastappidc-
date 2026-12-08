@@ -231,7 +231,7 @@ async function refresh(){
     if(elapsed>=0.4){const delta=s.committed-lastCommitted;if(delta>0)speed=delta/elapsed;lastCommitted=s.committed;lastSample=now;}
     $('mSpeed').textContent=speed>0?Math.round(speed).toLocaleString()+'/秒':'—';
     try{const c=await json('offline/tasks/'+runId+'/counts');for(let i=0;i<8;i++)$('m'+(i+1)).textContent=n(c[i]||0);}catch(e){}
-    $('phase').textContent='任务状态：'+(phaseText[lastPhase]||'运行中');
+    try{const st=await json('offline/tasks/'+runId+'/status');$('phase').textContent=st||(phaseText[lastPhase]||'运行中');}catch(e){$('phase').textContent=phaseText[lastPhase]||'运行中';}
     $('estimate').textContent=speed>0&&left>0?('预计剩余 '+(left/speed).toFixed(0)+' 秒'):'';
     if([5,6,7].includes(lastPhase)){$('start').disabled=false;$('pause').disabled=true;$('cancel').disabled=true;}
     const rows=await json('offline/tasks/'+runId+'/rows?category='+$('filter').value+'&page='+page+'&size=100');
