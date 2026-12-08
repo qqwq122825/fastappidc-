@@ -134,6 +134,22 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         return counts;
     }
 
+    /// <summary>提取 1 个节点验证接口连通（供网页测试代理）。</summary>
+    public async Task<List<string>> ExtractForProbeAsync(string sourceUrl, CancellationToken token)
+    {
+        using var pool = new ProxyPoolService();
+        var batch = await pool.ImportAsync(new ProxyPoolImportRequest
+        {
+            SourceUrl = sourceUrl,
+            ProxyKind = ProxyKind.Socks5,
+            ReplaceExisting = true,
+            WorkConcurrency = 1
+        }, token).ConfigureAwait(false);
+        if (batch.Outcome != "Imported" || batch.LatestNodes.Count == 0)
+            throw new InvalidOperationException(batch.Message + (batch.RequiredIp.Length > 0 ? " 白名单IP：" + batch.RequiredIp : ""));
+        return batch.LatestNodes.Select(node => node.Address).ToList();
+    }
+
     private ProxyPoolService GetPool(string owner)
     {
         lock (poolSync)

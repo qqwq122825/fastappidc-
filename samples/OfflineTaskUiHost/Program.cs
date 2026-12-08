@@ -94,6 +94,7 @@ internal static class Program
             builder.WebHost.ConfigureKestrel(options => { options.AddServerHeader = false; options.Listen(IPAddress.Loopback, 0); });
             var app = builder.Build();
             OfflineTaskUi.TaskWeb.Map(app, facade, _ => HostOwner, (owner, body, token) => StageUploadAsync(facade, owner, body, token));
+            ProviderWeb.Map(app, facade, store, HostOwner);
             try
             {
                 app.StartAsync().GetAwaiter().GetResult();
@@ -124,6 +125,7 @@ internal static class Program
         var facade = new RealTaskFacade(dataRoot);
         var store = new ProviderSettingsStore(dataRoot);
         OfflineTaskUi.TaskWeb.Map(app, facade, _ => HostOwner, (owner, body, token) => StageUploadAsync(facade, owner, body, token));
+        ProviderWeb.Map(app, facade, store, HostOwner);
         app.Lifetime.ApplicationStarted.Register(() =>
         {
             var url = app.Urls.FirstOrDefault() ?? $"http://127.0.0.1:{port}";
