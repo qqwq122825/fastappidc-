@@ -63,6 +63,9 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
 
     public string DataRoot => dataRoot;
 
+    /// <summary>契约外：引擎工作区，供主界面风格端点复用上传/导出/清理。</summary>
+    public DataFileWorkspace Workspace => workspace;
+
     private static string Key(Guid owner) => owner.ToString("N");
     private static TaskHandle Handle(DataFileView view) => new(Guid.Parse(view.Id));
 

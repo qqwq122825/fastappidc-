@@ -37,7 +37,8 @@ internal sealed partial class LauncherForm : Form
     internal static Func<Task<string>>? StartLocalService;
     /// <summary>由宿主注入：停止进程内 Kestrel。</summary>
     internal static Func<Task>? StopLocalService;
-    private Process? child;
+    /// <summary>由宿主注入：把端口/密码/外部访问写入实际监听配置。</summary>
+    internal static Action<int, string, bool>? SaveServiceSettings;
     private string adminKey = "", baseUrl = "", lastRunId = "", lastStatusStamp = "";
     private bool busy, saving, testPending, localNetworkBusy, allowClose, activityPolling;private int activityFailures;
     private bool contractPreview;
@@ -300,6 +301,7 @@ internal sealed partial class LauncherForm : Form
         if (!string.IsNullOrEmpty(baseUrl) && MessageBox.Show(this, "应用设置将停止并重启当前服务，正在执行的任务也会终止。确定继续？", "应用并重启", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
         var pending = CurrentSettings() with { ProxyKind = ProxyKind.Socks5,ListenPort=(int)port.Value };
         externalEnabled = enableHttp.Checked; externalPort = (int)port.Value; accessPassword = password.Text;
+        SaveServiceSettings?.Invoke(externalPort, accessPassword, externalEnabled);
         proxyProtocol = pending.ProxyKind;
         if (!string.IsNullOrEmpty(baseUrl))
         {

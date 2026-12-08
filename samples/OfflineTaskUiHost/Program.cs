@@ -38,9 +38,22 @@ internal static class Program
             var url = EnsureWeb(facade, settingsStore);
             return Task.FromResult(url);
         };
+        LauncherForm.SaveServiceSettings = (port, password, external) =>
+        {
+            var current = settingsStore.Load();
+            current.ListenPort = Math.Clamp(port, 1024, 65535);
+            current.AccessPassword = password;
+            current.ExternalHttp = external;
+            settingsStore.Save(current);
+        };
         LauncherForm.StopLocalService = async () =>
         {
-            if (webApp is not null) { using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3)); try { await webApp.StopAsync(cts.Token); } catch { } }
+            var app = webApp;
+            webApp = null; webUrl = null;
+            if (app is null) return;
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try { await app.StopAsync(cts.Token); } catch { }
+            try { await app.DisposeAsync(); } catch { }
         };
 
         using var form = new LauncherForm();
@@ -202,15 +215,15 @@ internal static class Program
                 else options.Listen(IPAddress.Loopback, listenPort);
             });
             var app = builder.Build();
-            OfflineTaskUi.TaskWeb.Map(app, facade, _ => HostOwner, (owner, body, token) => StageUploadAsync(facade, owner, body, token));
+            OfflineTaskUi.TaskWeb.Map(app, facade, ctx => HostEndpoints.Authorized(store, ctx) ? HostOwner : null, (owner, body, token) => StageUploadAsync(facade, owner, body, token));
             ProviderWeb.Map(app, facade, store, HostOwner);
-            HostEndpoints.Map(app, facade, store, HostOwner, Path.Combine(facade.DataRoot, "uploads"));
+            HostEndpoints.Map(app, facade, store, HostOwner);
             MapWebAssets(app);
             try
             {
                 app.StartAsync().GetAwaiter().GetResult();
                 webApp = app;
-                webUrl = (app.Urls.FirstOrDefault() ?? "") + "offline/";
+                webUrl = (app.Urls.FirstOrDefault() ?? "").TrimEnd('/');
                 return webUrl;
             }
             catch { try { app.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch { } return ""; }
@@ -236,9 +249,9 @@ internal static class Program
         var app = builder.Build();
         var facade = new RealTaskFacade(dataRoot);
         var store = new ProviderSettingsStore(dataRoot);
-        OfflineTaskUi.TaskWeb.Map(app, facade, _ => HostOwner, (owner, body, token) => StageUploadAsync(facade, owner, body, token));
+        OfflineTaskUi.TaskWeb.Map(app, facade, ctx => HostEndpoints.Authorized(store, ctx) ? HostOwner : null, (owner, body, token) => StageUploadAsync(facade, owner, body, token));
         ProviderWeb.Map(app, facade, store, HostOwner);
-        HostEndpoints.Map(app, facade, store, HostOwner, Path.Combine(facade.DataRoot, "uploads"));
+        HostEndpoints.Map(app, facade, store, HostOwner);
         MapWebAssets(app);
         app.Lifetime.ApplicationStarted.Register(() =>
         {
