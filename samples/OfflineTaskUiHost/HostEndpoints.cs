@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Node.Contracts;
 using Node.Contracts.Ui;
 using Node.Engine;
+using Node.Probes;
 using Node.Real.Facade;
 
 namespace OfflineTaskUiHost;
@@ -325,36 +326,29 @@ internal static class HostEndpoints
         app.MapPost("/proxy-api/connectivity", async (HttpContext ctx) =>
         {
             if (!Authorized(store, ctx)) return Results.StatusCode(401);
-            var s = store.Load();
-            var sourceUrl = s.SourceUrl;
+            var saved = store.Load();
+            var settings = new ProxyApiSettings
+            {
+                SourceUrl = saved.SourceUrl, Concurrency = saved.Concurrency, RetryCount = saved.RetryCount,
+                TimeoutSeconds = saved.TimeoutSeconds, LowIpMode = saved.LowIpMode,
+                PublicHeadersThroughProxy = saved.PublicHeadersThroughProxy, PublicHeaderReuse = saved.PublicHeaderReuse,
+                DeviceMaxUses = saved.DeviceMaxUses, DeviceCooldownSeconds = saved.DeviceCooldownSeconds,
+                SkipAfterAccountSuccess = saved.SkipAfterAccountSuccess, DebugMode = saved.DebugMode,
+                StartRow = saved.StartRow, ListenPort = saved.ListenPort
+            };
             if (ctx.Request.ContentLength is > 0)
             {
                 try
                 {
-                    using var doc = await JsonDocument.ParseAsync(ctx.Request.Body, cancellationToken: ctx.RequestAborted);
-                    if (doc.RootElement.TryGetProperty("sourceUrl", out var u) && u.ValueKind == JsonValueKind.String)
-                        sourceUrl = u.GetString() ?? sourceUrl;
+                    var posted = await JsonSerializer.DeserializeAsync<ProxyApiSettings>(ctx.Request.Body, Json, ctx.RequestAborted);
+                    if (posted is not null && !string.IsNullOrWhiteSpace(posted.SourceUrl)) settings = posted;
                 }
                 catch (JsonException) { }
             }
-            if (string.IsNullOrWhiteSpace(sourceUrl)) return Results.BadRequest(new { error = "未填写代理 API。" });
-            try
-            {
-                var nodes = await facade.ExtractForProbeAsync(sourceUrl, ctx.RequestAborted);
-                var steps = new object[]
-                {
-                    new { name = "提取入口", ok = nodes.Count > 0, detail = nodes.Count > 0 ? nodes[0] : "" },
-                    new { name = "SOCKS5 握手", ok = nodes.Count > 0, detail = nodes.Count > 0 ? "通过" : "无节点" }
-                };
-                return Results.Json(new
-                {
-                    outcome = nodes.Count > 0 ? "Passed" : "Failed",
-                    proxyAddress = nodes.FirstOrDefault() ?? "",
-                    steps,
-                    message = nodes.Count > 0 ? $"提取 {nodes.Count} 个节点 · 出口 {nodes[0]}" : "未提取到节点。"
-                }, Json);
-            }
-            catch (Exception error) { return Results.Json(new { outcome = "Failed", steps = Array.Empty<object>(), message = error.Message }, Json); }
+            if (string.IsNullOrWhiteSpace(settings.SourceUrl)) return Results.BadRequest(new { error = "未填写代理 API。" });
+            var service = new ProxyConnectivityService();
+            var result = await service.TestAsync(settings, ctx.RequestAborted);
+            return Results.Json(result, Json);
         });
 
         app.MapGet("/devices/pool", (HttpContext ctx) => Authorized(store, ctx)
