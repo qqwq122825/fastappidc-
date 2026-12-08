@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Reflection;
 using System.Windows.Forms;
 using Node.Contracts;
 
@@ -26,9 +27,24 @@ internal sealed partial class LauncherForm
     private const int ResultPageSize=100;
     private static readonly string[] MetricKeys=["total","completed","remaining","rate","googleOk","googleFail","exitOk","exitFail","timeout","cancelled","extra1","extra2"];
     private static readonly string[] DataTitles=["总数","完成","剩余","速度","密码正确","密码错误","未激活","锁定","双重验证","不存在","超时","其他"];
+    private static string LocalBuild
+    {
+        get
+        {
+            var assembly = System.Reflection.Assembly.GetEntryAssembly() ?? typeof(LauncherForm).Assembly;
+            var version = assembly.GetCustomAttribute<System.Reflection.AssemblyFileVersionAttribute>()?.Version ?? "1.0.0";
+            var buildDate = assembly.GetCustomAttributes<System.Reflection.AssemblyMetadataAttribute>()
+                .FirstOrDefault(m => m.Key == "BuildDateUtc8")?.Value ?? "";
+            var info = assembly.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
+            var at = info.IndexOf('+');
+            var commit = at >= 0 && info.Length - at >= 8 ? info[(at + 1)..][..7] : "";
+            return $"v{version}" + (buildDate.Length > 0 ? " · " + buildDate : "") + (commit.Length > 0 ? " · " + commit : "");
+        }
+    }
+
     private void BuildDashboardLayout()
     {
-        Text=$"数据校验 · {HealthInfo.CurrentBuild}";ClientSize=new Size(1480,880);MinimumSize=new Size(1160,740);StartPosition=FormStartPosition.CenterScreen;BackColor=Color.FromArgb(245,247,251);Font=new Font("Microsoft YaHei UI",9F);AutoScaleMode=AutoScaleMode.Dpi;
+        Text=$"数据校验 · {LocalBuild}";ClientSize=new Size(1480,880);MinimumSize=new Size(1160,740);StartPosition=FormStartPosition.CenterScreen;BackColor=Color.FromArgb(245,247,251);Font=new Font("Microsoft YaHei UI",9F);AutoScaleMode=AutoScaleMode.Dpi;
         var outer=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Padding=new Padding(12)};outer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));outer.RowStyles.Add(new RowStyle(SizeType.Absolute,50));outer.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         var top=new FlowLayoutPanel{Dock=DockStyle.Fill,BackColor=Color.White,Padding=new Padding(12,5,12,4),FlowDirection=FlowDirection.RightToLeft};top.Controls.Add(historyButton);top.Controls.Add(clearDataButton);top.Controls.Add(openConsole);historyButton.Click+=(_,_)=>OpenHistoryWindow();clearDataButton.Click+=async(_,_)=>await ClearDataAsync();top.Controls.Add(settingsButton);top.Controls.Add(updateButton);top.Controls.Add(status);outer.Controls.Add(top,0,0);
         var split=new SplitContainer{Dock=DockStyle.Fill,Size=new Size(1450,800),SplitterDistance=326,SplitterWidth=14,Panel1MinSize=310,Panel2MinSize=780,FixedPanel=FixedPanel.Panel1};

@@ -17,8 +17,8 @@
     <PublishReadyToRun>false</PublishReadyToRun>
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
-    <AssemblyName>NodeController</AssemblyName>
-    <Product>ID 校验</Product>
+    <AssemblyName>DataVerifier</AssemblyName>
+    <Product>数据校验</Product>
     <AssemblyTitle>ID 校验</AssemblyTitle>
     <!-- 单进程架构独立版本线，从 v1 起。 -->
     <Version>1.0.0</Version>

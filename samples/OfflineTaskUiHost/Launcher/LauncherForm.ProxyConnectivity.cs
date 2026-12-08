@@ -15,12 +15,12 @@ internal sealed partial class LauncherForm
     }
     public object ProxyConnectivityUiContract(string? screenshot=null)
     {
-        contractPreview=true;status.Text="连接测试界面预览 · "+HealthInfo.CurrentBuild;
+        contractPreview=true;status.Text="连接测试界面预览 · "+LocalBuild;
         ShowDevicePool(new(){TotalDevices=17,IdleDevices=17});
         ShowProxyConnectivity(new(){Outcome="Success",ProxyAddress="192.0.2.12:1080",GoogleStatus=200,GoogleOutcome="Success",ExitIp="203.0.113.12",ExitOutcome="Success",Message="合成夹具：不含真实代理/账号数据。",Steps=[new("提取1个代理","Imported",10,"1条"),new("Google","Success",20,"HTTP 200"),new("出口IP","Success",20,"203.0.113.12")]});
         Show();Application.DoEvents();
         if(screenshot is not null){using var bitmap=new Bitmap(Width,Height);DrawToBitmap(bitmap,new Rectangle(Point.Empty,Size));bitmap.Save(screenshot);}
-        return new{button=proxyConnectivity.Text,visible=proxyConnectivity.Visible,result=proxyConnectivityResult.Text,build=HealthInfo.CurrentBuild};
+        return new{button=proxyConnectivity.Text,visible=proxyConnectivity.Visible,result=proxyConnectivityResult.Text,build=LocalBuild};
     }
     private async Task TestProxyConnectivityAsync()
     {
