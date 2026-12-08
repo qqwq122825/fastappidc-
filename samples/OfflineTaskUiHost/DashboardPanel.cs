@@ -51,8 +51,6 @@ internal sealed class DashboardPanel : UserControl
     private readonly Button clearView = new() { Text = "清空界面", Width = 86 };
     private readonly DataGridView grid = new();
     private readonly Label pager = new() { AutoSize = true };
-    private readonly Button previous = new() { Text = "上一页", Width = 76, Enabled = false };
-    private readonly Button next = new() { Text = "下一页", Width = 76, Enabled = false };
     private readonly System.Windows.Forms.Timer pulse = new() { Interval = 400 };
 
     private Guid? preparedHandle;
@@ -69,16 +67,24 @@ internal sealed class DashboardPanel : UserControl
         this.owner = owner;
         Dock = DockStyle.Fill;
 
-        var split = new SplitContainer
+        var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            FixedPanel = FixedPanel.Panel1,
-            SplitterDistance = 392,
-            IsSplitterFixed = false
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
         };
-        split.Panel1.Controls.Add(BuildSettingsColumn());
-        split.Panel2.Controls.Add(BuildResultsColumn());
-        Controls.Add(split);
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 404));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var settingsHost = BuildSettingsColumn();
+        settingsHost.Dock = DockStyle.Fill;
+        layout.Controls.Add(settingsHost, 0, 0);
+        var resultsHost = BuildResultsColumn();
+        resultsHost.Dock = DockStyle.Fill;
+        layout.Controls.Add(resultsHost, 1, 0);
+        Controls.Add(layout);
 
         filter.Items.AddRange(new object[] { "全部行", "密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他" });
         filter.SelectedIndex = 0;
@@ -148,22 +154,29 @@ internal sealed class DashboardPanel : UserControl
         return settings;
     }
 
+    private const int ColumnWidth = 380;
+
     private Control BuildSettingsColumn()
     {
-        var column = new FlowLayoutPanel
+        var scroll = new Panel
         {
             Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
             AutoScroll = true,
             BackColor = Color.White,
             Padding = new Padding(12, 8, 12, 12)
         };
-        column.SizeChanged += (_, _) =>
+        var column = new TableLayoutPanel
         {
-            var width = Math.Max(240, column.ClientSize.Width - 30);
-            foreach (Control child in column.Controls) child.Width = width;
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            BackColor = Color.White,
+            Padding = Padding.Empty,
+            Margin = Padding.Empty
         };
+        column.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, ColumnWidth));
+        scroll.Controls.Add(column);
 
         AddRow(column, Heading("任务设置"), 30);
         AddRow(column, Caption("代理 API"), 20);
@@ -206,12 +219,20 @@ internal sealed class DashboardPanel : UserControl
         AddRow(column, exportDetails, 30);
         AddRow(column, saveConfig, 30);
 
-        var actions = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0, 10, 0, 0) };
+        var actions = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Margin = new Padding(0, 12, 0, 0)
+        };
         actions.Controls.Add(start);
         actions.Controls.Add(pause);
         actions.Controls.Add(cancel);
-        column.Controls.Add(actions);
-        return column;
+        var row = column.RowCount++;
+        column.Controls.Add(actions, 0, row);
+        return scroll;
     }
 
     private Control BuildResultsColumn()
@@ -254,8 +275,6 @@ internal sealed class DashboardPanel : UserControl
 
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 34 };
         var nav = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.LeftToRight };
-        nav.Controls.Add(previous);
-        nav.Controls.Add(next);
         nav.Controls.Add(pager);
         bottom.Controls.Add(nav);
         host.Controls.Add(grid, 0, 2);
@@ -309,7 +328,7 @@ internal sealed class DashboardPanel : UserControl
 
     private static Label Heading(string text) => new()
     {
-        Text = text, AutoSize = false, Height = 26,
+        Text = text, AutoSize = true,
         Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
         ForeColor = Color.FromArgb(25, 48, 67),
         TextAlign = ContentAlignment.MiddleLeft
@@ -317,19 +336,30 @@ internal sealed class DashboardPanel : UserControl
 
     private static Label Caption(string text) => new()
     {
-        Text = text, AutoSize = false, Height = 20, TextAlign = ContentAlignment.MiddleLeft
+        Text = text, AutoSize = true, TextAlign = ContentAlignment.MiddleLeft
     };
 
     private static Label Hint(string text) => new()
     {
-        Text = text, AutoSize = false, ForeColor = Color.FromArgb(74, 96, 114), TextAlign = ContentAlignment.TopLeft
+        Text = text, AutoSize = true, ForeColor = Color.FromArgb(74, 96, 114), TextAlign = ContentAlignment.TopLeft
     };
 
-    private static void AddRow(FlowLayoutPanel column, Control control, int height)
+    private static void AddRow(TableLayoutPanel column, Control control, int height)
     {
-        control.Height = height;
-        control.Margin = new Padding(0, 3, 0, 2);
-        column.Controls.Add(control);
+        if (control is Label label && label.AutoSize)
+        {
+            label.MaximumSize = new Size(ColumnWidth, 0);
+            label.Margin = new Padding(0, 4, 0, 2);
+        }
+        else
+        {
+            control.Width = ColumnWidth;
+            control.Height = height;
+            control.Margin = new Padding(0, 2, 0, 2);
+        }
+        var row = column.RowCount++;
+        column.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        column.Controls.Add(control, 0, row);
     }
 
     private static NumericUpDown Field(decimal min, decimal max, decimal value) => new()
