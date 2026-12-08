@@ -100,7 +100,8 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         return Task.Run(() =>
         {
             ct.ThrowIfCancellationRequested();
-            var dataPage = workspace.Page(Key(owner), id.ToString("N"), engineCategory, page, size);
+            // OP 契约页码 0 起，引擎页码 1 起。
+            var dataPage = workspace.Page(Key(owner), id.ToString("N"), engineCategory, page + 1, size);
             var rows = dataPage.Rows.Select(RowOf).ToImmutableArray();
             return new PagedRows(page, size, dataPage.Total, rows);
         }, ct);

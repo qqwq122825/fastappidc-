@@ -89,7 +89,7 @@ internal sealed class DashboardPanel : UserControl
         pause.Click += (_, _) => TogglePause();
         cancel.Click += (_, _) => CancelRun();
         saveApi.Click += (_, _) => { SaveSettings(); stateText.Text = "接口已保存。"; };
-        probeApi.Click += (_, _) => Probe();
+        probeApi.Click += async (_, _) => await ProbeAsync().ConfigureAwait(true);
         openFile.Click += (_, _) => ChooseFile();
         exportDetails.Click += async (_, _) => await ExportAsync(ResultCategory.All).ConfigureAwait(true);
         export.Click += async (_, _) => await ExportAsync(SelectedCategory()).ConfigureAwait(true);
@@ -289,14 +289,19 @@ internal sealed class DashboardPanel : UserControl
         return s;
     }
 
-    private void Probe()
+    private async Task ProbeAsync()
     {
+        probeApi.Enabled = false;
+        stateText.Text = "正在拉取节点并测试…";
         try
         {
             var s = SaveSettings();
-            stateText.Text = string.IsNullOrWhiteSpace(s.SourceUrl) ? "未填写代理 API。" : "接口格式有效。";
+            if (string.IsNullOrWhiteSpace(s.SourceUrl)) { stateText.Text = "未填写代理 API。"; return; }
+            var nodes = await facade.ExtractForProbeAsync(s.SourceUrl, CancellationToken.None).ConfigureAwait(true);
+            stateText.Text = nodes.Count > 0 ? $"测试通过 · 提取 {nodes.Count} 个节点 · {nodes[0]}" : "测试失败：无有效节点。";
         }
-        catch (Exception error) { stateText.Text = error.Message; }
+        catch (Exception error) { stateText.Text = "测试失败：" + error.Message; }
+        finally { probeApi.Enabled = true; }
     }
 
     private void ChooseFile()
