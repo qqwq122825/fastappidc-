@@ -221,7 +221,7 @@ public sealed partial class DataFileWorkspace
             lock(sync)job.View=job.View with{State=userStop?"Cancelled":"Failed",Error=message,Paused=false,Stopping=false,RowsFinished=Math.Max(job.View.RowsFinished,job.View.RowsCommitted),ResultsAwaitingCommit=Math.Max(0,job.View.RowsFinished-job.View.RowsCommitted)};
             try{Save(job);}catch{}
         }
-        finally{ReleaseSimulationGate(job);}
+        finally{lock(sync){job.Finalizing=false;ReleaseSimulationGate(job);}}
     }
     private async Task SimulateAsync(Job job, FileSimulationRequest options)
     {
@@ -232,7 +232,7 @@ public sealed partial class DataFileWorkspace
         var token = failure.Token;var dispatchToken=dispatchStop.Token; var capacity = ReadAheadCapacity(options);
         AccountSuccessIndex? accountSuccess=null;
         var requestStages=new RequestStageRunner(TimeSpan.FromSeconds(options.ProxyTimeoutSeconds));RequestStageTimeoutException? registrationTimeout=null;Exception? proxyPreparationFailure=null,sourceFailure=null;
-        FileStream? records=null,deviceIndex=null,durationIndex=null,srpComputeIndex=null;VerificationEvidenceStore? evidenceStore=null;SqliteResultStore? sqlResults=null;var categoryStreams=new List<FileStream>();var gateReleased=false;
+        FileStream? records=null,deviceIndex=null,durationIndex=null,srpComputeIndex=null;VerificationEvidenceStore? evidenceStore=null;SqliteResultStore? sqlResults=null;var categoryStreams=new List<FileStream>();
         TerminalTaskFailure? terminalFailure=null;var loggedFailures=new HashSet<Exception>();var errorLogWriteFailure="";
         void AbortTask(Exception error,string origin)
         {
@@ -543,7 +543,9 @@ public sealed partial class DataFileWorkspace
                 }
                 else Save(job);
             }
-            if(state!="Running"){lock(sync){job.LiveResults.Clear();job.LiveByCategory.Clear();ReleaseSimulationGate(job);gateReleased=true;job.Finalizing=false;}}
+            // Keep the public state in Finalizing until every writer/SQLite handle has closed.
+            // The guarded runner releases admission only after SimulateAsync fully returns.
+            if(state!="Running"){lock(sync){job.LiveResults.Clear();job.LiveByCategory.Clear();}}
             lastCommit = clock.ElapsedMilliseconds;
             if (state == "Running" && new DriveInfo(Path.GetPathRoot(job.Folder)!).AvailableFreeSpace < 1024L * 1024 * 1024) throw new IOException("Disk low-water stop.");
         }
@@ -1601,7 +1603,7 @@ public sealed partial class DataFileWorkspace
                 var terminalOrdered=job.StallOrderedCounters?.Invoke();
                 job.StallOrderedCounters=terminalOrdered is null?null:FreezeOrderedCapture(terminalOrdered);
                 job.RequestStages=null;job.StallCounters=null;job.StallResultQueueCount=null;job.LiveStages=null;
-                if(!gateReleased)ReleaseSimulationGate(job);job.Finalizing=false;
+
             }
         }
     }

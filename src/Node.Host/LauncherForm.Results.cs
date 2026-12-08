@@ -27,7 +27,7 @@ internal sealed partial class LauncherForm
     }
     private static string FilePhaseText(DataFileView view) => view.Stopping?"停止中（不再领取新账号，等待已领取线程全部完成并入库）":view.Paused?"已暂停（不再领取新账号，已领取线程继续完成并入库）":!view.ValidationStarted
         ? view.State switch { "Ready"=>"快速可读性检查通过（账号----密码），点击开始验证", "Running"=>"扫描中，尚未开始验证", "Completed"=>"文件已就绪，点击开始验证", "Cancelled"=>"扫描已停止，可直接流式验证", _=>"文件未就绪："+DisplayText(view.Error) }
-        : view.State switch { "Running"=>"验证中", "Completed"=>"验证完成，可分类导出", "Cancelled" or "Interrupted"=>$"已完成 {view.RowsCommitted:N0} 行；历史只读，重新选择TXT时建议从第 {Math.Max(1,view.StartRow)+view.RowsCommitted:N0} 行开始", _=>"验证未完成："+DisplayText(view.Error) };
+        : view.State switch { "Running"=>"验证中", "Completed"=>"验证完成，可分类导出", "Cancelled" or "Interrupted"=>$"已完成 {view.RowsCommitted:N0} 行；当前任务结果保留，重新选择TXT时建议从第 {Math.Max(1,view.StartRow)+view.RowsCommitted:N0} 行开始", _=>"验证未完成："+DisplayText(view.Error) };
     private void ApplyFileSummary(DataFileView view)
     {
         if(!dataResultsView)return;tableTitle.Text="当前任务结果";

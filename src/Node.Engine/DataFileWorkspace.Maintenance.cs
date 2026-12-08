@@ -69,7 +69,7 @@ public sealed partial class DataFileWorkspace
         Job[] stale;
         lock(sync)stale=jobs.Where(item=>item.Key.StartsWith(owner+":",StringComparison.Ordinal))
             .Where(item=>item.Value.View.Id!=keep&&item.Value.View.Id!=preflight)
-            .Where(item=>item.Value.Runner is null||item.Value.Runner.IsCompleted)
+            .Where(item=>item.Value.Runner is null||item.Value.Runner.IsCompleted||(!item.Value.Finalizing&&item.Value.View.State!="Running"))
             .Select(item=>item.Value).ToArray();
         foreach(var job in stale)
         {

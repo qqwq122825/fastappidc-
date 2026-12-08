@@ -128,7 +128,7 @@ Add("stop, pick a new file, start again works and the stopped task is gone",asyn
     True(lab.Current("self")?.Id==startedB.Id,"current task is the new one");
     var listed=TaskDatabaseInspector.List(data).Select(item=>item.Name).ToArray();
     True(listed.Contains("second.txt"),"new task database present");
-    True(listed.Contains(input.Split('/')[^1]),"stopped task database stays on disk for CLI export");
+    True(listed.Contains(Path.GetFileName(input)),"stopped task database stays on disk for CLI export");
     Directory.Delete(Path.GetDirectoryName(data)!,true);
 });
 
@@ -199,6 +199,26 @@ Add("re-running a stopped task goes through a fresh registration, not the old on
     Directory.Delete(Path.GetDirectoryName(data)!,true);
 });
 
+
+Add("terminal state releases SQLite and result handles before new task admission",async()=>
+{
+    var (data,input)=Fixture(100);
+    using(var lab=new DataFileWorkspace(data))
+    {
+        for(var attempt=0;attempt<3;attempt++)
+        {
+            var ready=lab.StartLocal("self",input,true);
+            var done=await Done(lab,lab.StartSimulation("self",ready.Id,new FileSimulationRequest{Concurrency=4,DelayMs=1,ValidateRowFormat=false}).Id);
+            foreach(var name in new[]{"results.sqlite","rows.bin"})
+            {
+                using var exclusive=new FileStream(Path.Combine(data,done.ResultDirectory,name),FileMode.Open,FileAccess.ReadWrite,FileShare.None);
+                True(exclusive.Length>0,"terminal task releases "+name);
+            }
+            EqualNumber(100,TaskDatabaseInspector.List(data).Single(item=>item.Id==done.Id).DatabaseRows,"completed database remains readable for CLI export");
+        }
+    }
+    Directory.Delete(Path.GetDirectoryName(data)!,true);
+});
 
 var results=new List<object>();var failed=0;
 foreach(var (name,run) in cases)
