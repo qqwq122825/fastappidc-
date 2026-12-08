@@ -159,6 +159,13 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         return SnapshotOf(view);
     }
 
+    /// <summary>累计平均速度（条/秒，引擎维护，含全部分类）。</summary>
+    public double RowsPerSecond(Guid owner, Guid id)
+    {
+        var view = workspace.Get(Key(owner), id.ToString("N"));
+        return view.RowsPerSecond;
+    }
+
     /// <summary>八类验证计数（契约外读扩展，供进度面板显示）。</summary>
     public long[] Counts(Guid owner, Guid id)
     {

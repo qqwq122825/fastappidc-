@@ -61,9 +61,6 @@ internal sealed class DashboardPanel : UserControl
 
     private Guid? preparedHandle;
     private Guid? runHandle;
-    private long lastCommitted;
-    private double rowsPerSecond;
-    private DateTime lastSample = DateTime.UtcNow;
     private int page;
 
     internal DashboardPanel(RealTaskFacade facade, ProviderSettingsStore store, Guid owner)
@@ -319,7 +316,7 @@ internal sealed class DashboardPanel : UserControl
             stateText.Text = "正在识别编码…";
             var handle = facade.StartLocal(owner, path, true);
             preparedHandle = handle.Id;
-            runHandle = null; lastCommitted = 0; rowsPerSecond = 0; page = 0;
+            runHandle = null; page = 0;
             fileInfo.Text = $"{info.Name} · {info.Length:N0} 字节";
             stateText.Text = "已选择，点开始后才读取。";
             await RefreshAsync().ConfigureAwait(true);
@@ -340,7 +337,7 @@ internal sealed class DashboardPanel : UserControl
                 DeviceUses: (int)deviceUses.Value);
             var handle = facade.StartSimulation(owner, preparedHandle.Value, options);
             runHandle = handle.Id;
-            lastCommitted = 0; rowsPerSecond = 0; page = 0;
+            page = 0;
             stateText.Text = "已受理，后台正在准备。";
             start.Enabled = false; pause.Enabled = true; cancel.Enabled = true;
             await RefreshAsync().ConfigureAwait(true);
@@ -426,16 +423,11 @@ internal sealed class DashboardPanel : UserControl
             var remaining = Math.Max(0, snapshot.Total - snapshot.Committed);
             leftValue.Text = remaining.ToString("N0");
 
-            var now = DateTime.UtcNow;
-            var elapsed = (now - lastSample).TotalSeconds;
-            if (elapsed >= 0.4)
-            {
-                var delta = snapshot.Committed - lastCommitted;
-                if (delta > 0) rowsPerSecond = delta / elapsed;
-                lastCommitted = snapshot.Committed; lastSample = now;
-            }
-            speedValue.Text = rowsPerSecond > 0 ? $"{rowsPerSecond:N0}/秒" : "—";
-            estimateText.Text = rowsPerSecond > 0 && remaining > 0 ? $"约 {TimeSpan.FromSeconds(remaining / rowsPerSecond):hh\\:mm\\:ss} 后完成" : "";
+            var rate = facade.RowsPerSecond(owner, id);
+            speedValue.Text = rate > 0 ? $"{rate:N1}/秒" : "—";
+            estimateText.Text = rate > 0 && remaining > 0
+                ? $"{rate * 3600:N0} 条/小时 · 预计剩余 {TimeSpan.FromSeconds(remaining / rate):hh:mm:ss}"
+                : "— 条/小时 · 预计剩余 未开始";
 
             var counts = facade.Counts(owner, id);
             for (var i = 0; i < 8; i++) categoryValues[i].Text = counts[i].ToString("N0");
