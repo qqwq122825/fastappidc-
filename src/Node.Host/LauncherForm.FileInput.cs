@@ -45,23 +45,4 @@ internal sealed partial class LauncherForm
         control.ControlAdded+=(_,e)=>{if(e.Control is not null)WireFileDropTargets(e.Control);};
         foreach(var child in control.Controls.Cast<Control>().ToArray())WireFileDropTargets(child);
     }
-    internal object SpeedFileContract(string path)
-    {
-        activityTimer.Stop();var root=Path.Combine(Path.GetTempPath(),"node-ui-input-"+Guid.NewGuid().ToString("N"));using var lab=new DataFileWorkspace(root);
-        var ready=lab.StartLocal("self",path,true);var calls=new List<string>();LocalDataFileRequest? request=null;
-        var opening=new LocalFileOpenView{Ticket="fixture-open",State="Completed",Name=ready.Name,BytesProcessed=ready.TotalBytes,TotalBytes=ready.TotalBytes,Encoding=ready.HeaderEncoding,Message="标准UTF-8文件已就绪。",Result=ready};
-        baseUrl="http://127.0.0.1/";mockProxyFlow.Checked=false;contractApi=(route,body)=>{calls.Add(route);if(route=="/local-file-open"){request=(LocalDataFileRequest)body!;return opening;}if(route=="/local-file-open/"+opening.Ticket)return opening;if(route=="/files/current")return ready;if(route.Contains("/rows?"))return new DataFilePage();throw new InvalidOperationException(route);};
-        try
-        {
-            var accepted=HandleDroppedFilesAsync(new DataObject(DataFormats.FileDrop,new[]{path})).GetAwaiter().GetResult();var recognition=dataFileInfo.Text;
-            var rejects=new List<object>();
-            foreach(var bad in new[]{new[]{path,path},new[]{Path.ChangeExtension(path,".zip")},new[]{Path.GetDirectoryName(path)!}})
-            {
-                var ok=HandleDroppedFilesAsync(new DataObject(DataFormats.FileDrop,bad)).GetAwaiter().GetResult();var before=calls.Count;StartDataSimulationAsync().GetAwaiter().GetResult();rejects.Add(new{rejected=!ok,blocksStart=fileInputFailed&&calls.Count==before,message=dataFileInfo.Text});
-            }
-            var recovered=HandleDroppedFilesAsync(new DataObject(DataFormats.FileDrop,new[]{path})).GetAwaiter().GetResult();
-            return new{dropAccepted=accepted,recoveredAfterInvalid=recovered&&!fileInputFailed,prepareOnly=request?.PrepareOnly==true,registeredPath=request?.Path,recognition,headerEncoding=ready.HeaderEncoding,detectedRecordFormat=ready.DetectedRecordFormat,fileBytes=ready.TotalBytes,conversionProgressVisible=fileOpenProgress.Visible,openProtocol=calls.Contains("/local-file-open"),wholeWindowDrop=fileDropTargets.Contains(this),gridDrop=fileDropTargets.Contains(grid),apiBoxDrop=fileDropTargets.Contains(sourceUrl),dropTargetCount=fileDropTargets.Count,rejections=rejects,paths=calls,backendNetworkStarted=false,windowShown=false};
-        }
-        finally{contractApi=null;baseUrl="";}
-    }
 }

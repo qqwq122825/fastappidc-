@@ -158,7 +158,7 @@ internal static class Program
             {
                 app.StartAsync().GetAwaiter().GetResult();
                 webApp = app;
-                webUrl = app.Urls.FirstOrDefault() ?? "";
+                webUrl = (app.Urls.FirstOrDefault() ?? "") + "offline/";
                 return webUrl;
             }
             catch { try { app.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch { } return ""; }

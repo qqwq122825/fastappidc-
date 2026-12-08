@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.IO.Compression;
 using Node.Contracts;
 using Node.Contracts.Ui;
 using Node.Engine;
@@ -43,6 +44,11 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
 
     public RealTaskFacade(string dataRoot)
     {
+        var legacy = (Environment.GetEnvironmentVariable("NODE_APPLE_MODE") ?? "").Trim();
+        if (legacy.Equals("simulate", StringComparison.OrdinalIgnoreCase) ||
+            legacy.Equals("sim", StringComparison.OrdinalIgnoreCase) ||
+            legacy.Equals("mock", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("离线模拟模式已移除，请删除 NODE_APPLE_MODE=simulate 配置后重试。");
         this.dataRoot = Path.GetFullPath(dataRoot);
         Directory.CreateDirectory(this.dataRoot);
         // main 的真实 Apple 工作区：设备注册 + GSA 校验 + Anisette 公共头。
@@ -107,13 +113,44 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         }, ct);
     }
 
-    public Task<long> ExportAsync(Guid owner, Guid id, ResultCategory category, Stream stream,
+    public async Task<long> ExportAsync(Guid owner, Guid id, ResultCategory category, Stream stream,
         CancellationToken ct, IProgress<long>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        var engineCategory = category == ResultCategory.All ? "all" : CategoryToEngine[category];
-        return workspace.ExportAsync(Key(owner), id.ToString("N"), engineCategory, stream, ct,
-            progress is null ? null : (done, _) => progress.Report(done));
+        var key = Key(owner);
+        var idStr = id.ToString("N");
+        if (category != ResultCategory.All)
+        {
+            // 单分类：账号----密码 TXT
+            return await workspace.ExportAccountPasswordAsync(key, idStr, CategoryToEngine[category],
+                stream, ct, (_, count) => progress?.Report(count)).ConfigureAwait(false);
+        }
+        // 全量：打包有账号密码的分类为 ZIP
+        var entries = new (string Category, string Name)[]
+        {
+            ("PasswordCorrect","密码正确.txt"), ("PasswordIncorrect","密码错误.txt"),
+            ("NotActivated","未激活.txt"), ("Locked","锁定.txt"), ("TwoFactor","双重验证.txt"),
+            ("NotExists","不存在.txt"), ("Timeout","超时.txt"), ("Other","其他.txt"),
+            ("Parsed","解析成功未验证.txt"), ("Skipped","已成功跳过.txt")
+        };
+        long totalRows = 0;
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
+        foreach (var (engineCategory, name) in entries)
+        {
+            var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
+            await using var entryStream = entry.Open();
+            long categoryRows = 0;
+            try
+            {
+                await workspace.ExportAccountPasswordAsync(key, idStr, engineCategory, entryStream, ct,
+                    (_, count) => categoryRows = count).ConfigureAwait(false);
+            }
+            catch (FormatException) { /* 空分类或该分类无账号密码：保留零字节条目 */ }
+            totalRows += categoryRows;
+            progress?.Report(totalRows);
+        }
+        await stream.FlushAsync(ct).ConfigureAwait(false);
+        return totalRows;
     }
 
     public Snapshot Snapshot(Guid owner, Guid id)
@@ -220,12 +257,14 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
             "Preparing" => TaskPhase.Preparing,
             "Completed" => TaskPhase.Completed,
             "Cancelled" => TaskPhase.Cancelled,
-            "Failed" => TaskPhase.Faulted,
+            "Failed" or "Interrupted" => TaskPhase.Faulted,
+            "Running" when view.Stopping => TaskPhase.Draining,
             "Running" when view.Paused => TaskPhase.Paused,
             _ => TaskPhase.Running
         };
+        var handedOff = Math.Max(view.RowsFinished, view.RowsCommitted);
         return new Snapshot(Guid.Parse(view.Id), phase, view.TotalRows,
-            view.RowsFinished, view.RowsCommitted, view.RowsCommitted)
+            handedOff, view.RowsCommitted, view.RowsCommitted)
         {
             DevicePoolCount = view.DeviceIdle + view.DeviceLeased + view.DeviceRegistering,
             EntryPoolCount = null,

@@ -65,11 +65,6 @@ internal static class Program
         {
             using var form=new LauncherForm();Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(form.HistoryUiContract(args.Contains("--screenshot",StringComparer.Ordinal)?args[Array.IndexOf(args,"--screenshot")+1]:null)));return;
         }
-        if(args.Contains("--speed-file-contract",StringComparer.Ordinal))
-        {
-            var at=Array.IndexOf(args,"--input");if(at<0||at+1>=args.Length){Environment.ExitCode=2;return;}
-            using var form=new LauncherForm();Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(form.SpeedFileContract(args[at+1])));return;
-        }
         if (args.Contains("--data-task-contract", StringComparer.Ordinal))
         {
             using var form = new LauncherForm(); Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(form.DataTaskContract())); return;

@@ -165,7 +165,7 @@ public sealed partial class DataFileWorkspace
     }
     // Bounded per-line conversion, never export rendered/truncated grid cells.
     // No headers/status/proxy columns, no password trimming, UTF8(no BOM)+CRLF.
-    private async Task<long> ExportAccountPasswordAsync(string owner,string id,string category,Stream output,CancellationToken token,Action<long,long> progress)
+    public async Task<long> ExportAccountPasswordAsync(string owner,string id,string category,Stream output,CancellationToken token,Action<long,long> progress)
     {
         var job=Find(owner,id);var view=Get(owner,id);if(view.SqliteResultsVersion>0)return await SqliteResultStore.Export(job.Folder,category,output,false,token,progress,CommittedLastLine(view),Math.Max(1,view.StartRow));VerifySource(job);
         var total=category=="all"?view.RowsCommitted:view.Counts.GetValueOrDefault(category);var clock=Stopwatch.StartNew();

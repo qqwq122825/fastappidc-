@@ -388,13 +388,22 @@ internal sealed class DashboardPanel : UserControl
             FileName = category == ResultCategory.All ? "导出.zip" : "导出.txt"
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        var final = dialog.FileName;
+        var temp = final + ".part";
         try
         {
-            await using var stream = File.Create(dialog.FileName);
-            var written = await facade.ExportAsync(owner, id, category, stream, CancellationToken.None).ConfigureAwait(true);
-            stateText.Text = $"已导出 {written:N0} 行。";
+            await using (var stream = File.Create(temp))
+            {
+                var written = await facade.ExportAsync(owner, id, category, stream, CancellationToken.None).ConfigureAwait(true);
+                stateText.Text = $"已导出 {written:N0} 行。";
+            }
+            File.Move(temp, final, overwrite: true);
         }
-        catch (Exception error) { stateText.Text = "导出失败：" + error.Message; }
+        catch (Exception error)
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            stateText.Text = "导出失败：" + error.Message;
+        }
     }
 
     private async Task RefreshAsync()
