@@ -209,8 +209,37 @@ $('cancel').addEventListener('click',async()=>{
 $('filter').addEventListener('change',()=>{page=0;refresh();});
 $('prev').addEventListener('click',()=>{if(page>0){page--;refresh();}});
 $('next').addEventListener('click',()=>{page++;refresh();});
-$('export').addEventListener('click',()=>{if(runId)location.href='offline/tasks/'+encodeURIComponent(runId)+'/export?category='+$('filter').value;});
-$('exportDetails').addEventListener('click',()=>{if(runId)location.href='offline/tasks/'+encodeURIComponent(runId)+'/export?category=0';});
+async function downloadExport(category){
+  if(!runId)return;
+  const url='offline/tasks/'+encodeURIComponent(runId)+'/export?category='+category;
+  try{
+    message('正在导出…');
+    const r=await fetch(url);
+    if(!r.ok)throw Error('导出失败 '+(r.status===401?'需要访问密码':r.status));
+    const total=Number(r.headers.get('Content-Length')||0);
+    const reader=r.body.getReader();
+    const chunks=[];let received=0;
+    while(true){
+      const {done,value}=await reader.read();
+      if(done)break;
+      chunks.push(value);received+=value.length;
+      message(total>0?('正在导出… '+Math.round(received/total*100)+'%'):('正在导出… '+(received/1048576).toFixed(1)+' MB'));
+    }
+    const disposition=r.headers.get('Content-Disposition')||'';
+    const match=disposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)/i);
+    const fallback=(category===0?'全部结果_账号密码.zip':'结果_'+category+'_账号密码.txt');
+    const name=match?decodeURIComponent(match[1]):fallback;
+    const blob=new Blob(chunks);
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download=name;
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    message('导出完成：'+name);
+  }catch(e){message(e.message,true);}
+}
+$('export').addEventListener('click',()=>downloadExport($('filter').value));
+$('exportDetails').addEventListener('click',()=>downloadExport(0));
 $('clearView').addEventListener('click',()=>{
   if(runId&&![5,6,7].includes(lastPhase)){message('任务结束前不能清空界面。',true);return;}
   runId=null;sourceId=null;lastPhase=0;page=0;

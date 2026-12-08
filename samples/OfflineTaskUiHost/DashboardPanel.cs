@@ -49,6 +49,7 @@ internal sealed class DashboardPanel : UserControl
         ["密码正确", "密码错误", "未激活", "锁定", "双重验证", "不存在", "超时", "其他"];
     private readonly Label stateText = new() { AutoSize = true, ForeColor = Color.FromArgb(74, 96, 114) };
     private readonly Label estimateText = new() { AutoSize = true, ForeColor = Color.FromArgb(74, 96, 114) };
+    private readonly ProgressBar exportProgress = new() { Width = 220, Height = 16, Visible = false, Style = ProgressBarStyle.Continuous, Margin = new Padding(12, 4, 0, 0) };
     private readonly TextBox query = new() { Width = 220, PlaceholderText = "完整账号精确查询" };
     private readonly ComboBox filter = new() { Width = 130, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly Button doQuery = new() { Text = "查询", Width = 62 };
@@ -185,6 +186,7 @@ internal sealed class DashboardPanel : UserControl
         footer.Controls.Add(stateText);
         footer.Controls.Add(new Label { Text = "   ", AutoSize = true });
         footer.Controls.Add(estimateText);
+        footer.Controls.Add(exportProgress);
         progress.Controls.Add(footer, 0, 2);
         host.Controls.Add(progress, 0, 0);
 
@@ -395,13 +397,25 @@ internal sealed class DashboardPanel : UserControl
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         var final = dialog.FileName;
         var temp = final + ".part";
-        var progress = new Progress<long>(n => stateText.Text = $"正在导出… {n:N0} 行");
+        long expected;
+        try { expected = category == ResultCategory.All ? facade.Snapshot(owner, id).Committed : facade.Counts(owner, id)[(int)category - 1]; }
+        catch { expected = 0; }
+        exportProgress.Style = expected > 0 ? ProgressBarStyle.Continuous : ProgressBarStyle.Marquee;
+        exportProgress.Maximum = expected > 0 ? (int)Math.Min(expected, int.MaxValue) : 100;
+        exportProgress.Value = 0;
+        exportProgress.Visible = true;
+        var progress = new Progress<long>(n =>
+        {
+            stateText.Text = $"正在导出… {n:N0} 行";
+            if (expected > 0) exportProgress.Value = (int)Math.Min(n, exportProgress.Maximum);
+        });
         try
         {
             await using (var stream = File.Create(temp))
             {
                 var written = await facade.ExportAsync(owner, id, category, stream, CancellationToken.None, progress).ConfigureAwait(true);
                 stateText.Text = $"已导出 {written:N0} 行 → {Path.GetFileName(final)}";
+                exportProgress.Value = exportProgress.Maximum;
             }
             File.Move(temp, final, overwrite: true);
         }
@@ -409,6 +423,11 @@ internal sealed class DashboardPanel : UserControl
         {
             try { if (File.Exists(temp)) File.Delete(temp); } catch { }
             stateText.Text = "导出失败：" + error.Message;
+        }
+        finally
+        {
+            exportProgress.Visible = false;
+            exportProgress.Style = ProgressBarStyle.Continuous;
         }
     }
 
