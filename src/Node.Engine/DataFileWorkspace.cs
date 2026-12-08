@@ -540,6 +540,18 @@ public sealed partial class DataFileWorkspace : IDisposable
         }
         return new(){Total=rows.Count,HasMore=more,Query=query,Page=1,PageSize=size,Rows=rows,LiveCache=true,LiveCapacity=LiveResultCapacity,ReturnedTotal=view.RowsFinished,QueryMs=clock.Elapsed.TotalMilliseconds};
     }
+    /// <summary>始终从 SQLite 已提交前缀分页，运行中也可读稳定结果（不依赖内存缓存）。</summary>
+    public DataFilePage PageCommitted(string owner,string id,string category,long page,int size)
+    {
+        Category(category);
+        if(page<1||size is <1 or >500)throw new ArgumentException("Invalid page.");
+        var clock=Stopwatch.StartNew();var job=Find(owner,id);var view=Get(owner,id);
+        var total=category=="all"?view.RowsCommitted:view.Counts.GetValueOrDefault(category);
+        var skip=checked((page-1)*size);
+        var rows=skip>=total?[]:SqliteResultStore.Read(job.Folder,category,skip,(int)Math.Min(size,total-skip),Math.Max(1,view.StartRow)-1,CommittedLastLine(view));
+        return new(){Total=total,Page=page,PageSize=size,Rows=rows,QueryMs=clock.Elapsed.TotalMilliseconds};
+    }
+
     public async Task<long> ExportAsync(string owner, string id, string category, Stream output, CancellationToken token, Action<long, long>? progress = null)
     {
         var exportClock = Stopwatch.StartNew();

@@ -107,7 +107,8 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         {
             ct.ThrowIfCancellationRequested();
             // OP 契约页码 0 起，引擎页码 1 起。
-            var dataPage = workspace.Page(Key(owner), id.ToString("N"), engineCategory, page + 1, size);
+            // 始终读 SQLite 已提交前缀，避免运行中内存缓存与统计不一致导致表格空。
+            var dataPage = workspace.PageCommitted(Key(owner), id.ToString("N"), engineCategory, page + 1, size);
             var rows = dataPage.Rows.Select(RowOf).ToImmutableArray();
             return new PagedRows(page, size, dataPage.Total, rows);
         }, ct);
