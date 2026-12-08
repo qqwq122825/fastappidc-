@@ -23,6 +23,8 @@ public sealed class ProviderSettings
     public int ListenPort { get; set; } = 8776;
     /// <summary>网页访问密码；空表示无需密码（仅回环）。</summary>
     public string AccessPassword { get; set; } = "";
+    /// <summary>允许外部 HTTP 访问（监听 0.0.0.0）；关闭则仅监听 127.0.0.1。</summary>
+    public bool ExternalHttp { get; set; }
 
     public void Validate()
     {

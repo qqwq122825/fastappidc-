@@ -97,12 +97,12 @@ internal static class Program
             Text = "设置", StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
             MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(470, 320), ShowInTaskbar = false
         };
-        var content = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 4 };
+        var content = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 5 };
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        var port = new NumericUpDown { Minimum = 1024, Maximum = 65535, Value = Math.Clamp(current.ListenPort, 1024, 65535), Dock = DockStyle.Fill };
+        var enableHttp = new CheckBox { Text = "允许外部 HTTP 访问", Checked = current.ExternalHttp, AutoSize = true };
+        var port = new NumericUpDown { Minimum = 1024, Maximum = 65535, Value = Math.Clamp(current.ListenPort, 1024, 65535), Width = 120 };
         var password = new TextBox { Text = current.AccessPassword, UseSystemPasswordChar = true, Dock = DockStyle.Fill };
-        var dir = new Label { Text = dataRoot, AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = Color.FromArgb(74, 96, 114), TextAlign = ContentAlignment.MiddleLeft };
         void Field(int row, string text, Control control)
         {
             content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -110,20 +110,22 @@ internal static class Program
             control.Margin = new Padding(0, 8, 0, 0);
             content.Controls.Add(control, 1, row);
         }
-        Field(0, "服务端口", port);
-        Field(1, "访问密码", password);
-        Field(2, "数据目录", dir);
+        content.Controls.Add(enableHttp, 0, 0);
+        content.SetColumnSpan(enableHttp, 2);
+        content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        Field(1, "服务端口（内外共用）", port);
+        Field(2, "访问密码", password);
         var note = new Label
         {
-            AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray, Margin = new Padding(0, 16, 0, 0),
-            Text = "网页模式（打开网页）使用上述端口；访问密码为空表示仅本机回环、无需密码。"
+            AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray, Margin = new Padding(0, 18, 0, 0),
+            Text = "本地和外部共用上述端口；关闭外部仅监听127.0.0.1。外部 HTTP 不加密，仅适合可信网络；本程序不会开放防火墙。应用后重启网页服务，终止当前任务。"
         };
         content.Controls.Add(note, 0, 3);
         content.SetColumnSpan(note, 2);
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var footer = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(18, 0, 18, 14) };
         var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var apply = new Button { Text = "应用", AutoSize = true, DialogResult = DialogResult.OK };
+        var apply = new Button { Text = "应用并重启服务", AutoSize = true, DialogResult = DialogResult.OK };
         footer.Controls.Add(apply);
         footer.Controls.Add(cancel);
         dialog.Controls.Add(content);
@@ -136,6 +138,7 @@ internal static class Program
             {
                 current.ListenPort = (int)port.Value;
                 current.AccessPassword = password.Text;
+                current.ExternalHttp = enableHttp.Checked;
                 store.Save(current);
             }
             catch (Exception error) { MessageBox.Show(dialog, error.Message, "设置未保存", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
@@ -149,8 +152,14 @@ internal static class Program
             if (webUrl is not null) return webUrl;
             var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [], ContentRootPath = AppContext.BaseDirectory });
             builder.Logging.ClearProviders();
-            var listenPort = Math.Clamp(store.Load().ListenPort, 1024, 65535);
-            builder.WebHost.ConfigureKestrel(options => { options.AddServerHeader = false; options.Listen(IPAddress.Loopback, listenPort); });
+            var savedSettings = store.Load();
+            var listenPort = Math.Clamp(savedSettings.ListenPort, 1024, 65535);
+            builder.WebHost.ConfigureKestrel(options =>
+            {
+                options.AddServerHeader = false;
+                if (savedSettings.ExternalHttp) options.ListenAnyIP(listenPort);
+                else options.Listen(IPAddress.Loopback, listenPort);
+            });
             var app = builder.Build();
             OfflineTaskUi.TaskWeb.Map(app, facade, _ => HostOwner, (owner, body, token) => StageUploadAsync(facade, owner, body, token));
             ProviderWeb.Map(app, facade, store, HostOwner);
