@@ -33,6 +33,7 @@ internal static class Program
         var facade = new RealTaskFacade(dataRoot);
         var settingsStore = new ProviderSettingsStore(dataRoot);
 
+        LauncherForm.InProcessRoute = HostRouting.Create(facade, settingsStore, HostOwner);
         LauncherForm.StartLocalService = () =>
         {
             var url = EnsureWeb(facade, settingsStore);

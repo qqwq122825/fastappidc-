@@ -1,0 +1,208 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Node.Contracts;
+using Node.Contracts.Ui;
+using Node.Probes;
+using Node.Real.Facade;
+
+namespace OfflineTaskUiHost;
+
+/// <summary>桌面进程内路由：把 LauncherForm 的 ApiAsync 路径直接映射到 facade，不走 HTTP。</summary>
+internal static class HostRouting
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static Guid? currentId;
+    private static readonly Dictionary<string, LocalFileOpenView> LocalOpens = [];
+    private static readonly object Sync = new();
+
+    internal static Func<string, HttpMethod, object?, CancellationToken, Task<object?>> Create(RealTaskFacade facade, ProviderSettingsStore store, Guid owner)
+        => (path, method, body, token) => Route(facade, store, owner, path, method, body, token);
+
+    private static T BodyAs<T>(object? body)
+    {
+        if (body is T typed) return typed;
+        if (body is null) return default!;
+        return JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(body, Json), Json)!;
+    }
+
+    private static async Task<object?> Route(RealTaskFacade facade, ProviderSettingsStore store, Guid owner,
+        string path, HttpMethod method, object? body, CancellationToken token)
+    {
+        var uri = new Uri("http://local" + path);
+        var route = uri.AbsolutePath;
+        var query = ParseQuery(uri.Query);
+        string Q(string name) => query.TryGetValue(name, out var v) ? v : "";
+
+        if (route == "/files/current")
+        {
+            lock (Sync)
+            {
+                if (currentId is not Guid id) return null;
+                return facade.ViewOf(owner, id);
+            }
+        }
+
+        if (route.StartsWith("/files/") && route.EndsWith("/rows"))
+        {
+            var id = Guid.Parse(route.Split('/')[2]);
+            var category = Q("category") is { Length: > 0 } c ? c : "all";
+            if (category == "0") category = "all";
+            var page = int.TryParse(Q("page"), out var pv) ? Math.Max(1, pv) : 1;
+            var size = int.TryParse(Q("size"), out var sv) ? Math.Clamp(sv, 1, 100) : 100;
+            return facade.PageRows(owner, id, category, page - 1, size);
+        }
+
+        if (route.StartsWith("/files/") && (route.EndsWith("/simulate") || route.EndsWith("/repeat")))
+        {
+            var id = Guid.Parse(route.Split('/')[2]);
+            var options = method == HttpMethod.Post && body is not null ? BodyAs<SimulationOptions>(body) : new SimulationOptions();
+            var view = facade.StartSimulationNative(owner, id, options);
+            lock (Sync) currentId = Guid.Parse(view.Id);
+            return view;
+        }
+
+        if (route.StartsWith("/files/") && route.EndsWith("/pause"))
+        {
+            var id = Guid.Parse(route.Split('/')[2]);
+            var paused = true;
+            if (body is not null)
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(JsonSerializer.Serialize(body, Json));
+                    paused = !(doc.RootElement.TryGetProperty("paused", out var p) && p.ValueKind == JsonValueKind.False);
+                }
+                catch (JsonException) { }
+            }
+            facade.Pause(owner, id, paused);
+            return facade.ViewOf(owner, id);
+        }
+
+        if (route.StartsWith("/files/") && route.EndsWith("/cancel"))
+        {
+            var id = Guid.Parse(route.Split('/')[2]);
+            facade.Cancel(owner, id);
+            return facade.ViewOf(owner, id);
+        }
+
+        if (route.StartsWith("/files/") && route.EndsWith("/exports"))
+        {
+            var id = Guid.Parse(route.Split('/')[2]);
+            var category = Q("category") is { Length: > 0 } cc ? cc : "all";
+            return facade.Workspace.StartExport(owner.ToString("N"), id.ToString("N"), category, "accountPasswordBundle");
+        }
+
+        if (route.StartsWith("/file-exports/") && route.EndsWith("/download-ticket"))
+        {
+            var id = route.Split('/')[2];
+            return new { url = $"/file-exports/{id}/download" };
+        }
+
+        if (route.StartsWith("/file-exports/"))
+        {
+            var id = route.Split('/')[2];
+            return facade.Workspace.GetExport(owner.ToString("N"), id);
+        }
+
+        if (route == "/proxy-api/settings")
+        {
+            if (method == HttpMethod.Get)
+            {
+                var s = store.Load();
+                return new
+                {
+                    listenPort = s.ListenPort, startRow = (long)s.StartRow,
+                    publicHeadersThroughProxy = s.PublicHeadersThroughProxy, publicHeaderReuse = s.PublicHeaderReuse,
+                    proxyMaxUses = 0, deviceMaxUses = s.DeviceMaxUses, deviceCooldownSeconds = s.DeviceCooldownSeconds,
+                    skipAfterAccountSuccess = s.SkipAfterAccountSuccess, lowIpMode = s.LowIpMode, debugMode = s.DebugMode,
+                    sourceUrl = s.SourceUrl, proxyKind = 2, concurrency = s.Concurrency,
+                    retryCount = s.RetryCount, timeoutSeconds = s.TimeoutSeconds
+                };
+            }
+            var posted = BodyAs<ProxyApiSettings>(body);
+            var current = store.Load();
+            current.SourceUrl = posted.SourceUrl;
+            current.Concurrency = posted.Concurrency;
+            current.RetryCount = posted.RetryCount;
+            current.TimeoutSeconds = posted.TimeoutSeconds;
+            current.StartRow = posted.StartRow;
+            current.PublicHeaderReuse = posted.PublicHeaderReuse;
+            current.DeviceMaxUses = posted.DeviceMaxUses;
+            current.DeviceCooldownSeconds = posted.DeviceCooldownSeconds;
+            current.LowIpMode = posted.LowIpMode;
+            current.PublicHeadersThroughProxy = posted.PublicHeadersThroughProxy;
+            current.SkipAfterAccountSuccess = posted.SkipAfterAccountSuccess;
+            current.DebugMode = posted.DebugMode;
+            store.Save(current);
+            return new { saved = true };
+        }
+
+        if (route == "/proxy-api/connectivity")
+        {
+            var settings = body is not null ? BodyAs<ProxyApiSettings>(body) : null;
+            settings ??= new ProxyApiSettings { SourceUrl = store.Load().SourceUrl, TimeoutSeconds = store.Load().TimeoutSeconds };
+            var service = new ProxyConnectivityService();
+            return await service.TestAsync(settings, token).ConfigureAwait(false);
+        }
+
+        if (route == "/local-file-open" && method == HttpMethod.Post)
+        {
+            using var doc = JsonDocument.Parse(JsonSerializer.Serialize(body, Json));
+            var filePath = doc.RootElement.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "";
+            if (filePath.Length == 0) throw new InvalidOperationException("缺少文件路径。");
+            var handle = facade.StartLocal(owner, filePath, true);
+            var data = facade.ViewOf(owner, handle.Id);
+            var opening = new LocalFileOpenView
+            {
+                Ticket = handle.Id.ToString("N"), State = "Completed", Name = data.Name,
+                BytesProcessed = data.TotalBytes, TotalBytes = data.TotalBytes,
+                Encoding = data.HeaderEncoding, Message = "文件已登记。", Result = data
+            };
+            lock (Sync) { LocalOpens[opening.Ticket] = opening; currentId = handle.Id; }
+            return opening;
+        }
+
+        if (route.StartsWith("/local-file-open/"))
+        {
+            var ticket = route.Split('/')[2];
+            lock (Sync) return LocalOpens.TryGetValue(ticket, out var opening) ? opening : null;
+        }
+
+        if (route == "/files/clear")
+        {
+            facade.Workspace.ClearData();
+            lock (Sync) { LocalOpens.Clear(); currentId = null; }
+            return new { cleared = true };
+        }
+
+        if (route == "/files/history")
+        {
+            return facade.Workspace.History(owner.ToString("N"));
+        }
+
+        if (route == "/activity")
+        {
+            lock (Sync)
+            {
+                if (currentId is not Guid id) return new { fileBusy = false, cpuBusy = false };
+                var view = facade.ViewOf(owner, id);
+                return new { fileBusy = view.State == "Running", cpuBusy = false, state = view.State, rowsCommitted = view.RowsCommitted, rowsFinished = view.RowsFinished };
+            }
+        }
+
+        throw new InvalidOperationException("未映射的进程内路由：" + path);
+    }
+
+    private static Dictionary<string, string> ParseQuery(string query)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (query.Length <= 1) return result;
+        foreach (var part in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var index = part.IndexOf('=');
+            if (index < 0) result[Uri.UnescapeDataString(part)] = "";
+            else result[Uri.UnescapeDataString(part[..index])] = Uri.UnescapeDataString(part[(index + 1)..]);
+        }
+        return result;
+    }
+}

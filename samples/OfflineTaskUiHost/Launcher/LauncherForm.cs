@@ -93,9 +93,18 @@ internal sealed partial class LauncherForm : Form
     }
 
     private Func<string,object?,object?>? contractApi;
+    /// <summary>由宿主注入：进程内路由，直接调用 facade，不走 HTTP。返回值为对象，内部按 JSON 还原成 T。</summary>
+    internal static Func<string, HttpMethod, object?, CancellationToken, Task<object?>>? InProcessRoute;
     private async Task<T?> ApiAsync<T>(string path, HttpMethod? method = null, object? body = null, CancellationToken token = default)
     {
         if(contractApi is not null)return (T?)contractApi(path,body);
+        if (InProcessRoute is not null)
+        {
+            var routed = await InProcessRoute(path, method ?? HttpMethod.Get, body, token).ConfigureAwait(true);
+            if (routed is null) return default;
+            var jsonText = JsonSerializer.Serialize(routed, json);
+            return JsonSerializer.Deserialize<T>(jsonText, json);
+        }
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
         var longOperation=path=="/proxy-api/connectivity"||path=="/files/local"||path.EndsWith("/simulate",StringComparison.Ordinal);
         deadline.CancelAfter(TimeSpan.FromSeconds(longOperation?150:25));token=deadline.Token;
