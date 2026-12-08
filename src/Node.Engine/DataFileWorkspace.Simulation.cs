@@ -59,7 +59,7 @@ public sealed partial class DataFileWorkspace
         try
         {
             var id = Guid.NewGuid().ToString("N");var created=DateTimeOffset.UtcNow;var local=created.ToOffset(TimeSpan.FromHours(8));var relative=Path.Combine("tasks",local.ToString("yyyy-MM-dd"),local.ToString("HH-mm-ss-fff")+"_"+id);var folder=Path.Combine(Path.GetDirectoryName(root)!,relative);Directory.CreateDirectory(folder);var selectedFirstRow=options.StartRow<=0?1:options.StartRow;long SelectedRows(long physicalRows)=>Math.Max(0,physicalRows-selectedFirstRow+1);
-            File.WriteAllText(Path.Combine(folder,"README.txt"),"历史任务结果（只读，不支持重新校验）\n时间目录按UTC+8命名。job.json为任务元数据，rows.bin和*.idx为结果索引，调试开启时有attempts.jsonl/idx。\n新任务业务结果在 results.sqlite；预览最多100条，更多请按完整邮箱查询。账号密码/详情导出不再依赖原TXT；旧历史或原格式字节导出仍需原文件。请通过程序历史任务查看、筛选和导出，不要手动修改索引。\n");
+            File.WriteAllText(Path.Combine(folder,"README.txt"),"任务结果（离线保留，用于命令行导出/恢复）\n时间目录按UTC+8命名。job.json为任务元数据，rows.bin和*.idx为结果索引，调试开启时有attempts.jsonl/idx。\n新任务业务结果在 results.sqlite；预览最多100条，更多请按完整邮箱查询。账号密码/详情导出不再依赖原TXT；旧历史或原格式字节导出仍需原文件。本版本不提供历史任务界面。关闭程序后，使用 NodeController.exe --list-tasks <data目录> 查看任务，使用 NodeController.exe --export-db <任务目录> 恢复导出；不要手动修改索引。\n");
             ExpiringProxyPool? livePool=null;
             if(options.UseProxyFlow)
             {
