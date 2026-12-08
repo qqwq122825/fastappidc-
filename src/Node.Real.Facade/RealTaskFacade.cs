@@ -121,6 +121,19 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         return SnapshotOf(view);
     }
 
+    /// <summary>八类验证计数（契约外读扩展，供进度面板显示）。</summary>
+    public long[] Counts(Guid owner, Guid id)
+    {
+        var view = workspace.Get(Key(owner), id.ToString("N"));
+        var counts = new long[8];
+        var map = view.Counts ?? new Dictionary<string, long>();
+        var order = new[] { "PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked",
+            "TwoFactor", "NotExists", "Timeout", "Other" };
+        for (var i = 0; i < order.Length; i++)
+            if (map.TryGetValue(order[i], out var value)) counts[i] = value;
+        return counts;
+    }
+
     private ProxyPoolService GetPool(string owner)
     {
         lock (poolSync)

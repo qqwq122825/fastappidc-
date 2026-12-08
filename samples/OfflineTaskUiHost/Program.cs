@@ -48,17 +48,8 @@ internal static class Program
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
         });
 
-        var tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 6) };
-        var taskPanel = new OfflineTaskUi.TaskPanel(facade, HostOwner) { Dock = DockStyle.Fill };
-        var taskTab = new TabPage("进度与结果") { Padding = new Padding(8) };
-        taskTab.Controls.Add(taskPanel);
-        var providers = new ProviderPanel(settingsStore) { Dock = DockStyle.Fill };
-        var providerTab = new TabPage("任务设置") { Padding = new Padding(8) };
-        providerTab.Controls.Add(providers);
-        tabs.TabPages.Add(taskTab);
-        tabs.TabPages.Add(providerTab);
-
-        form.Controls.Add(tabs);
+        var dashboard = new DashboardPanel(facade, settingsStore, HostOwner) { Dock = DockStyle.Fill };
+        form.Controls.Add(dashboard);
         form.Controls.Add(statusBar);
         form.FormClosed += (_, _) =>
         {
