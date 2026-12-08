@@ -27,7 +27,18 @@ public sealed partial class DataFileWorkspace
     }
     private DevicePool DevicePoolFor(string owner,int concurrency,int cooldownSeconds)
     {
-        lock(sync){if(!devicePools.TryGetValue(owner,out var pool))devicePools[owner]=pool=new(registrar);pool.Configure(concurrency,TimeSpan.FromSeconds(cooldownSeconds));return pool;}
+        lock(sync)
+        {
+            if(!devicePools.TryGetValue(owner,out var pool))devicePools[owner]=pool=new(registrar);
+            try{pool.Configure(concurrency,TimeSpan.FromSeconds(cooldownSeconds));}
+            catch(InvalidOperationException)
+            {
+                // 上一次任务可能留下未归零的 leased/registering；丢弃旧池并重建，避免第二次启动卡住。
+                pool=new(registrar);devicePools[owner]=pool;
+                pool.Configure(concurrency,TimeSpan.FromSeconds(cooldownSeconds));
+            }
+            return pool;
+        }
     }
     private void PublishDevices(Job job)
     {
