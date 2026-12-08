@@ -62,7 +62,7 @@ internal static class HostRouting
         {
             var id = Guid.Parse(route.Split('/')[2]);
             var options = method == HttpMethod.Post && body is not null ? BodyAs<SimulationOptions>(body) : new SimulationOptions();
-            var view = facade.StartSimulationNative(owner, id, options);
+            var view = await Task.Run(() => facade.StartSimulationNative(owner, id, options), token).ConfigureAwait(false);
             lock (Sync) currentId = Guid.Parse(view.Id);
             return view;
         }
@@ -95,7 +95,7 @@ internal static class HostRouting
         {
             var id = Guid.Parse(route.Split('/')[2]);
             var category = Q("category") is { Length: > 0 } cc ? cc : "all";
-            return facade.Workspace.StartExport(owner.ToString("N"), id.ToString("N"), category, "accountPasswordBundle");
+            return await Task.Run(() => facade.Workspace.StartExport(owner.ToString("N"), id.ToString("N"), category, "accountPasswordBundle"), token).ConfigureAwait(false);
         }
 
         if (route.StartsWith("/file-exports/") && route.EndsWith("/download-ticket"))
@@ -148,7 +148,7 @@ internal static class HostRouting
             var settings = body is not null ? BodyAs<ProxyApiSettings>(body) : null;
             settings ??= new ProxyApiSettings { SourceUrl = store.Load().SourceUrl, TimeoutSeconds = store.Load().TimeoutSeconds };
             var service = new ProxyConnectivityService();
-            return await service.TestAsync(settings, token).ConfigureAwait(false);
+            return await Task.Run(() => service.TestAsync(settings, token), token).ConfigureAwait(false);
         }
 
         if (route == "/local-file-open" && method == HttpMethod.Post)
@@ -156,7 +156,7 @@ internal static class HostRouting
             using var doc = JsonDocument.Parse(JsonSerializer.Serialize(body, Json));
             var filePath = doc.RootElement.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "";
             if (filePath.Length == 0) throw new InvalidOperationException("缺少文件路径。");
-            var handle = facade.StartLocal(owner, filePath, true);
+            var handle = await Task.Run(() => facade.StartLocal(owner, filePath, true), token).ConfigureAwait(false);
             var data = facade.ViewOf(owner, handle.Id);
             var opening = new LocalFileOpenView
             {
@@ -176,7 +176,7 @@ internal static class HostRouting
 
         if (route == "/files/clear")
         {
-            facade.Workspace.ClearData();
+            await Task.Run(() => facade.Workspace.ClearData(), token).ConfigureAwait(false);
             lock (Sync) { LocalOpens.Clear(); currentId = null; }
             return new { cleared = true };
         }

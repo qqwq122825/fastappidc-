@@ -34,11 +34,7 @@ internal static class Program
         var settingsStore = new ProviderSettingsStore(dataRoot);
 
         LauncherForm.InProcessRoute = HostRouting.Create(facade, settingsStore, HostOwner);
-        LauncherForm.StartLocalService = () =>
-        {
-            var url = EnsureWeb(facade, settingsStore);
-            return Task.FromResult(url);
-        };
+        LauncherForm.StartLocalService = () => Task.Run(() => EnsureWeb(facade, settingsStore));
         LauncherForm.SaveServiceSettings = (port, password, external) =>
         {
             var current = settingsStore.Load();
