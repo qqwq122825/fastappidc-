@@ -8,8 +8,13 @@ public sealed record SimulationOptions(int Concurrency = 3, int TimeoutSeconds =
 {
     // Null keeps the host's existing policy; one claimed but unfinished row also occupies one slot.
     public int? MaxUnacknowledged { get; init; }
+
+    // Included source physical line number; the entry point maps the legacy 0 to 1.
+    // Internal results.line still numbers from 1, so the displayed number is StartRow + line - 1.
+    public int StartRow { get; init; } = 1;
     public const int MaximumWindow = 65_536;
     public static bool IsValidWindow(int? value) => value is null or (>= 1 and <= MaximumWindow);
+    public static int NormalizeStartRow(int value) => value < 1 ? 1 : value;
 }
 
 // All is a query filter, never a stored result. Codes 1..8 keep their 0.8.0 meanings.
@@ -50,10 +55,22 @@ public sealed record PagedRows(int Page, int Size, long Total, ImmutableArray<Ro
 // Committed counts rows whose ordered SQLite transaction succeeded. Checkpoint is the greatest
 // one-based contiguous input ordinal recorded in recovery metadata (zero before the first row).
 // 0 <= Checkpoint <= Committed <= HandedOff. Pending is derived, never sampled independently.
+/// <summary>
+/// 八类验证结果计数。只统计已确定的验证结果：占位、导入分类、重试与重放都不计入，
+/// 因此八类之和可能小于 HandedOff。宿主未报告时整组为 null。
+/// </summary>
+public sealed record VerificationCounts(long Correct, long Incorrect, long Inactive, long Locked,
+    long TwoFactor, long Missing, long TimedOut, long Other)
+{
+    public long Total => Correct + Incorrect + Inactive + Locked + TwoFactor + Missing + TimedOut + Other;
+}
+
 public sealed record Snapshot(Guid Id, TaskPhase Phase, long Total, long HandedOff, long Committed, long Checkpoint)
 {
     public long Pending => HandedOff - Committed;
     public bool IsClosed => Phase is TaskPhase.Completed or TaskPhase.Cancelled or TaskPhase.Faulted;
+    // Published together with HandedOff; null means the host did not report the counters.
+    public VerificationCounts? VerificationCounts { get; init; }
     // Null means the host did not report the counter, zero means a reported zero.
     // Pool counts include worker-held and idle local labels that have not exited their pool.
     public int? DevicePoolCount { get; init; }
