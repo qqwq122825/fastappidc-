@@ -46,12 +46,11 @@ public static class Backend
         var fileDataRoot = Environment.GetEnvironmentVariable("NODE_DATA_DIR");
         var dataRoot = string.IsNullOrWhiteSpace(fileDataRoot) ? Path.Combine(AppContext.BaseDirectory, "data") : fileDataRoot;
         RunLog.Initialize("backend",dataRoot);
-        // NODE_APPLE_MODE=real (default) drives the live GSA protocol; simulate keeps the
-        // seeded local lab. Real mode never fabricates an Apple verdict.
-        var appleMode = (Environment.GetEnvironmentVariable("NODE_APPLE_MODE") ?? "real").Trim().ToLowerInvariant();
-        using var fileWorkspace = appleMode is "simulate" or "sim" or "mock"
-            ? new DataFileWorkspace(dataRoot)
-            : CreateAppleWorkspace(dataRoot);
+        // 离线模拟模式已移除；遇到旧配置明确拒绝。
+        var legacyMode = Environment.GetEnvironmentVariable("NODE_APPLE_MODE");
+        if (legacyMode is "simulate" or "sim" or "mock")
+            throw new InvalidOperationException("离线模拟模式已移除，请删除 NODE_APPLE_MODE=simulate 配置后重试。");
+        using var fileWorkspace = CreateAppleWorkspace(dataRoot);
         using var fileStopRegistration = app.Lifetime.ApplicationStopping.Register(fileWorkspace.Dispose);
         using var diagnosticSideband=new StallSidebandWriter(Path.Combine(dataRoot,"diagnostics"),fileWorkspace);
         var networkSync = new object();

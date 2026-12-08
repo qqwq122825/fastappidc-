@@ -1,0 +1,63 @@
+using System.Text.Json;
+
+namespace Node.Real.Facade;
+
+/// <summary>任务与代理设置，字段与主界面一致。离线实现只保存与校验。</summary>
+public sealed class ProviderSettings
+{
+    public string SourceUrl { get; set; } = "";
+    public string ProxyKind { get; set; } = "socks5";
+    public int Concurrency { get; set; } = 3000;
+    public bool LowIpMode { get; set; } = true;
+    public int RetryCount { get; set; } = 3;
+    public int TimeoutSeconds { get; set; } = 15;
+    public bool PublicHeadersThroughProxy { get; set; } = true;
+    public int PublicHeaderReuse { get; set; } = 5;
+    public int DeviceMaxUses { get; set; } = 29;
+    public int DeviceCooldownSeconds { get; set; }
+    public bool SkipAfterAccountSuccess { get; set; } = true;
+    public long StartRow { get; set; }
+    public bool DebugMode { get; set; }
+    public int? MaxUnacknowledged { get; set; }
+
+    public void Validate()
+    {
+        if (SourceUrl.Length > 2048) throw new InvalidOperationException("代理 API 过长。");
+        if (Concurrency is < 1 or > 8192) throw new InvalidOperationException("并发数超出范围。");
+        if (RetryCount is < 0 or > 5) throw new InvalidOperationException("重试次数超出范围。");
+        if (TimeoutSeconds is < 1 or > 60) throw new InvalidOperationException("超时秒数超出范围。");
+        if (PublicHeaderReuse is < 1 or > 1_000_000) throw new InvalidOperationException("公共头次数超出范围。");
+        if (DeviceMaxUses < 1) throw new InvalidOperationException("设备次数超出范围。");
+        if (DeviceCooldownSeconds is < 0 or > 3600) throw new InvalidOperationException("设备冷却超出范围。");
+        if (StartRow < 0) throw new InvalidOperationException("起始行不能为负。");
+    }
+}
+
+public sealed class ProviderSettingsStore
+{
+    private static readonly JsonSerializerOptions Format = new() { WriteIndented = true };
+    private readonly string path;
+
+    public ProviderSettingsStore(string dataRoot)
+    {
+        Directory.CreateDirectory(dataRoot);
+        path = Path.Combine(dataRoot, "provider-settings.json");
+    }
+
+    public string FilePath => path;
+
+    public ProviderSettings Load()
+    {
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<ProviderSettings>(File.ReadAllText(path), Format) ?? new() : new(); }
+        catch (JsonException) { return new(); }
+        catch (IOException) { return new(); }
+    }
+
+    public void Save(ProviderSettings settings)
+    {
+        settings.Validate();
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(settings, Format));
+        File.Move(temp, path, overwrite: true);
+    }
+}

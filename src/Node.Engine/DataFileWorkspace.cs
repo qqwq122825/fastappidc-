@@ -30,7 +30,7 @@ public sealed partial class DataFileWorkspace : IDisposable
     private readonly CancellationTokenSource stopping = new();
     public bool IsBusy => scanGate.CurrentCount == 0 || exportGate.CurrentCount == 0;
 
-    public DataFileWorkspace(string dataRoot,IDeviceRegistrar? deviceRegistrar=null,IAccountVerifier? accountVerifier=null) { registrar=deviceRegistrar??new MockDeviceRegistrar();verifier=accountVerifier??new MockAccountVerifier();var data=Path.GetFullPath(dataRoot);root = Path.Combine(data, "file-cache");tasksRoot=Path.Combine(data,"tasks"); Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);history=new(Path.Combine(data,"history.sqlite")); }
+    public DataFileWorkspace(string dataRoot,IDeviceRegistrar deviceRegistrar,IAccountVerifier accountVerifier) { registrar=deviceRegistrar??throw new ArgumentNullException(nameof(deviceRegistrar));verifier=accountVerifier??throw new ArgumentNullException(nameof(accountVerifier));var data=Path.GetFullPath(dataRoot);root = Path.Combine(data, "file-cache");tasksRoot=Path.Combine(data,"tasks"); Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);history=new(Path.Combine(data,"history.sqlite")); }
     public string HistoryDatabasePath=>history.Path;
     public bool ProxyFlowBusy { get { lock (sync) return jobs.Values.Any(j => (j.View.State == "Running"||j.Finalizing) && j.View.ProxyFlow); } }
     private string OwnerRoot(string owner) => Path.Combine(root, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(owner))));
