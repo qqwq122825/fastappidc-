@@ -35,10 +35,11 @@ public sealed class TaskFacade : ITaskFacade, IAsyncDisposable
 
     public TaskHandle StartLocal(Guid owner, string path, bool prepareOnly)
     {
-        var document = Parse(owner, path);
+        var document = Describe(owner, path);
         sources[document.Id] = document;
         var run = Create(document, new SimulationOptions());
         if (!prepareOnly) run.Start();
+        else _ = Task.Run(() => ObserveAsync(document, run));
         return new TaskHandle(run.Id);
     }
 
@@ -122,14 +123,34 @@ public sealed class TaskFacade : ITaskFacade, IAsyncDisposable
     /// <summary>登记一个已落盘的来源并返回其 ID，供宿主的上传暂存回调使用。</summary>
     public Guid RegisterSource(Guid owner, string path)
     {
-        var document = Parse(owner, path);
+        var document = Describe(owner, path);
         sources[document.Id] = document;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var lines = await Task.Run(() => SourceStream.CountLines(path, CancellationToken.None)).ConfigureAwait(false);
+                document.TotalLines = lines;
+            }
+            catch { /* 统计失败时任务启动阶段会再试一次 */ }
+        });
         return document.Id;
+    }
+
+    private static void ObserveAsync(SourceDocument document, TaskRun run)
+    {
+        try
+        {
+            var lines = SourceStream.CountLines(document.Path, CancellationToken.None);
+            document.TotalLines = lines;
+            run.ObserveTotal(lines);
+        }
+        catch { }
     }
 
     /// <summary>已解析但尚未启动的来源，供宿主在契约外做校验。</summary>
     public int SourceRowCount(Guid owner, Guid sourceId) =>
-        sources.TryGetValue(sourceId, out var document) && document.Owner == owner ? document.Rows.Length : 0;
+        sources.TryGetValue(sourceId, out var document) && document.Owner == owner ? (int)Math.Min(document.TotalLines, int.MaxValue) : 0;
 
     private TaskRun Create(SourceDocument document, SimulationOptions options)
     {
@@ -149,46 +170,17 @@ public sealed class TaskFacade : ITaskFacade, IAsyncDisposable
 
     private static KeyNotFoundException UnknownTask() => new("任务不存在。");
 
-    private static SourceDocument Parse(Guid owner, string path)
+    /// <summary>
+    /// 只登记来源元数据：路径、名称、字节数。行数由任务启动阶段流式统计，
+    /// 因此支持多 GB 输入而不占用等量内存。
+    /// </summary>
+    private static SourceDocument Describe(Guid owner, string path)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("缺少文件路径。", nameof(path));
         var full = Path.GetFullPath(path);
         if (!File.Exists(full)) throw new FileNotFoundException("输入文件不存在。", full);
-        var length = new FileInfo(full).Length;
-        if (length > MaximumFileBytes) throw new InvalidOperationException("输入文件超过单次解析上限。");
-
-        var bytes = File.ReadAllBytes(full);
-        var rows = ImmutableArray.CreateBuilder<SourceRow>();
-        var start = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
-        var offset = start;
-        while (offset <= bytes.Length)
-        {
-            var end = Array.IndexOf(bytes, (byte)'\n', offset);
-            if (end < 0) end = bytes.Length;
-            var lineEnd = end > offset && bytes[end - 1] == (byte)'\r' ? end - 1 : end;
-            var span = bytes.AsSpan(offset, Math.Max(0, lineEnd - offset));
-            var lineLength = Math.Max(1, end - offset + (end < bytes.Length ? 1 : 0));
-            rows.Add(Classify(span, offset, lineLength));
-            if (end >= bytes.Length) break;
-            offset = end + 1;
-        }
-        if (rows.Count == 0) rows.Add(new SourceRow(SourceKind.Empty, "", "", 0, 1));
-        return new SourceDocument(Guid.NewGuid(), owner, Path.GetFileName(full), rows.ToImmutable());
-    }
-
-    private static SourceRow Classify(ReadOnlySpan<byte> span, long offset, long length)
-    {
-        if (span.Length == 0) return new SourceRow(SourceKind.Empty, "", "", offset, length);
-        if (span.Length > TaskRun.MaximumLineBytes) return new SourceRow(SourceKind.TooLong, "", "", offset, length);
-        string text;
-        try { text = StrictUtf8.GetString(span); }
-        catch (DecoderFallbackException) { return new SourceRow(SourceKind.InvalidUtf8, "", "", offset, length); }
-        var split = text.IndexOf("----", StringComparison.Ordinal);
-        if (split <= 0) return new SourceRow(SourceKind.Empty, "", "", offset, length);
-        var account = text[..split];
-        var password = text[(split + 4)..];
-        if (account.Length == 0 || password.Length == 0) return new SourceRow(SourceKind.Empty, "", "", offset, length);
-        return new SourceRow(SourceKind.Verify, account, password, offset, length);
+        var info = new FileInfo(full);
+        return new SourceDocument(Guid.NewGuid(), owner, info.Name, full, info.Length);
     }
 
     public async ValueTask DisposeAsync()

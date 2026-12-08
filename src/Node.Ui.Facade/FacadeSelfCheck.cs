@@ -29,7 +29,7 @@ public static class FacadeSelfCheck
             var input = Path.Combine(workRoot, "input.txt");
             await File.WriteAllBytesAsync(input, BuildInput(rows), token).ConfigureAwait(false);
             var handle = facade.StartLocal(owner, input, prepareOnly: true);
-            var prepared = facade.Snapshot(owner, handle.Id);
+            var prepared = await WaitTotalAsync(facade, owner, handle.Id, token).ConfigureAwait(false);
             lines.Add(new("parse.total", prepared.Total > 0, $"total={prepared.Total}"));
             lines.Add(new("parse.owner_isolation",
                 Throws(() => facade.Snapshot(Guid.NewGuid(), handle.Id)),
@@ -129,7 +129,7 @@ public static class FacadeSelfCheck
             var offsetInput = Path.Combine(workRoot, "startrow-input.txt");
             await File.WriteAllBytesAsync(offsetInput, BuildInput(400), token).ConfigureAwait(false);
             var offsetHandle = facade.StartLocal(owner, offsetInput, prepareOnly: true);
-            var parsedTotal = facade.Snapshot(owner, offsetHandle.Id).Total;
+            var parsedTotal = (await WaitTotalAsync(facade, owner, offsetHandle.Id, token).ConfigureAwait(false)).Total;
             var offsetRun = facade.StartSimulation(owner, offsetHandle.Id,
                 new SimulationOptions(Concurrency: 4) { StartRow = 100 });
             var offsetDone = await WaitClosedAsync(facade, owner, offsetRun.Id, token).ConfigureAwait(false);
@@ -165,7 +165,35 @@ public static class FacadeSelfCheck
                 lines.Add(new("export.zip_fixed_eight", eightFixed, $"entries={names.Count}"));
             }
 
-            // 12. 恢复读取：checkpoint 与视图一致。
+            // 12. 编码归一：GB18030 输入被转码为 UTF-8 后仍按同一规则处理。
+            var gbkPath = Path.Combine(workRoot, "gbk-input.txt");
+            var gbkText = new StringBuilder();
+            for (var i = 1; i <= 200; i++) gbkText.Append("demo").Append(i.ToString("D5")).Append("----mock")
+                .Append(i.ToString("D5")).Append("\n");
+            gbkText.Append("中文账号----中文口令\n");
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            await File.WriteAllBytesAsync(gbkPath, Encoding.GetEncoding(54936).GetBytes(gbkText.ToString()), token).ConfigureAwait(false);
+            var normalized = TextNormalization.Normalize(gbkPath, workRoot, token);
+            lines.Add(new("encoding.converted",
+                normalized.Converted && normalized.Label.Contains("GB18030", StringComparison.Ordinal),
+                $"label={normalized.Label} converted={normalized.Converted} bytes={normalized.Bytes}"));
+            var gbkHandle = facade.StartLocal(owner, normalized.Path, prepareOnly: true);
+            var gbkTotal = (await WaitTotalAsync(facade, owner, gbkHandle.Id, token).ConfigureAwait(false)).Total;
+            lines.Add(new("encoding.lines_kept", gbkTotal == 201, $"total={gbkTotal} expect=201"));
+
+            // 13. 大文件：只统计与推进，不整份读入内存。
+            var largePath = Path.Combine(workRoot, "large-input.txt");
+            var large = new StringBuilder(20 * 1024 * 1024);
+            for (var i = 1; i <= 200_000; i++)
+                large.Append("demo").Append(i.ToString("D6")).Append("----mock").Append(i.ToString("D6")).Append('\n');
+            await File.WriteAllTextAsync(largePath, large.ToString(), token).ConfigureAwait(false);
+            large.Clear();
+            var largeBytes = new FileInfo(largePath).Length;
+            var largeHandle = facade.StartLocal(owner, largePath, prepareOnly: true);
+            var largeTotal = (await WaitTotalAsync(facade, owner, largeHandle.Id, token).ConfigureAwait(false)).Total;
+            lines.Add(new("stream.large_total", largeTotal == 200_000, $"bytes={largeBytes:N0} total={largeTotal}"));
+
+            // 14. 恢复读取：checkpoint 与视图一致。
             var recovered = facade.Snapshot(owner, run.Id).Checkpoint;
             lines.Add(new("recovery.checkpoint", recovered == final.Checkpoint, $"read={recovered}"));
         }
@@ -184,6 +212,18 @@ public static class FacadeSelfCheck
         report.AppendLine($"selfcheck_passed={(passed ? 1 : 0)}");
         report.AppendLine($"selfcheck_checks={lines.Count} selfcheck_failed={lines.Count(l => !l.Passed)}");
         return (passed, report.ToString());
+    }
+
+    private static async Task<Snapshot> WaitTotalAsync(TaskFacade facade, Guid owner, Guid id, CancellationToken token)
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < TimeSpan.FromSeconds(60))
+        {
+            var snapshot = facade.Snapshot(owner, id);
+            if (snapshot.Total > 0) return snapshot;
+            await Task.Delay(20, token).ConfigureAwait(false);
+        }
+        return facade.Snapshot(owner, id);
     }
 
     private static async Task<Snapshot> WaitClosedAsync(TaskFacade facade, Guid owner, Guid id, CancellationToken token)

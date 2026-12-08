@@ -22,7 +22,7 @@ internal sealed class AdmissionGate : IAdmissionGate
 
     private readonly object sync = new();
     private readonly Guid runId;
-    private readonly long total;
+    private long total;
     private readonly int maxUnacknowledged;
     private readonly Dictionary<long, ClaimInfo> claims = [];
     private readonly Dictionary<int, long> workerGeneration = [];
@@ -46,6 +46,12 @@ internal sealed class AdmissionGate : IAdmissionGate
 
     public Guid RunId => runId;
     public int MaxUnacknowledged => maxUnacknowledged;
+
+    /// <summary>行数统计完成后设定；此前闸门不发放序号。</summary>
+    internal void SetTotal(long value)
+    {
+        lock (sync) total = value < 0 ? 0 : value;
+    }
 
     internal long AcknowledgedPrefix { get { lock (sync) return acknowledged; } }
     internal long LastClaimed { get { lock (sync) return lastClaimed; } }

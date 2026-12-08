@@ -242,9 +242,22 @@ internal sealed class DashboardPanel : UserControl
         host.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         host.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var progress = new GroupBox { Text = "进度与结果", Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10) };
-        var metrics = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 4, AutoSize = true };
+        var progress = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 1, RowCount = 3, Height = 330, BackColor = Color.White };
+        progress.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        progress.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        progress.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        progress.Controls.Add(new Label
+        {
+            Text = "进度与结果", AutoSize = true, Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(25, 48, 67), Margin = new Padding(2, 4, 0, 0)
+        }, 0, 0);
+        var metrics = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 3,
+            AutoSize = false, Margin = new Padding(0), BackColor = Color.White
+        };
         for (var i = 0; i < 4; i++) metrics.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+        for (var r = 0; r < 3; r++) metrics.RowStyles.Add(new RowStyle(SizeType.Percent, 33.33f));
         AddMetric(metrics, 0, "总数", totalValue);
         AddMetric(metrics, 1, "完成", doneValue);
         AddMetric(metrics, 2, "剩余", leftValue);
@@ -254,13 +267,12 @@ internal sealed class DashboardPanel : UserControl
             categoryValues[i] = Metric();
             AddMetric(metrics, i + 4, CategoryLabels[i], categoryValues[i]);
         }
-        metrics.RowCount = 4;
-        progress.Controls.Add(metrics);
-        var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.LeftToRight };
+        progress.Controls.Add(metrics, 0, 1);
+        var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0) };
         footer.Controls.Add(stateText);
         footer.Controls.Add(new Label { Text = "   ", AutoSize = true });
         footer.Controls.Add(estimateText);
-        progress.Controls.Add(footer);
+        progress.Controls.Add(footer, 0, 2);
         host.Controls.Add(progress, 0, 0);
 
         var tools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 6, 0, 6) };
@@ -379,12 +391,19 @@ internal sealed class DashboardPanel : UserControl
         {
             var info = new FileInfo(path);
             if (!info.Exists) { stateText.Text = "文件不存在。"; return; }
-            var handle = facade.StartLocal(owner, path, prepareOnly: true);
+            stateText.Text = "正在检查编码…";
+            var staging = Path.Combine(facade.DataRoot, "uploads");
+            var normalized = TextNormalization.Normalize(path, staging, CancellationToken.None);
+            if (normalized.Converted)
+                stateText.Text = $"已转码：{normalized.Label} · {normalized.Bytes:N0} 字节";
+            var handle = facade.StartLocal(owner, normalized.Path, prepareOnly: true);
             preparedHandle = handle.Id;
             runHandle = null;
             lastCommitted = 0; rowsPerSecond = 0;
-            fileInfo.Text = $"{info.Name} · {info.Length:N0} 字节";
-            stateText.Text = "已选择，点开始后才读取。";
+            fileInfo.Text = normalized.Converted
+                ? $"{info.Name} · {info.Length:N0} → {normalized.Bytes:N0} 字节 · {normalized.Label}"
+                : $"{info.Name} · {info.Length:N0} 字节 · {normalized.Label}";
+            if (!normalized.Converted) stateText.Text = "已选择，点开始后才读取。";
             await RefreshAsync().ConfigureAwait(true);
         }
         catch (Exception error)
