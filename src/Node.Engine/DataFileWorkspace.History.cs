@@ -20,7 +20,7 @@ public sealed partial class DataFileWorkspace
             AwaitClosed(finishing);AwaitClosed([DrainCheckpoints(closing)]);
             lock(maintenanceSync)
             {
-                var expected=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(history.Path)!,"file-cache"));
+                var expected=Path.GetFullPath(Path.Combine(dataRoot,"file-cache"));
                 if(!string.Equals(Path.GetFullPath(root),expected,StringComparison.OrdinalIgnoreCase))throw new IOException("缓存目录不匹配。");
                 void CheckTree(string path)
                 {
@@ -28,7 +28,7 @@ public sealed partial class DataFileWorkspace
                     foreach(var entry in Directory.EnumerateFileSystemEntries(path))
                     {if((File.GetAttributes(entry)&FileAttributes.ReparsePoint)!=0)throw new IOException("缓存包含链接，未清理。");if(Directory.Exists(entry))CheckTree(entry);}
                 }
-                if(!string.Equals(tasksRoot,Path.Combine(Path.GetDirectoryName(history.Path)!,"tasks"),StringComparison.OrdinalIgnoreCase))throw new IOException("任务目录不匹配。");
+                if(!string.Equals(tasksRoot,Path.Combine(dataRoot,"tasks"),StringComparison.OrdinalIgnoreCase))throw new IOException("任务目录不匹配。");
                 CheckTree(root);CheckTree(tasksRoot);
                 var suffix=".clear-"+Guid.NewGuid().ToString("N");var retired=root+suffix;var retiredTasks=tasksRoot+suffix;
                 Directory.Move(root,retired);try{Directory.Move(tasksRoot,retiredTasks);}catch{Directory.Move(retired,root);throw;}

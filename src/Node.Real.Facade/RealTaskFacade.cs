@@ -41,6 +41,7 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
     private readonly ProviderSettingsStore store;
     private readonly Dictionary<string, ProxyPoolService> pools = [];
     private readonly object poolSync = new();
+    private Task? disposeTask;
     private readonly CancellationTokenSource stopping = new();
 
     public RealTaskFacade(string dataRoot)
@@ -419,11 +420,16 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
             row.Reason);
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        try { stopping.Cancel(); } catch { }
-        workspace.Dispose();
-        lock (poolSync) { foreach (var pool in pools.Values) pool.Dispose(); pools.Clear(); }
-        await Task.CompletedTask;
+        // Drain synchronous storage off the UI thread. Every caller observes the
+        // same completion, so the host can apply its shutdown deadline correctly.
+        lock (poolSync)
+            return new ValueTask(disposeTask ??= Task.Run(() =>
+            {
+                try { stopping.Cancel(); } catch { }
+                workspace.Dispose();
+                lock (poolSync) { foreach (var pool in pools.Values) pool.Dispose(); pools.Clear(); }
+            }));
     }
 }

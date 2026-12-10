@@ -226,7 +226,8 @@ internal static class HostEndpoints
             if (!TryMapCategory(category, out _)) return Results.BadRequest(new { error = "未知分类：" + category });
             try
             {
-                var view = facade.Workspace.StartExport(owner.ToString("N"), id.ToString("N"), category, "accountPasswordBundle");
+                var format = ctx.Request.Query.TryGetValue("format", out var f) && !string.IsNullOrEmpty(f) ? f.ToString() : "accountPasswordBundle";
+                var view = facade.Workspace.StartExport(owner.ToString("N"), id.ToString("N"), category, format);
                 Exports[view.Id] = view;
                 return Results.Json(view, Json);
             }
@@ -261,10 +262,9 @@ internal static class HostEndpoints
             try
             {
                 var view = facade.Workspace.GetExport(owner.ToString("N"), id);
-                var folder = Path.Combine(facade.DataRoot, "file-exports");
-                var candidate = Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).FirstOrDefault() : null;
-                if (candidate is null) return Results.StatusCode(404);
-                return Results.File(candidate, "application/zip", view.Name);
+                var candidate = facade.Workspace.ExportDownloadPath(owner.ToString("N"), id);
+                var contentType = view.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "application/zip" : "text/plain; charset=utf-8";
+                return Results.File(candidate, contentType, view.Name);
             }
             catch { return Results.StatusCode(404); }
         });

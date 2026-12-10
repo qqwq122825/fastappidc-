@@ -16,6 +16,7 @@ public sealed partial class DataFileWorkspace : IDisposable
     public const long MaximumFileBytes = 16L * 1024 * 1024 * 1024;
     public static readonly string[] Categories = ["Parsed", "Empty", "InvalidUtf8", "TooLong", "PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked", "TwoFactor", "NotExists", "Timeout", "Other", "Skipped"];
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private readonly string dataRoot;
     private readonly string root;
     private readonly string tasksRoot;
     private readonly TaskHistoryStore history;
@@ -32,7 +33,7 @@ public sealed partial class DataFileWorkspace : IDisposable
     private readonly CancellationTokenSource stopping = new();
     public bool IsBusy => scanGate.CurrentCount == 0 || exportGate.CurrentCount == 0;
 
-    public DataFileWorkspace(string dataRoot,IDeviceRegistrar deviceRegistrar,IAccountVerifier accountVerifier,bool ephemeralHistory=false) { registrar=deviceRegistrar??throw new ArgumentNullException(nameof(deviceRegistrar));verifier=accountVerifier??throw new ArgumentNullException(nameof(accountVerifier));var data=Path.GetFullPath(dataRoot);root = Path.Combine(data, "file-cache");tasksRoot=Path.Combine(data,"tasks"); Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);history=new(ephemeralHistory?Path.Combine(Path.GetTempPath(),"datav-"+Guid.NewGuid().ToString("N")+".sqlite"):Path.Combine(data,"history.sqlite")); EphemeralHistory=ephemeralHistory; }
+    public DataFileWorkspace(string dataRoot,IDeviceRegistrar deviceRegistrar,IAccountVerifier accountVerifier,bool ephemeralHistory=false) { registrar=deviceRegistrar??throw new ArgumentNullException(nameof(deviceRegistrar));verifier=accountVerifier??throw new ArgumentNullException(nameof(accountVerifier));var data=Path.GetFullPath(dataRoot);this.dataRoot=data;root = Path.Combine(data, "file-cache");tasksRoot=Path.Combine(data,"tasks"); Directory.CreateDirectory(root);Directory.CreateDirectory(tasksRoot);history=new(ephemeralHistory?Path.Combine(Path.GetTempPath(),"datav-"+Guid.NewGuid().ToString("N")+".sqlite"):Path.Combine(data,"history.sqlite")); EphemeralHistory=ephemeralHistory; }
     public string HistoryDatabasePath=>history.Path;
     public bool ProxyFlowBusy { get { lock (sync) return jobs.Values.Any(j => (j.View.State == "Running"||j.Finalizing) && j.View.ProxyFlow); } }
     private string OwnerRoot(string owner) => Path.Combine(root, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(owner))));

@@ -55,7 +55,8 @@ internal static class HostRouting
             if (category == "0") category = "all";
             var page = int.TryParse(Q("page"), out var pv) ? Math.Max(1, pv) : 1;
             var size = int.TryParse(Q("size"), out var sv) ? Math.Clamp(sv, 1, 100) : 100;
-            return facade.PageRows(owner, id, category, page - 1, size);
+            // SQLite reads must not run on the desktop synchronization context.
+            return await Task.Run(() => facade.PageRows(owner, id, category, page - 1, size), token).ConfigureAwait(false);
         }
 
         if (route.StartsWith("/files/") && (route.EndsWith("/simulate") || route.EndsWith("/repeat")))
@@ -95,7 +96,15 @@ internal static class HostRouting
         {
             var id = Guid.Parse(route.Split('/')[2]);
             var category = Q("category") is { Length: > 0 } cc ? cc : "all";
-            return await Task.Run(() => facade.Workspace.StartExport(owner.ToString("N"), id.ToString("N"), category, "accountPasswordBundle"), token).ConfigureAwait(false);
+            var format = Q("format") is { Length: > 0 } f ? f : "accountPasswordBundle";
+            return await Task.Run(() => facade.Workspace.StartExport(owner.ToString("N"), id.ToString("N"), category, format), token).ConfigureAwait(false);
+        }
+
+        if (route.StartsWith("/file-exports/") && route.EndsWith("/cancel"))
+        {
+            if (method != HttpMethod.Post) throw new InvalidOperationException("取消导出需要 POST。");
+            var id = route.Split('/')[2];
+            return facade.Workspace.CancelExport(owner.ToString("N"), id);
         }
 
         if (route.StartsWith("/file-exports/") && route.EndsWith("/download-ticket"))
