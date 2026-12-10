@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -38,7 +39,7 @@ await using(var b=new SocksFixture())
 await using(var server=new HttpFixture(200))
 {
  var source=new FlakyHeaders(2);var settings=new AppleVerificationSettings{DeviceDirectory=root,AnisetteOrigins=["http://fixture.invalid"],GsaEndpoint=server.Endpoint,ExtraCaPem=null};
- using var workspace=new DataFileWorkspace(Path.Combine(root,"workspace"),accountVerifier:new AppleGsaVerifier(settings,source));
+ using var workspace=OfflineWorkspace.Create(Path.Combine(root,"workspace"),accountVerifier:new AppleGsaVerifier(settings,source));
  var single=Path.Combine(root,"single.txt");File.WriteAllText(single,"fixture----mock");
  var ready=workspace.StartLocal("self",single,true);
  var job=workspace.StartSimulation("self",ready.Id,new(){Concurrency=1,ProxyRetryCount=0,ProxyTimeoutSeconds=1,DeferredTimeoutLimit=0,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=1});
@@ -61,7 +62,7 @@ await using(var spare=new SocksFixture())
 await using(var third=new SocksFixture())
 {
  var path=Path.Combine(root,"proxy-faults-"+http503+".txt");File.WriteAllLines(path,Enumerable.Range(1,3).Select(i=>$"fixture{i}----mock"));
- var verifier=new ProxyFaultVerifier(http503);using var workspace=new DataFileWorkspace(Path.Combine(root,"proxy-workspace-"+http503),deviceRegistrar:new FixedRegistrar(),accountVerifier:verifier);
+ var verifier=new ProxyFaultVerifier(http503);using var workspace=OfflineWorkspace.Create(Path.Combine(root,"proxy-workspace-"+http503),deviceRegistrar:new FixedRegistrar(),accountVerifier:verifier);
  var ready=workspace.StartLocal("self",path,true);var job=workspace.StartSimulation("self",ready.Id,new(){Concurrency=1,UseDevicePool=true,DeviceMaxUses=100,DeviceCooldownSeconds=0,UseProxyFlow=true,PublicHeadersThroughProxy=true,ProxyRetryCount=0,ProxyTimeoutSeconds=1,ProxyTtlSeconds=60,DeferredTimeoutLimit=0,DelayMs=1,ValidateRowFormat=false},[new(){Address=route.Address,ProxyKind=Node.Contracts.ProxyKind.Socks5},new(){Address=spare.Address,ProxyKind=Node.Contracts.ProxyKind.Socks5},new(){Address=third.Address,ProxyKind=Node.Contracts.ProxyKind.Socks5}]);
  var watch=Stopwatch.StartNew();while(workspace.Get("self",job.Id).State=="Running"){if(watch.Elapsed>TimeSpan.FromSeconds(12))throw new TimeoutException("proxy scoring");await Task.Delay(20);}
  var final=workspace.Get("self",job.Id);
@@ -72,7 +73,7 @@ await using(var a=new SocksFixture())
 await using(var b=new SocksFixture())
 {
  var path=Path.Combine(root,"preparation.txt");File.WriteAllText(path,"fixture----mock");
- var verifier=new PrepareFaultVerifier();using var workspace=new DataFileWorkspace(Path.Combine(root,"prepare-workspace"),deviceRegistrar:new FixedRegistrar(),accountVerifier:verifier);
+ var verifier=new PrepareFaultVerifier();using var workspace=OfflineWorkspace.Create(Path.Combine(root,"prepare-workspace"),deviceRegistrar:new FixedRegistrar(),accountVerifier:verifier);
  var ready=workspace.StartLocal("self",path,true);
  var job=workspace.StartSimulation("self",ready.Id,new(){Concurrency=1,UseDevicePool=true,DeviceMaxUses=100,DeviceCooldownSeconds=0,UseProxyFlow=true,PublicHeadersThroughProxy=true,ProxyRetryCount=0,ProxyTimeoutSeconds=1,ProxyTtlSeconds=60,DeferredTimeoutLimit=0,DelayMs=1,ValidateRowFormat=false},[new(){Address=a.Address,ProxyKind=Node.Contracts.ProxyKind.Socks5},new(){Address=b.Address,ProxyKind=Node.Contracts.ProxyKind.Socks5}]);
  var claimedDuringPreparation=false;var watch=Stopwatch.StartNew();

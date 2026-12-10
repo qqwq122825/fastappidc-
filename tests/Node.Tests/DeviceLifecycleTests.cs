@@ -13,7 +13,7 @@ internal static class DeviceLifecycleTests
         yield return ("Thrown timeout retries keep last-use identity",ThrownTimeoutRetries);
         yield return ("Retry exhaustion deletes only after final attempt",RetryExhaustion);
         yield return ("Next account gets a new device after last-use retries",NextAccount);
-        yield return ("Under-limit devices stay reusable across tasks",UnderLimit);
+        yield return ("Task-local RAM pool is released without deleting under-limit persistent identities",UnderLimit);
         yield return ("Stop drains last-use retry before deletion",StopDuringRetry);
         yield return ("Lowering the limit deletes an already exhausted idle device",LowerLimit);
         yield return ("Last-use retry honors completion cooldown",RetryCooldown);
@@ -82,7 +82,7 @@ internal static class DeviceLifecycleTests
     static async Task UnderLimit()
     {
         using var f=new Fixture();var first=await f.Run(Options(max:2));var before=f.Reg.Deleted;var second=await f.Run(Options(max:2));Console.WriteLine($"OBS under-limit first-deleted={before} "+Stats(f,second));
-        Check(before==0&&first.DeviceIdle==1&&second.DevicesReused==1&&f.Reg.Registered==1&&f.Reg.Deleted==1,"under-limit reuse or final deletion incorrect");
+        Check(before==0&&first.DeviceIdle==1&&second.DevicesReused==0&&second.DevicesRegistered==1&&f.Reg.Registered==2&&f.Reg.Deleted==0,"task-local RAM must be recreated without deleting under-limit identities");
     }
     static async Task StopDuringRetry()
     {

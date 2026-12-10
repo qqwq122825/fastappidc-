@@ -15,7 +15,7 @@ public sealed partial class DataFileWorkspace
             lock(sync)
             {
                 if(jobs.Values.Any(job=>job.View.Mode=="PreflightOnly_NoBusinessValidation"&&job.Runner is { IsCompleted:false }))throw new InvalidOperationException("文件总数仍在后台分片读取，请稍后清理。");
-                closing=jobs.Values.ToArray();pools=devicePools.Values.ToArray();finishing=closing.Where(job=>job.Runner is not null).Select(job=>job.Runner!).ToArray();
+                closing=jobs.Values.ToArray();pools=devicePools.Values.ToArray();finishing=closing.Where(job=>job.Runner is not null).Select(job=>job.Runner!).Concat(exportRunners.Values).ToArray();
             }
             AwaitClosed(finishing);AwaitClosed([DrainCheckpoints(closing)]);
             lock(maintenanceSync)
@@ -36,7 +36,7 @@ public sealed partial class DataFileWorkspace
                 try{foreach(var pool in pools)pool.ClearIdleAsync().GetAwaiter().GetResult();history.Clear();}
                 catch{Directory.Delete(root);Directory.Delete(tasksRoot);Directory.Move(retired,root);Directory.Move(retiredTasks,tasksRoot);throw;}
                 foreach(var job in closing)job.Cancellation?.Dispose();
-                lock(sync){foreach(var export in exports.Values)export.Cancel.Dispose();jobs.Clear();exports.Clear();historyImported.Clear();uploadLocks.Clear();}
+                lock(sync){foreach(var export in exports.Values)export.Cancel.Dispose();previewJob?.CommittedPreview.Clear();previewJob=null;jobs.Clear();exports.Clear();exportRunners.Clear();historyImported.Clear();uploadLocks.Clear();}
                 Directory.Delete(retired,true);Directory.Delete(retiredTasks,true);
                 return new{cleared=true,cacheEntries=0,historyTasks=0,proxyEntries=0,preserved="外部原始TXT与代理设置"};
             }
@@ -102,7 +102,6 @@ public sealed partial class DataFileWorkspace
     {
         try{Task.WhenAll(runners).WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();}
         catch(TimeoutException error){throw new InvalidOperationException("后台写入尚未关闭，未执行删除/清理；请稍后重试。",error);}
-        catch(Exception error)when(error is not (OutOfMemoryException or AccessViolationException)){}
     }
     public object DeleteHistory(string owner,string id)
     {
@@ -141,7 +140,7 @@ public sealed partial class DataFileWorkspace
             lock(sync)
             {
                 foreach(var export in exports.Where(item=>item.Key.StartsWith(owner+":",StringComparison.Ordinal)&&item.Value.View.FileId==id).ToArray())
-                {export.Value.Cancel.Dispose();exports.Remove(export.Key);}jobs.Remove(owner+":"+id);
+                {export.Value.Cancel.Dispose();exports.Remove(export.Key);}jobs.Remove(owner+":"+id);if(ReferenceEquals(previewJob,job)){job.CommittedPreview.Clear();previewJob=null;}
             }
             var pointer=Path.Combine(OwnerRoot(owner),"current.json");if(File.Exists(pointer)&&Load<string>(pointer)==id)File.Delete(pointer);
             foreach(var item in moved)Directory.Delete(item.Retired,true);

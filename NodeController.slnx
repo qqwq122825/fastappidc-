@@ -24,4 +24,11 @@
   <Project Path="tests/OrderedProgress.Tests/OrderedProgress.Tests.csproj" />
   <Project Path="tests/HeaderRetry.Tests/HeaderRetry.Tests.csproj" />
   <Project Path="tests/UnifiedRetry.Tests/UnifiedRetry.Tests.csproj" />
+  <Project Path="src/Node.Real.Facade/Node.Real.Facade.csproj" />
+  <Project Path="samples/OfflineTaskUiHost/OfflineTaskUiHost.csproj" />
+  <Project Path="tests/RuntimeStorage.Tests/RuntimeStorage.Tests.csproj" />
+  <Project Path="tests/LocalApp.Tests/LocalApp.Tests.csproj" />
+  <Project Path="tests/LocalReadCache.Tests/LocalReadCache.Tests.csproj" />
+  <Project Path="tests/NetworkSpeed.Tests/NetworkSpeed.Tests.csproj" />
+  <Project Path="tests/DesktopDownload.Tests/DesktopDownload.Tests.csproj" />
 </Solution>

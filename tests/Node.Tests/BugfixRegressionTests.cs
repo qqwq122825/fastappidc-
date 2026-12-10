@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
@@ -24,7 +25,7 @@ internal static class BugfixRegressionTests
     static async Task ExportStart()
     {
         var root=Root();var input=Path.Combine(root,"input.txt");await File.WriteAllTextAsync(input,"a----Fixture\r\nb----Fixture\nc----Fixture\r\nd----Fixture\ne----Fixture");
-        using var lab=new DataFileWorkspace(Path.Combine(root,"data"));var ready=lab.StartLocal("self",input,true);
+        using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"));var ready=lab.StartLocal("self",input,true);
         var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=1,StartRow=3,DelayMs=1,SuccessPercent=100}).Id);
         foreach(var category in new[]{"all","PasswordCorrect"}){using var output=new MemoryStream();await lab.ExportAsync("self",done.Id,category,output,default);var text=System.Text.Encoding.UTF8.GetString(output.ToArray());Check(text=="c----Fixture\r\nd----Fixture\ne----Fixture","export leaked skipped prefix: "+category);}
         Check(done.RowsCommitted==3,"selected rows");
@@ -37,8 +38,8 @@ internal static class BugfixRegressionTests
     {
         var root=Root();var input=Path.Combine(root,"input.txt");await File.WriteAllTextAsync(input,"fixture----OnlySynthetic");var data=Path.Combine(root,"data");
         string taskId,exportId,exportPath;
-        using(var lab=new DataFileWorkspace(data)){var ready=lab.StartLocal("self",input,true);var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1}).Id);taskId=done.Id;var exported=await Export(lab,taskId);exportId=exported.Id;exportPath=lab.ExportDownloadPath("self",exportId);}
-        using(var restarted=new DataFileWorkspace(data))
+        using(var lab=OfflineWorkspace.Create(data)){var ready=lab.StartLocal("self",input,true);var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1}).Id);taskId=done.Id;var exported=await Export(lab,taskId);exportId=exported.Id;exportPath=lab.ExportDownloadPath("self",exportId);}
+        using(var restarted=OfflineWorkspace.Create(data))
         {
             var loaded=restarted.Get("self",taskId);var loadedExport=restarted.GetExport("self",exportId);
             restarted.DeleteHistory("self",taskId);Check(!File.Exists(exportPath),"persisted export survived deletion");
@@ -49,7 +50,7 @@ internal static class BugfixRegressionTests
     static async Task FinalTimeout(bool thrown)
     {
         var root=Root();var input=Path.Combine(root,"input.txt");await File.WriteAllTextAsync(input,"fixture----OnlySynthetic");await using var socks=new Socks();
-        var verifier=new FixtureVerifier(thrown);using var lab=new DataFileWorkspace(Path.Combine(root,"data"),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);
+        var verifier=new FixtureVerifier(thrown);using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);
         var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=1,UseProxyFlow=true,DelayMs=1,ProxyRetryCount=0,ProxyTimeoutSeconds=1,DebugMode=true,DeferredTimeoutLimit=0},[new(){Address=socks.Address}]).Id);
         Check(done.State=="Completed"&&done.RowsCommitted==1&&done.Counts["Timeout"]==1,$"state={done.State} rows={done.RowsCommitted} timeout={done.Counts["Timeout"]}");
         Check(verifier.Calls==1&&socks.Greetings==1,"no replacement attempt after exhausted budget");
@@ -57,7 +58,7 @@ internal static class BugfixRegressionTests
     static async Task Ttl()
     {
         var root=Root();var input=Path.Combine(root,"input.txt");await File.WriteAllTextAsync(input,"first----Fixture\nsecond----Fixture\nthird----Fixture");await using var first=new Socks();await using var second=new Socks();
-        var verifier=new TtlVerifier();using var lab=new DataFileWorkspace(Path.Combine(root,"data"),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);
+        var verifier=new TtlVerifier();using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);
         Task<IReadOnlyList<ProxyPoolNode>> Refill(int _,CancellationToken token)=>Task.FromResult<IReadOnlyList<ProxyPoolNode>>([new(){Address=second.Address}]);
         var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=1,UseProxyFlow=true,DelayMs=1,ProxyTtlSeconds=1,ProxyTimeoutSeconds=2},[new(){Address=first.Address}],Refill).Id);
         Check(done.State=="Completed"&&done.RowsCommitted==3,"TTL task completes");var routes=verifier.Routes.ToArray();Check(routes.Length==3&&routes[0]==first.Address&&routes.Skip(1).All(x=>x==second.Address),"expired route reused for a new account");

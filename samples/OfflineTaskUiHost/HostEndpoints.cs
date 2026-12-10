@@ -14,13 +14,13 @@ namespace OfflineTaskUiHost;
 internal static class HostEndpoints
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private static readonly ConcurrentDictionary<string, FileExportView> Exports = new();
     private static readonly ConcurrentDictionary<string, UploadFileView> Uploads = new();
     private static readonly Dictionary<string, LocalFileOpenView> LocalOpens = [];
     private static readonly object Sync = new();
 
-    internal static void Map(WebApplication app, RealTaskFacade facade, ProviderSettingsStore store, Guid owner)
+    internal static void Map(WebApplication app, RealTaskFacade facade, ProviderSettingsStore store, Guid owner, ILocalTaskService? local = null)
     {
+        local ??= facade.Local;
         app.MapGet("/health", (HttpContext ctx) => Authorized(store, ctx)
             ? Results.Json(new { ok = true, version = "1.0.0" }, Json)
             : Results.StatusCode(401));
@@ -190,7 +190,7 @@ internal static class HostEndpoints
             return Results.Json(facade.ViewOf(owner, id), Json);
         });
 
-        app.MapGet("/files/{id:guid}/rows", (HttpContext ctx, Guid id) =>
+        app.MapGet("/files/{id:guid}/rows", async (HttpContext ctx, Guid id) =>
         {
             if (!Authorized(store, ctx)) return Results.StatusCode(401);
             var q = ctx.Request.Query;
@@ -199,7 +199,7 @@ internal static class HostEndpoints
             var page = q.TryGetValue("page", out var p) && int.TryParse(p, out var pv) ? Math.Max(1, pv) : 1;
             var size = q.TryGetValue("size", out var s) && int.TryParse(s, out var sv) ? Math.Clamp(sv, 1, 100) : 100;
             var query = q.TryGetValue("query", out var qq) ? qq.ToString() : "";
-            try { return Results.Json(facade.PageRows(owner, id, category, page - 1, size), Json); }
+            try { return Results.Json(await local.RowsAsync(owner, id, new(category, page, size, query, q.TryGetValue("preview",out var preview)&&preview=="true"), ctx.RequestAborted), Json); }
             catch (Exception error) { return Results.Json(new { error = error.Message }, Json, statusCode: 400); }
         });
 
@@ -219,66 +219,62 @@ internal static class HostEndpoints
         });
 
         // 异步导出协议（主界面/新网页使用）
-        app.MapPost("/files/{id:guid}/exports", (HttpContext ctx, Guid id) =>
+        app.MapPost("/files/{id:guid}/exports", async (HttpContext ctx, Guid id) =>
         {
             if (!Authorized(store, ctx)) return Results.StatusCode(401);
             var category = ctx.Request.Query.TryGetValue("category", out var c) ? c.ToString() : "all";
-            if (!TryMapCategory(category, out _)) return Results.BadRequest(new { error = "未知分类：" + category });
             try
             {
                 var format = ctx.Request.Query.TryGetValue("format", out var f) && !string.IsNullOrEmpty(f) ? f.ToString() : "accountPasswordBundle";
-                var view = facade.Workspace.StartExport(owner.ToString("N"), id.ToString("N"), category, format);
-                Exports[view.Id] = view;
+                var view = await local.StartExportAsync(owner, id, new(category, format), ctx.RequestAborted);
                 return Results.Json(view, Json);
             }
             catch (Exception error) { return Results.Json(new { error = error.Message }, Json, statusCode: 400); }
         });
 
-        app.MapGet("/file-exports/{id}", (HttpContext ctx, string id) =>
+        app.MapGet("/file-exports/{id}", async (HttpContext ctx, string id) =>
         {
             if (!Authorized(store, ctx)) return Results.StatusCode(401);
-            try { return Results.Json(facade.Workspace.GetExport(owner.ToString("N"), id), Json); }
-            catch { return Exports.TryGetValue(id, out var view) ? Results.Json(view, Json) : Results.StatusCode(404); }
+            try { return Results.Json(await local.ExportAsync(owner, id, ctx.RequestAborted), Json); }
+            catch { return Results.StatusCode(404); }
         });
 
-        app.MapPost("/file-exports/{id}/cancel", (HttpContext ctx, string id) =>
+        app.MapPost("/file-exports/{id}/cancel", async (HttpContext ctx, string id) =>
         {
             if (!Authorized(store, ctx)) return Results.StatusCode(401);
-            try { return Results.Json(facade.Workspace.CancelExport(owner.ToString("N"), id), Json); }
-            catch { return Results.Json(new { cancelled = true }, Json); }
+            try { return Results.Json(await local.CancelExportAsync(owner, id, ctx.RequestAborted), Json); }
+            catch { return Results.StatusCode(404); }
         });
 
-        app.MapPost("/file-exports/{id}/download-ticket", (HttpContext ctx, string id) =>
+        app.MapPost("/file-exports/{id}/download-ticket", async (HttpContext ctx, string id) =>
         {
             if (!Authorized(store, ctx)) return Results.StatusCode(401);
-            Exports.TryGetValue(id, out var view);
-            var url = view is null ? $"/file-exports/{id}/download" : $"/file-exports/{id}/download";
-            return Results.Json(new { url }, Json);
+            try {
+                await local.DownloadAsync(owner, id, ctx.RequestAborted);
+                return Results.Json(new { url = $"/file-exports/{id}/download" }, Json);
+            } catch { return Results.StatusCode(404); }
         });
 
-        app.MapGet("/file-exports/{id}/download", (HttpContext ctx, string id) =>
+        app.MapGet("/file-exports/{id}/download", async (HttpContext ctx, string id) =>
         {
             if (!Authorized(store, ctx)) return Results.StatusCode(401);
             try
             {
-                var view = facade.Workspace.GetExport(owner.ToString("N"), id);
-                var candidate = facade.Workspace.ExportDownloadPath(owner.ToString("N"), id);
-                var contentType = view.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "application/zip" : "text/plain; charset=utf-8";
-                return Results.File(candidate, contentType, view.Name);
+                var download = await local.DownloadAsync(owner, id, ctx.RequestAborted);
+                return Results.File(download.Path, download.ContentType, download.Name);
             }
             catch { return Results.StatusCode(404); }
         });
 
         // 清理走引擎：扫描/导出门禁、后台写入收尾
-        app.MapPost("/files/clear", (HttpContext ctx) =>
+        app.MapPost("/files/clear", async (HttpContext ctx) =>
         {
             if (!Authorized(store, ctx)) return Results.StatusCode(401);
             try
             {
-                facade.Workspace.ClearData();
+                await local.ClearAsync(ctx.RequestAborted);
                 lock (Sync) LocalOpens.Clear();
                 HostRouting.CurrentId = null;
-                Exports.Clear();
                 return Results.Json(new { cleared = true }, Json);
             }
             catch (Exception error) { return Results.Json(new { error = error.Message }, Json, statusCode: 409); }
@@ -286,11 +282,11 @@ internal static class HostEndpoints
         app.MapGet("/files/clear", (HttpContext ctx) => Results.StatusCode(405));
 
         // 历史
-        app.MapGet("/files/history", (HttpContext ctx) =>
+        app.MapGet("/files/history", async (HttpContext ctx) =>
         {
             if (!Authorized(store, ctx)) return Results.StatusCode(401);
-            try { return Results.Json(facade.Workspace.History(owner.ToString("N")), Json); }
-            catch { return Results.Json(Array.Empty<object>(), Json); }
+            try { return Results.Json(await local.HistoryAsync(owner, ctx.RequestAborted), Json); }
+            catch { return Results.StatusCode(400); }
         });
 
         // 代理设置：GET/PUT/POST 全字段

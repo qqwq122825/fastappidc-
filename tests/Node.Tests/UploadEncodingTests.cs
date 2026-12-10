@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Text;
 using Node.Contracts;
 using Node.Engine;
@@ -25,7 +26,7 @@ internal static class UploadEncodingTests
                 var line=gbk.GetBytes("测试@example.com----密码123\n");while(output.Length<UploadProbeBytes+65536)await output.WriteAsync(line);
                 await output.WriteAsync(Encoding.UTF8.GetBytes("一@example.com----口令456\n"));
             }
-            var original=await File.ReadAllBytesAsync(input);using var lab=new DataFileWorkspace(Path.Combine(directory,"data"));var ready=lab.StartLocal("self",input,true);
+            var original=await File.ReadAllBytesAsync(input);using var lab=OfflineWorkspace.Create(Path.Combine(directory,"data"));var ready=lab.StartLocal("self",input,true);
             Check(ready.HeaderEncoding.Contains("混合编码")&&ready.HeaderEncoding.EndsWith("→ UTF-8"),"mixed encoding label: "+ready.HeaderEncoding);
             Check((await File.ReadAllBytesAsync(input)).SequenceEqual(original),"mixed original preserved");
             var normalized=Directory.EnumerateFiles(Path.Combine(directory,"data"),"source.txt",SearchOption.AllDirectories).Single();var text=await File.ReadAllTextAsync(normalized,new UTF8Encoding(false,true));
@@ -46,7 +47,7 @@ internal static class UploadEncodingTests
                 var line=gbk.GetBytes("测试@example.com----密码123\n");while(output.Length<UploadProbeBytes+65536)await output.WriteAsync(line);
                 await output.WriteAsync(Encoding.UTF8.GetBytes("一@example.com----"));await output.WriteAsync(gbk.GetBytes("密码456\n"));
             }
-            using var lab=new DataFileWorkspace(Path.Combine(directory,"data"));var ready=lab.StartLocal("self",input,true);var normalized=Directory.EnumerateFiles(Path.Combine(directory,"data"),"source.txt",SearchOption.AllDirectories).Single();var text=await File.ReadAllTextAsync(normalized,new UTF8Encoding(false,true));
+            using var lab=OfflineWorkspace.Create(Path.Combine(directory,"data"));var ready=lab.StartLocal("self",input,true);var normalized=Directory.EnumerateFiles(Path.Combine(directory,"data"),"source.txt",SearchOption.AllDirectories).Single();var text=await File.ReadAllTextAsync(normalized,new UTF8Encoding(false,true));
             Check(text.EndsWith("一@example.com----密码456\n"),"intra-line mixed segments preserved");Check(ready.HeaderEncoding.Contains("混合编码"),"intra-line mixed label");
         }
         finally{Directory.Delete(directory,true);}
@@ -62,7 +63,7 @@ internal static class UploadEncodingTests
                 var line=gbk.GetBytes("测试@example.com----密码123\n");while(output.Length<UploadProbeBytes+65536)await output.WriteAsync(line);
                 await output.WriteAsync(new byte[]{0x81,(byte)'\n'});await output.WriteAsync(gbk.GetBytes("末尾@example.com----密码456\n"));
             }
-            using var lab=new DataFileWorkspace(Path.Combine(directory,"data"));var ready=lab.StartLocal("self",input,true);var normalized=Directory.EnumerateFiles(Path.Combine(directory,"data"),"source.txt",SearchOption.AllDirectories).Single();var text=await File.ReadAllTextAsync(normalized,new UTF8Encoding(false,true));
+            using var lab=OfflineWorkspace.Create(Path.Combine(directory,"data"));var ready=lab.StartLocal("self",input,true);var normalized=Directory.EnumerateFiles(Path.Combine(directory,"data"),"source.txt",SearchOption.AllDirectories).Single();var text=await File.ReadAllTextAsync(normalized,new UTF8Encoding(false,true));
             Check(text.EndsWith("\n\n末尾@example.com----密码456\n"),"damaged line skipped, following line retained");Check(ready.HeaderEncoding.Contains("跳过1行"),"skip count exposed");
             var log=Directory.EnumerateFiles(Path.Combine(directory,"data"),"*.encoding.log",SearchOption.AllDirectories).Single();var report=await File.ReadAllTextAsync(log);Check(report.Contains("SkippedLines=1")&&!report.Contains("example.com"),"skip metadata only");
         }
@@ -75,7 +76,7 @@ internal static class UploadEncodingTests
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);var directory=Path.Combine(Path.GetTempPath(),"node-local-encoding-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);
         var input=Path.Combine(directory,"local.txt");var original=Encoding.GetEncoding(54936).GetBytes("本地@example.com----密码123\n");await File.WriteAllBytesAsync(input,original);
-        using var lab=new DataFileWorkspace(Path.Combine(directory,"data"));var ready=lab.StartLocal("self",input,true);
+        using var lab=OfflineWorkspace.Create(Path.Combine(directory,"data"));var ready=lab.StartLocal("self",input,true);
         Check(ready.HeaderEncoding=="GB18030/GBK → UTF-8"&&ready.Source=="LocalConverted","local encoding label");
         Check((await File.ReadAllBytesAsync(input)).SequenceEqual(original),"original local file bytes unchanged");
         var normalized=Directory.EnumerateFiles(Path.Combine(directory,"data"),"source.txt",SearchOption.AllDirectories).Single();
@@ -88,9 +89,9 @@ internal static class UploadEncodingTests
         try
         {
             var gbk=Encoding.GetEncoding(54936);var converted=Path.Combine(directory,"converted.txt");await using(var output=File.Create(converted)){var line=gbk.GetBytes("进度@example.com----密码123\n");while(output.Length<12*1024*1024)await output.WriteAsync(line);}
-            var samples=new List<(long Processed,long Total,string Encoding,bool Converting)>();using(var lab=new DataFileWorkspace(Path.Combine(directory,"data1")))lab.StartLocal("self",converted,true,(processed,total,encoding,converting)=>samples.Add((processed,total,encoding,converting)));
+            var samples=new List<(long Processed,long Total,string Encoding,bool Converting)>();using(var lab=OfflineWorkspace.Create(Path.Combine(directory,"data1")))lab.StartLocal("self",converted,true,(processed,total,encoding,converting)=>samples.Add((processed,total,encoding,converting)));
             var converting=samples.Where(item=>item.Converting).ToArray();Check(converting.Length>=2&&converting[^1].Processed==converting[^1].Total&&converting.Zip(converting.Skip(1)).All(pair=>pair.First.Processed<=pair.Second.Processed),"conversion progress monotonic and complete");
-            var utf8=Path.Combine(directory,"utf8.txt");await File.WriteAllTextAsync(utf8,"user@example.com----password\n",new UTF8Encoding(false));var quick=new List<(long Processed,long Total,bool Converting)>();using(var lab=new DataFileWorkspace(Path.Combine(directory,"data2")))lab.StartLocal("self",utf8,true,(processed,total,_,converting)=>quick.Add((processed,total,converting)));
+            var utf8=Path.Combine(directory,"utf8.txt");await File.WriteAllTextAsync(utf8,"user@example.com----password\n",new UTF8Encoding(false));var quick=new List<(long Processed,long Total,bool Converting)>();using(var lab=OfflineWorkspace.Create(Path.Combine(directory,"data2")))lab.StartLocal("self",utf8,true,(processed,total,_,converting)=>quick.Add((processed,total,converting)));
             Check(quick.Count>=2&&quick.All(item=>!item.Converting)&&quick[^1].Processed==quick[^1].Total,"standard UTF8 quick path reports no conversion");
         }
         finally{Directory.Delete(directory,true);}
@@ -113,7 +114,7 @@ internal static class UploadEncodingTests
         foreach(var item in cases)
         {
             var directory=Path.Combine(Path.GetTempPath(),"node-upload-encoding-"+Guid.NewGuid().ToString("N"));
-            using var lab=new DataFileWorkspace(directory);var upload=lab.CreateUpload("self",new(){Name=item.Name+".txt",Size=item.Raw.Length});
+            using var lab=OfflineWorkspace.Create(directory);var upload=lab.CreateUpload("self",new(){Name=item.Name+".txt",Size=item.Raw.Length});
             var split=Math.Max(1,item.Raw.Length/3);long offset=0;
             while(offset<item.Raw.Length)
             {
@@ -135,7 +136,7 @@ internal static class UploadEncodingTests
 
     private static async Task RejectBinary()
     {
-        var directory=Path.Combine(Path.GetTempPath(),"node-upload-binary-"+Guid.NewGuid().ToString("N"));using var lab=new DataFileWorkspace(directory);
+        var directory=Path.Combine(Path.GetTempPath(),"node-upload-binary-"+Guid.NewGuid().ToString("N"));using var lab=OfflineWorkspace.Create(directory);
         var raw=Enumerable.Range(0,256).Select(value=>(byte)value).ToArray();var upload=lab.CreateUpload("self",new(){Name="binary.txt",Size=raw.Length});
         await lab.AppendChunkAsync("self",upload.Id,0,new MemoryStream(raw),default);var rejected=false;
         try{lab.FinishUpload("self",upload.Id,true);}catch(FormatException){rejected=true;}

@@ -14,4 +14,7 @@
     <Compile Include="../../src/Node.Host/RecoveryBatch.cs" Link="RecoveryBatch.cs" />
     <EmbeddedResource Include="../../src/Node.Host/RecoveryExport.bat" LogicalName="Node.Host.RecoveryExport.bat" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/*.cs" Link="OfflineFixtures/%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

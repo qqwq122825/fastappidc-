@@ -36,6 +36,7 @@ public sealed partial class DataFileWorkspace
 
     public DataFileView StartSimulation(string owner, string sourceId, FileSimulationRequest options, IReadOnlyList<ProxyPoolNode>? proxyNodes = null, Func<int,CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? refill = null)
     {
+        ObjectDisposedException.ThrowIf(IsStopping,this);
         // This budget applies only to the local simulator, not the proxy concurrency setting.
         if (options.StartRow < 0 || options.Concurrency is < 1 or > 8192 || options.DelayMs is < 0 or > 60000 || options.MinDelayMs is < 1 or > 60000 || options.MaxDelayMs < options.MinDelayMs || options.MaxDelayMs > 60000 || options.SuccessPercent is < 0 or > 100)
             throw new ArgumentException("Mock concurrency 1..8192, delay 1..60000ms, success 0..100%.");
@@ -517,6 +518,7 @@ public sealed partial class DataFileWorkspace
                 // Always keep one bounded terminal report. Debug mode only controls
                 // high-volume per-attempt traces; failures must remain diagnosable.
                 job.DurableCounts=Categories.Select((category,index)=>(category,index)).ToDictionary(p=>p.category,p=>counts[p.index]);
+                job.View=job.View with{PreviewContentVersion=sqlResults?.ContentVersion??0};
                 Interlocked.Exchange(ref orderedObservation.PublishedAt,Stopwatch.GetTimestamp());
 
             }
@@ -532,7 +534,7 @@ public sealed partial class DataFileWorkspace
                 }
                 else Save(job);
             }
-            if(state!="Running"){lock(sync){job.LiveResults.Clear();job.LiveByCategory.Clear();ReleaseSimulationGate(job);gateReleased=true;job.Finalizing=false;}}
+            if(state!="Running"){lock(sync){job.LiveResults.Clear();job.LiveResults.TrimExcess();job.LiveByCategory.Clear();job.LiveByCategory.TrimExcess();ReleaseSimulationGate(job);gateReleased=true;job.Finalizing=false;}}
             lastCommit = clock.ElapsedMilliseconds;
             if (state == "Running" && new DriveInfo(Path.GetPathRoot(job.Folder)!).AvailableFreeSpace < 1024L * 1024 * 1024) throw new IOException("Disk low-water stop.");
         }

@@ -67,6 +67,8 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
 
     /// <summary>契约外：引擎工作区，供主界面风格端点复用上传/导出/清理。</summary>
     public DataFileWorkspace Workspace => workspace;
+    private ILocalTaskService? localService;
+    public ILocalTaskService Local => localService ??= new LocalTaskService(workspace);
 
     private static string Key(Guid owner) => owner.ToString("N");
     private static TaskHandle Handle(DataFileView view) => new(Guid.Parse(view.Id));
@@ -266,8 +268,8 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
     }
 
     /// <summary>契约外：返回引擎原生分页。</summary>
-    public DataFilePage PageRows(Guid owner, Guid id, string category, int page, int size)
-        => workspace.PageCommitted(Key(owner), id.ToString("N"), category, page + 1, size);
+    public DataFilePage PageRows(Guid owner, Guid id, string category, int page, int size, string query = "")
+        => workspace.PageCommitted(Key(owner), id.ToString("N"), category, page + 1, size, query);
 
     /// <summary>契约外：完整行投影（含 SRP/设备/HTTP/业务码/阶段），供 14 列网格显示。</summary>
     public DataFilePage PageRowsEx(Guid owner, Guid id, ResultCategory category, int page, int size)
@@ -422,14 +424,27 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
 
     public ValueTask DisposeAsync()
     {
-        // Drain synchronous storage off the UI thread. Every caller observes the
-        // same completion, so the host can apply its shutdown deadline correctly.
-        lock (poolSync)
-            return new ValueTask(disposeTask ??= Task.Run(() =>
+        lock(poolSync)
+        {
+            if(disposeTask is not null)return new ValueTask(disposeTask);
+            var drain=workspace.DisposeAsync();
+            if(drain.IsCompletedSuccessfully)
             {
-                try { stopping.Cancel(); } catch { }
-                workspace.Dispose();
-                lock (poolSync) { foreach (var pool in pools.Values) pool.Dispose(); pools.Clear(); }
-            }));
+                stopping.Cancel();
+                foreach(var pool in pools.Values)pool.Dispose();pools.Clear();
+                disposeTask=Task.CompletedTask;
+            }
+            else disposeTask=FinishDisposeAsync(drain);
+            return new ValueTask(disposeTask);
+        }
+    }
+    private async Task FinishDisposeAsync(ValueTask drain)
+    {
+        try { await drain.ConfigureAwait(false); }
+        finally
+        {
+            stopping.Cancel();
+            lock(poolSync) { foreach(var pool in pools.Values)pool.Dispose();pools.Clear(); }
+        }
     }
 }

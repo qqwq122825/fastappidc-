@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using Node.Engine;
 using Node.Contracts;
 using System.IO.Compression;
@@ -7,7 +8,7 @@ try {
  var source=Path.Combine(dir,"synthetic.txt");
  await File.WriteAllLinesAsync(source,Enumerable.Range(0,205).Select(i=>$"fixture{i}@example.test----MockOnly{i}"));
  var original=await File.ReadAllBytesAsync(source);
- using var lab=new DataFileWorkspace(Path.Combine(dir,"data"));
+ using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"));
  async Task<DataFileView> Job(int success) {
   var ready=lab.StartLocal("self",source,true);
   var item=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false,SuccessPercent=success,Seed=20261201});

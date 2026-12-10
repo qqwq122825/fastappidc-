@@ -94,6 +94,9 @@ public sealed record DataFileView
     public long BytesRead { get; init; }
     public long TotalRows { get; init; }
     public long RowsCommitted { get; init; }
+    // Changes when an already committed result is updated. A recent-row FIFO
+    // uses RowsCommitted for appended suffixes and this version for in-place edits.
+    public long PreviewContentVersion { get; init; }
     // Returned attempts can lead the durable source-ordered prefix while a task runs.
     public long RowsFinished { get; init; }
     public long ResultsAwaitingCommit { get; init; }
@@ -298,6 +301,9 @@ public sealed record TaskHistoryItem
     public bool SourceAvailable { get; init; }
     public bool DebugMode { get; init; }
     public long RowsCommitted { get; init; }
+    // Changes when an already committed result is updated. A recent-row FIFO
+    // uses RowsCommitted for appended suffixes and this version for in-place edits.
+    public long PreviewContentVersion { get; init; }
     public long TotalBytes { get; init; }
     public DataFileView View { get; init; }=new();
 }

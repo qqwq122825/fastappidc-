@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -11,22 +12,22 @@ string Input(string label,int n){var file=Path.Combine(root,label+".txt");File.W
 async Task Until(Func<bool> test){var timer=Stopwatch.StartNew();while(!test()){if(timer.Elapsed.TotalSeconds>15)throw new TimeoutException();await Task.Delay(20);}}
 void Print(object x){reports.Add(JsonSerializer.SerializeToElement(x));Console.WriteLine(JsonSerializer.Serialize(x));}
 var f=new Down(); var s=new AppleVerificationSettings{DeviceDirectory=root,AnisetteOrigins=["http://127.0.0.1:1"],GsaEndpoint=new Uri("http://127.0.0.1:1/"),ExtraCaPem=null};
-using(var ws=new DataFileWorkspace(Path.Combine(root,"stop"),accountVerifier:new AppleGsaVerifier(s,f))){
+using(var ws=OfflineWorkspace.Create(Path.Combine(root,"stop"),accountVerifier:new AppleGsaVerifier(s,f))){
  var src=ws.StartLocal("self",Input("stop",2),true);var j=ws.StartSimulation("self",src.Id,new(){Concurrency=1,DelayMs=1,RowDeadlineSeconds=1,ValidateRowFormat=false});
  await Until(()=>Volatile.Read(ref f.Calls)>0);var start=Volatile.Read(ref f.Calls);var watch=Stopwatch.StartNew();var stop=ws.Cancel("self",j.Id);await Task.Delay(TimeSpan.FromSeconds(j.StopGraceSeconds+1));
  var after=ws.Get("self",j.Id);Print(new{test="user_stop_during_persistent_preparation",j.StopGraceSeconds,observedMs=watch.ElapsedMilliseconds,stop.Stopping,after.State,after.RowsCommitted,after.RowsRecovered,ws.IsBusy,callsAtStop=start,callsAfter=Volatile.Read(ref f.Calls)});
 }
-var pendingHeader=new PendingHeader();using(var ws=new DataFileWorkspace(Path.Combine(root,"header"),accountVerifier:new AppleGsaVerifier(s,pendingHeader))){
+var pendingHeader=new PendingHeader();using(var ws=OfflineWorkspace.Create(Path.Combine(root,"header"),accountVerifier:new AppleGsaVerifier(s,pendingHeader))){
  var src=ws.StartLocal("self",Input("header",1),true);var j=ws.StartSimulation("self",src.Id,new(){Concurrency=1,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=1,ProxyTimeoutSeconds=10});
  await pendingHeader.Started.Task.WaitAsync(TimeSpan.FromSeconds(6));var w=Stopwatch.StartNew();await Task.Delay(3350);var mid=ws.Get("self",j.Id);
  Print(new{test="claimed_header_in_progress_no_external_io",observedMs=w.ElapsedMilliseconds,stageBudgetSeconds=10,rowDeadlineSeconds=1,mid.State,mid.RowsRecovered,mid.RowsCommitted,mid.ActiveStages});}
-var slow=new Slow();using(var ws=new DataFileWorkspace(Path.Combine(root,"slow"),accountVerifier:slow)){
+var slow=new Slow();using(var ws=OfflineWorkspace.Create(Path.Combine(root,"slow"),accountVerifier:slow)){
  var src=ws.StartLocal("self",Input("slow",2),true);var j=ws.StartSimulation("self",src.Id,new(){Concurrency=2,DelayMs=1,RowDeadlineSeconds=1,ProxyTimeoutSeconds=10,ValidateRowFormat=false});
  await slow.Entered.Task.WaitAsync(TimeSpan.FromSeconds(8));var start=Stopwatch.StartNew();await Task.Delay(3400);
  var mid=ws.Get("self",j.Id);slow.Release.TrySetResult();await Until(()=>ws.Get("self",j.Id).State!="Running");var final=ws.Get("self",j.Id);var row=ws.Page("self",j.Id,"all",1,20).Rows.Single(x=>x.LineNumber==1);
  Print(new{test="one_active_local_stage_within_its_own_budget",rowDeadlineSeconds=1,stageBudgetSeconds=10,stageHeldMs=slow.HeldMs,mid.RowsCommitted,mid.RowsRecovered,activeAtSnapshot=mid.ActiveStages,workerReturned=slow.Returned,final.State,finalRow=row.Status,code=row.BusinessCode});
 }
-var held=new Slow();using(var ws=new DataFileWorkspace(Path.Combine(root,"lock"),accountVerifier:held)){
+var held=new Slow();using(var ws=OfflineWorkspace.Create(Path.Combine(root,"lock"),accountVerifier:held)){
  var src=ws.StartLocal("self",Input("lock",1),true);var j=ws.StartSimulation("self",src.Id,new(){Concurrency=1,DelayMs=1,ValidateRowFormat=false,ProxyTimeoutSeconds=15});await held.Entered.Task.WaitAsync(TimeSpan.FromSeconds(8));
  using var conn=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=ws.HistoryDatabasePath,Pooling=false}.ToString());conn.Open();using var tx=conn.BeginTransaction();
  var pause=Task.Run(()=>ws.Pause("self",j.Id,true));await Task.Delay(400);var get=Task.Run(()=>ws.Get("self",j.Id));await Task.Delay(200);bool got=get.IsCompletedSuccessfully,paused=pause.IsCompletedSuccessfully;tx.Rollback();await pause;await get;ws.Pause("self",j.Id,false);held.Release.TrySetResult();await Until(()=>ws.Get("self",j.Id).State!="Running");Print(new{test="history_sqlite_writer_held",pauseReturnedBeforeRelease=paused,getReturnedBeforeRelease=got,final=ws.Get("self",j.Id).State});

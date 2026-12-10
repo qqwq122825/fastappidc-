@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -26,7 +27,7 @@ var text=JsonSerializer.Serialize(new{label=args[1],fixedBuild,cases=results,all
 async Task SaveContention()
 {
  var dir=NewDir();var input=Path.Combine(dir,"rows.txt");File.WriteAllText(input,"fixture----MockOnly\n");var verifier=new HeldVerifier();
- using var lab=new DataFileWorkspace(Path.Combine(dir,"data"),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ValidateRowFormat=false});
+ using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ValidateRowFormat=false});
  await verifier.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
  using var blocker=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=lab.HistoryDatabasePath,Pooling=false}.ToString());blocker.Open();using var transaction=blocker.BeginTransaction();
  var pause=Dedicated(()=>lab.Pause("self",job.Id,true));
@@ -46,7 +47,7 @@ async Task SaveContention()
 }
 async Task HttpGate()
 {
- var dir=NewDir();var input=Path.Combine(dir,"rows.txt");File.WriteAllText(input,"fixture----MockOnly\n");using var lab=new DataFileWorkspace(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",input,true);
+ var dir=NewDir();var input=Path.Combine(dir,"rows.txt");File.WriteAllText(input,"fixture----MockOnly\n");using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",input,true);
  var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
  var builder=WebApplication.CreateSlimBuilder();builder.Logging.ClearProviders();builder.WebHost.UseUrls("http://127.0.0.1:0");await using var app=builder.Build();
  app.Use(async(c,next)=>{c.Items["owner"]="self";c.Items["admin"]=true;await next(c);});
@@ -157,7 +158,7 @@ async Task SuccessIndexRace()
 async Task DurablePrefix()
 {
  var dir=NewDir();var input=Path.Combine(dir,"rows.txt");File.WriteAllLines(input,Enumerable.Range(1,4).Select(i=>"fixture"+i+"----mock"));var verifier=new FirstHeldVerifier();
- using var lab=new DataFileWorkspace(Path.Combine(dir,"data"),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false,ProxyTimeoutSeconds=20});
+ using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false,ProxyTimeoutSeconds=20});
  await Until(()=>lab.Get("self",job.Id).RowsFinished==3);lab.Pause("self",job.Id,true);
  var manifest=Path.Combine(dir,"data",job.ResultDirectory,"job.json");
  await Until(()=>{try{using var d=JsonDocument.Parse(File.ReadAllText(manifest));return d.RootElement.GetProperty("view").GetProperty("paused").GetBoolean();}catch(IOException){return false;}catch(JsonException){return false;}});
@@ -166,13 +167,13 @@ async Task DurablePrefix()
   var view=document.RootElement.GetProperty("view");Check(view.GetProperty("rowsCommitted").GetInt64()==0&&view.GetProperty("counts").EnumerateObject().Sum(x=>x.Value.GetInt64())==0,"checkpoint persisted live counts beyond durable prefix");
  }
  Check(lab.Get("self",job.Id).Counts.Values.Sum()==3,"live returned counts were changed");
- using(var reopened=new DataFileWorkspace(Path.Combine(dir,"data")))Check(reopened.Get("self",job.Id).State=="Interrupted","bounded checkpoint could not reopen");
+ using(var reopened=OfflineWorkspace.Create(Path.Combine(dir,"data")))Check(reopened.Get("self",job.Id).State=="Interrupted","bounded checkpoint could not reopen");
  verifier.Release.TrySetResult();lab.Pause("self",job.Id,false);await Until(()=>lab.Get("self",job.Id).State!="Running");Check(lab.Get("self",job.Id).RowsCommitted==4&&lab.Get("self",job.Id).Counts["PasswordCorrect"]==4,"business outcomes changed while draining checkpoint");
  results.Add(new{check="checkpoint_durable_prefix_and_reopen",passed=true,liveReturnedBeforeFirstRow=3,durablePrefixBeforeFirstRow=0,finalRows=4});
 }
 async Task TerminalAdmission()
 {
- var dir=NewDir();var input=Path.Combine(dir,"rows.txt");File.WriteAllLines(input,Enumerable.Range(1,4).Select(i=>"fixture"+i+"----mock"));var verifier=new FirstHeldVerifier();using var lab=new DataFileWorkspace(Path.Combine(dir,"data"),accountVerifier:verifier);
+ var dir=NewDir();var input=Path.Combine(dir,"rows.txt");File.WriteAllLines(input,Enumerable.Range(1,4).Select(i=>"fixture"+i+"----mock"));var verifier=new FirstHeldVerifier();using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"),accountVerifier:verifier);
  var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false});await Until(()=>lab.Get("self",job.Id).RowsFinished==3&&lab.Get("self",job.Id).CurrentRowsPerSecond>0);var heldRate=lab.Get("self",job.Id).CurrentRowsPerSecond;
  using var connection=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=lab.HistoryDatabasePath,Pooling=false}.ToString());connection.Open();using var transaction=connection.BeginTransaction();
  try
@@ -192,7 +193,7 @@ async Task TerminalAdmission()
 }
 async Task DownloadMaintenance()
 {
- var dir=NewDir();var input=Path.Combine(dir,"rows.txt");File.WriteAllText(input,"fixture----mock\n");using var lab=new DataFileWorkspace(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",input,true);
+ var dir=NewDir();var input=Path.Combine(dir,"rows.txt");File.WriteAllText(input,"fixture----mock\n");using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",input,true);
  var builder=WebApplication.CreateSlimBuilder();builder.Logging.ClearProviders();builder.WebHost.UseUrls("http://127.0.0.1:0");await using var app=builder.Build();app.Use(async(c,next)=>{c.Items["owner"]="self";c.Items["admin"]=true;await next(c);});
  DataFileEndpoints.Map(app,lab,(_,_,_)=>Task.FromResult(ready));var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
  app.MapGet("/file-download/slow-fixture",async(HttpContext context)=>{await context.Response.WriteAsync("fixture");await context.Response.Body.FlushAsync();entered.TrySetResult();await release.Task;});await app.StartAsync();

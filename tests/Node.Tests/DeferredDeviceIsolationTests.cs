@@ -15,7 +15,7 @@ internal static class DeferredDeviceIsolationTests
         yield return ("Fresh-device rent bypasses idle pool and registrar cache without deleting either",FreshRent);
         yield return ("Deferred header failure retries the worker's own new identity, not original devices",HeaderRetry);
         yield return ("Cancellation during fresh registration returns unused new identity without deleting originals",StopDuringHeaders);
-        yield return ("Original pool remains reusable by the next task after deferred validation",NextTask);
+        yield return ("Original persistent identities survive deferred validation while next-task RAM is recreated",NextTask);
         yield return ("Normal rentals retain default cache reuse and exact lifetime counts",NormalRent);
     }
     static void Check(bool ok,string reason){if(!ok)throw new InvalidOperationException(reason);}
@@ -74,7 +74,7 @@ internal static class DeferredDeviceIsolationTests
         var second=await Done(run.Lab,run.Start());var rows=run.Lab.Page("self",second.Id,"all",1,100).Rows;
         Console.WriteLine($"OBS next-task originals-preserved={run.Fixture.Preserved()} reused={second.DevicesReused} new-registrations={second.DevicesRegistered} provisioning-delta={run.Fixture.Read<int>("LookupCalls")-lookups}");
         Check(first.DeferredRetriesResolved==1&&second.State=="Completed"&&run.Fixture.Preserved()&&rows.All(row=>run.Fixture.OriginalIds.Contains(row.DeviceId)),"next task lost original pool or reused second-phase throwaway device");
-        Check(second.DevicesReused>0&&second.DevicesRegistered==0&&run.Fixture.Read<int>("LookupCalls")==lookups,"next task provisioned replacements for erased originals");
+        Check(second.DevicesReused==0&&second.DevicesRegistered==2&&run.Fixture.Read<int>("LookupCalls")==lookups,"RAM recreation must not provision replacements or erase the original persistent identities");
     }
     static async Task NormalRent()
     {

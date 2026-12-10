@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Diagnostics;
 using System.Reflection;
 using Microsoft.Data.Sqlite;
@@ -16,7 +17,7 @@ internal static class DevicePersistenceTests
         yield return ("EOF also cancels initial preparation when KeepPreparingDevices is false",()=>EofDuringHeadersMode(false));
         yield return ("Stop cancels replacement preparation even when KeepPreparingDevices is false",StopReplacementHeaders);
         yield return ("Crash recovery conservatively burns unreturned reserved credits",LostLease);
-        yield return ("Devices persist exact counts and are reused across separate validation tasks",CrossTask);
+        yield return ("Device lifetimes persist exact counts while each task recreates its released RAM pool",CrossTask);
         yield return ("Reserved credit hot path stays in memory and return checkpoints exact usage",MemoryHotPath);
         yield return ("Startup reclaims last-use devices after process interruption",LastUseCrash);
         yield return ("Permanent delete failure is durably quarantined and retried at startup",PersistentDeleteFailure);
@@ -39,7 +40,7 @@ internal static class DevicePersistenceTests
     {
         await using var f=new Fixture(0);f.Set("BlockHeaders",true);
         var root=Path.Combine(f.Store.Root,"task-fixture");Directory.CreateDirectory(root);var input=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(input,"fixture----MockOnly");
-        var verifier=new SuccessVerifier();using var lab=new DataFileWorkspace(Path.Combine(root,"data"),f.Registrar,verifier);var ready=lab.StartLocal("self",input,true);
+        var verifier=new SuccessVerifier();using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),f.Registrar,verifier);var ready=lab.StartLocal("self",input,true);
         var active=lab.StartSimulation("self",ready.Id,PreparationOptions());await WaitFor(()=>f.Read<int>("HeaderCalls")==1);lab.Cancel("self",active.Id);var done=await TaskDone(lab,active.Id);
         Check(done.State=="Cancelled"&&done.RowsCommitted==0&&verifier.Calls==0,"stop during headers consumed an account");
         Check(f.Registrar.Inventory() is {Provisioned:1,Registering:0},"fully provisioned unused identity was deleted/leaked");
@@ -69,7 +70,7 @@ internal static class DevicePersistenceTests
     {
         await using var f=new Fixture(2);using var handler=new SecondHeaderGate(f.Handler);var registrar=f.WithHandler(handler);var verifier=new EofVerifier(handler.Blocked.Task);
         var root=Path.Combine(f.Store.Root,"eof-fixture");Directory.CreateDirectory(root);var input=Path.Combine(root,"two.txt");await File.WriteAllTextAsync(input,"fixture1----MockOnly\nfixture2----MockOnly");
-        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),registrar,verifier);var ready=lab.StartLocal("self",input,true);var done=await TaskDone(lab,lab.StartSimulation("self",ready.Id,PreparationOptions(2) with{KeepPreparingDevices=keepPreparing}).Id);
+        using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),registrar,verifier);var ready=lab.StartLocal("self",input,true);var done=await TaskDone(lab,lab.StartSimulation("self",ready.Id,PreparationOptions(2) with{KeepPreparingDevices=keepPreparing}).Id);
         Check(done.State=="Completed"&&verifier.Calls==2&&done.RowsCommitted==2,"EOF produced extra/missing account verification");
         Check(registrar.Inventory() is {Provisioned:2,Registering:0},"late worker lost its unused provisioned identity");
         using var db=new SqliteConnection("Data Source="+f.Store.LifecycleDatabasePath+";Pooling=False");db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT group_concat(used,',') FROM (SELECT used FROM device_lifetimes WHERE deleted=0 ORDER BY used)";Check((string?)cmd.ExecuteScalar()=="0,2","EOF did not retain/checkpoint the unused late-worker identity");
@@ -84,7 +85,7 @@ internal static class DevicePersistenceTests
     {
         await using var f=new Fixture(1);var verifier=new SwitchVerifier(()=>f.Set("BlockHeaders",true));
         var root=Path.Combine(f.Store.Root,"replacement-stop-fixture");Directory.CreateDirectory(root);var input=Path.Combine(root,"two.txt");await File.WriteAllTextAsync(input,"fixture1----MockOnly\nfixture2----MockOnly");
-        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),f.Registrar,verifier);var ready=lab.StartLocal("self",input,true);
+        using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),f.Registrar,verifier);var ready=lab.StartLocal("self",input,true);
         var options=PreparationOptions() with{KeepPreparingDevices=false,DeviceMaxUses=1};var active=lab.StartSimulation("self",ready.Id,options);
         await WaitFor(()=>f.Read<int>("HeaderCalls")==2);var watch=Stopwatch.StartNew();lab.Cancel("self",active.Id);var done=await TaskDone(lab,active.Id);
         Check(done.State=="Cancelled"&&done.RowsCommitted==1&&verifier.Calls==1,"replacement preparation consumed the next account after stop");
@@ -155,7 +156,7 @@ internal static class DevicePersistenceTests
     {
         await using var f=new Fixture();var root=Path.Combine(f.Store.Root,"workspace-fixture");Directory.CreateDirectory(root);
         var input=Path.Combine(root,"two.txt");await File.WriteAllTextAsync(input,"fixture1----MockOnly\nfixture2----MockOnly\n");
-        var verifier=new SuccessVerifier{BlockAt=2};using var lab=new DataFileWorkspace(Path.Combine(root,"data"),f.Registrar,verifier);
+        var verifier=new SuccessVerifier{BlockAt=2};using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),f.Registrar,verifier);
         var ready=lab.StartLocal("self",input,true);
         async Task<DataFileView> Done(string id)
         {
@@ -167,7 +168,7 @@ internal static class DevicePersistenceTests
         using(var db=new SqliteConnection("Data Source="+f.Store.LifecycleDatabasePath+";Pooling=False")){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT used||':'||reserved_through FROM device_lifetimes WHERE deleted=0";Check((string?)cmd.ExecuteScalar()=="2:2","first task did not checkpoint exact remaining uses");}
         var second=await Done(lab.StartSimulation("self",ready.Id,options).Id);
         var one=lab.Page("self",first.Id,"all",1,100).Rows;var two=lab.Page("self",second.Id,"all",1,100).Rows;
-        Check(first.DeviceIdle==1&&second.DevicesReused==1&&second.DevicesRegistered==0,"second task did not reuse the in-memory pool");
+        Check(first.DeviceIdle==1&&second.DevicesReused==0&&second.DevicesRegistered==1,"second task must recreate RAM from the preserved persistent identity");
         Check(one[0].DeviceId==two[0].DeviceId&&two.Select(row=>row.DeviceUsed).SequenceEqual(new[]{3,4}),"cross-task identity/count continuity lost");
     }
     static async Task MemoryHotPath()

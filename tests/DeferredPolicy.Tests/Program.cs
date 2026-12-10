@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
@@ -39,7 +40,7 @@ foreach(var name in new[]{"screen8","cap","business_cap","disabled","explicit","
  else if(name=="dynamic_new_batch")Check(v.DeferredRetriesResolved==1&&h.Refills>0&&fresh.Single().Route!=h.Verify.Observed.First().Route,"second phase did not use new supplier batch");
  if(name!="fatal_session"&&!name.StartsWith("stop_"))Check(v.State=="Completed",v.Error);
  if(v.State=="Completed"){
-  using var cold=new DataFileWorkspace(h.Data);var recovered=cold.Get("self",h.Id);Check(recovered.Counts.OrderBy(x=>x.Key).SequenceEqual(v.Counts.OrderBy(x=>x.Key)),"cold category recovery "+name);
+  using var cold=OfflineWorkspace.Create(h.Data);var recovered=cold.Get("self",h.Id);Check(recovered.Counts.OrderBy(x=>x.Key).SequenceEqual(v.Counts.OrderBy(x=>x.Key)),"cold category recovery "+name);
   Check(cold.Page("self",h.Id,"all",1,100).Rows.Select(r=>r.Status).SequenceEqual(rows.Select(r=>r.Status)),"cold result row mismatch "+name);
  }
  Emit(name,new{v.State,v.RowsCommitted,v.DeferredTimeoutsQueued,v.DeferredRetriesCompleted,v.DeferredRetriesResolved,h.Verify.Calls,freshGroups=fresh.Length,v.Error,finalCodes=rows.Select(r=>r.BusinessCode)});

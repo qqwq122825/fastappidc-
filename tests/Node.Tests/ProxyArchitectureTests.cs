@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Linq.Expressions;
@@ -119,7 +120,7 @@ internal static class ProxyArchitectureTests
   public Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)=>Task.FromResult(Interlocked.Increment(ref Calls)==1?new AccountVerificationResult(AccountOutcome.Timeout,RetireDevice:true,Evidence:new(null,"ANISETTE"),Retryable:true):new AccountVerificationResult(AccountOutcome.PasswordCorrect,Evidence:new(200,"FIXTURE_OK",IsSimulated:true)));
  }
  static async Task<(DataFileWorkspace Lab,DataFileView Ready)> Workspace(IDeviceRegistrar registrar,IAccountVerifier verifier,int rows)
- {var root=Root();var file=Path.Combine(root,"synthetic.txt");await File.WriteAllTextAsync(file,string.Join('\n',Enumerable.Range(1,rows).Select(i=>$"fixture{i}----OnlySynthetic")));var lab=new DataFileWorkspace(Path.Combine(root,"data"),registrar,verifier);return(lab,lab.StartLocal("self",file,true));}
+ {var root=Root();var file=Path.Combine(root,"synthetic.txt");await File.WriteAllTextAsync(file,string.Join('\n',Enumerable.Range(1,rows).Select(i=>$"fixture{i}----OnlySynthetic")));var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),registrar,verifier);return(lab,lab.StartLocal("self",file,true));}
  static FileSimulationRequest Options(int concurrency){var o=new FileSimulationRequest{UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=concurrency,ProxyRetryCount=0,ProxyTimeoutSeconds=1,DelayMs=1};Set(o,"KeepPreparingDevices",true);return o;}
  static async Task Cached17()
  {

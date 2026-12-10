@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using Node.Contracts;
 using Node.Engine;
 using Node.Engine.Verification;
@@ -17,7 +18,7 @@ internal static class CategoryCacheTests
    var dir=Path.Combine(Path.GetTempPath(),"category-cache-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var verifier=new GatedVerifier();
    try
    {
-    var source=Path.Combine(dir,"input.txt");await File.WriteAllLinesAsync(source,Enumerable.Range(1,1210).Select(i=>$"person{i}@example.test----SyntheticOnly{i}"));using var lab=new DataFileWorkspace(Path.Combine(dir,"data"),accountVerifier:verifier);
+    var source=Path.Combine(dir,"input.txt");await File.WriteAllLinesAsync(source,Enumerable.Range(1,1210).Select(i=>$"person{i}@example.test----SyntheticOnly{i}"));using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"),accountVerifier:verifier);
     var ready=lab.StartLocal("self",source,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=16,ValidateRowFormat=false,ProxyRetryCount=0});var end=DateTime.UtcNow.AddSeconds(10);
     while((job=lab.Get("self",job.Id)).RowsFinished<1209){Check(DateTime.UtcNow<end,"all non-gated rows returned");await Task.Delay(10);}
     Check(job.State=="Running"&&job.RowsCommitted==0&&job.Counts["Other"]==9,"held first row blocks SQL prefix but not live counts");

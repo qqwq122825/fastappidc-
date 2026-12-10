@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.IO.Compression;
 using System.Diagnostics;
 using System.Text.Json;
@@ -14,7 +15,7 @@ async Task Until(Func<bool> check){var sw=Stopwatch.StartNew();while(!check()){i
 void Sql(string file,string stmt,string? id=null){using var c=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=file,Pooling=false}.ToString());c.Open();using var cmd=c.CreateCommand();cmd.CommandText=stmt;if(id!=null)cmd.Parameters.AddWithValue("$id",id);cmd.ExecuteNonQuery();}
 string Scalar(string file,string stmt){using var c=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=file,Pooling=false,Mode=SqliteOpenMode.ReadOnly}.ToString());c.Open();using var cmd=c.CreateCommand();cmd.CommandText=stmt;return cmd.ExecuteScalar()?.ToString()??"";}
 async Task<(string data,string folder,string id,string input)> Seed(string name){
- var dir=Path.Combine(root,name);Directory.CreateDirectory(dir);var f=Path.Combine(dir,"inert.txt");File.WriteAllLines(f,Enumerable.Range(1,4).Select(i=>"record-"+i+"----inert"));var data=Path.Combine(dir,"data");using var ws=new DataFileWorkspace(data,accountVerifier:new Local());
+ var dir=Path.Combine(root,name);Directory.CreateDirectory(dir);var f=Path.Combine(dir,"inert.txt");File.WriteAllLines(f,Enumerable.Range(1,4).Select(i=>"record-"+i+"----inert"));var data=Path.Combine(dir,"data");using var ws=OfflineWorkspace.Create(data,accountVerifier:new Local());
  var src=ws.StartLocal("self",f,true);var j=ws.StartSimulation("self",src.Id,new(){StartRow=2,Concurrency=1,DelayMs=1,UseProxyFlow=false,UseDevicePool=false,ValidateRowFormat=false});await Until(()=>!ws.IsBusy&&ws.Get("self",j.Id).State!="Running");var final=ws.Get("self",j.Id);if(final.State!="Completed"||final.RowsCommitted!=3)throw new Exception("bad fixture");return(data,Path.Combine(data,j.ResultDirectory),j.Id,src.Id);}
 void Clone(string file,long from,long to){
  using var c=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=file,Pooling=false}.ToString());c.Open();
@@ -30,7 +31,7 @@ foreach(var k in new[]{"valid","short_count","hole_same_count","different_causes
  if(k=="different_causes")Sql(hist,"UPDATE tasks SET state='Failed',view_json=json_set(view_json,'$.State','Failed','$.Error','fixture: history write failed') WHERE id=$id",id);
  if(k=="different_counts"){v["counts"]!["Other"]=0;v["counts"]!["Skipped"]=3;File.WriteAllText(manifest,orig.ToJsonString());}
  string? healthyId=null;
- if(k=="different_states"){using var tmp=new DataFileWorkspace(data,accountVerifier:new Local());var fj=tmp.StartSimulation("self",sourceId,new(){Concurrency=1,DelayMs=1,ValidateRowFormat=false});await Until(()=>!tmp.IsBusy&&tmp.Get("self",fj.Id).State!="Running");healthyId=fj.Id;}
+ if(k=="different_states"){using var tmp=OfflineWorkspace.Create(data,accountVerifier:new Local());var fj=tmp.StartSimulation("self",sourceId,new(){Concurrency=1,DelayMs=1,ValidateRowFormat=false});await Until(()=>!tmp.IsBusy&&tmp.Get("self",fj.Id).State!="Running");healthyId=fj.Id;}
  if(k is "extra_tail" or "extra_both_sides"){Clone(result,4,5);if(k=="extra_both_sides")Clone(result,2,1);}
  if(k is "empty_prefix" or "last_long_max" or "overflow_interval" or "negative_counts" or "matching_wrong_counts" or "matching_failed" or "recovery_annotation"){
   if(k=="empty_prefix"){v["rowsCommitted"]=0;foreach(var x in v["counts"]!.AsObject().Select(z=>z.Key).ToArray())v["counts"]![x]=0;}
@@ -54,7 +55,7 @@ foreach(var k in new[]{"valid","short_count","hole_same_count","different_causes
  if(k=="different_start"){v["startRow"]=1;File.WriteAllText(manifest,orig.ToJsonString());}
  if(k=="missing_metadata")File.Move(manifest,manifest+".fixture");
  var before=File.Exists(manifest)?File.ReadAllText(manifest):null;
- using var cold=new DataFileWorkspace(data);string? listError=null,detailError=null,listBefore=null,listCause=null,listAfter=null,detailState=null,detailCause=null,otherGet=null;long? rows=null,previewTotal=null,reportedSkipped=null,actualSkipped=null;long[]? pageRows=null,previewRows=null;bool resultsListOk=false,paginationOk=false,historyUnchanged=false,exportOk=true;var historyBefore=Scalar(hist,"select view_json from tasks where id='"+id+"'");
+ using var cold=OfflineWorkspace.Create(data);string? listError=null,detailError=null,listBefore=null,listCause=null,listAfter=null,detailState=null,detailCause=null,otherGet=null;long? rows=null,previewTotal=null,reportedSkipped=null,actualSkipped=null;long[]? pageRows=null,previewRows=null;bool resultsListOk=false,paginationOk=false,historyUnchanged=false,exportOk=true;var historyBefore=Scalar(hist,"select view_json from tasks where id='"+id+"'");
  try{var row=cold.History("self").Items.Single(h=>h.Id==id);listBefore=row.State;listCause=row.View.Error;}catch(Exception e){listError=e.GetType().Name+": "+e.Message;}
  try{var view=cold.Get("self",id);detailState=view.State;detailCause=view.Error;rows=view.RowsCommitted;reportedSkipped=view.Counts.GetValueOrDefault("Skipped");actualSkipped=cold.Page("self",id,"Skipped",1,20).Rows.Count;var page=cold.Page("self",id,"all",1,20);pageRows=page.Rows.Select(x=>x.LineNumber).ToArray();var preview=cold.Preview("self",id,"all","");previewRows=preview.Rows.Select(x=>x.LineNumber).ToArray();previewTotal=preview.Total;
  if(k is "valid" or "extra_tail" or "extra_both_sides" or "empty_prefix" or "last_long_max" or "mixed_prefix_bundle"){
@@ -75,7 +76,7 @@ foreach(var k in new[]{"valid","short_count","hole_same_count","different_causes
  var after=File.Exists(manifest)?File.ReadAllText(manifest):null;
  Emit(new{k,diskLines=Scalar(k=="missing_results"?result+".fixture":result,"select group_concat(line) from (select line from results order by line)"),listError,listBefore,listCause,detailState,detailCause,detailError,rows,pageRows,previewRows,previewTotal,reportedSkipped,actualSkipped,listAfter,otherGet,manifestModified=before!=after,resultsListOk,paginationOk,historyUnchanged,exportOk,manifestState=after==null||k=="metadata_json"?null:JsonNode.Parse(after)!["view"]!["state"]!.ToString()});}
 foreach(var name in new[]{"before_watchdog","after_watchdog"}){
- var dir=Path.Combine(root,"admin-"+name);Directory.CreateDirectory(dir);var f=Path.Combine(dir,"inert.txt");File.WriteAllText(f,"fixture-only----dummy\n");var v=new Administrative();using var ws=new DataFileWorkspace(Path.Combine(dir,"data"),accountVerifier:v);
+ var dir=Path.Combine(root,"admin-"+name);Directory.CreateDirectory(dir);var f=Path.Combine(dir,"inert.txt");File.WriteAllText(f,"fixture-only----dummy\n");var v=new Administrative();using var ws=OfflineWorkspace.Create(Path.Combine(dir,"data"),accountVerifier:v);
  var src=ws.StartLocal("self",f,true);var j=ws.StartSimulation("self",src.Id,new(){DelayMs=1,Concurrency=1,RowDeadlineSeconds=1,ProxyTimeoutSeconds=2,UseDevicePool=false,UseProxyFlow=false,ValidateRowFormat=false});await v.Entered.Task.WaitAsync(TimeSpan.FromSeconds(6));if(name=="after_watchdog")await Until(()=>ws.Get("self",j.Id).RowsRecovered==1);ws.Cancel("self",j.Id);await Until(()=>!ws.IsBusy&&ws.Get("self",j.Id).State!="Running");var end=ws.Get("self",j.Id);var page=ws.Page("self",j.Id,"all",1,20);Emit(new{k="stop_"+name,end.State,end.Error,end.RowsRecovered,end.RowsCommitted,end.AccountsSkipped,rows=page.Rows.Select(x=>new{x.LineNumber,x.Status,x.BusinessCode}).ToArray()});}
 foreach(var x in observations){
  var k=x.GetProperty("k").GetString()!;

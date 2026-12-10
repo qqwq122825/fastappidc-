@@ -30,13 +30,14 @@ internal sealed partial class LauncherForm : Form
         BackgroundColor = Color.White, AutoGenerateColumns = false, AllowUserToResizeRows = false
     };
     private readonly Dictionary<string, DataGridViewRow> nodeRows = new(StringComparer.Ordinal);
-    private readonly System.Windows.Forms.Timer activityTimer = new() { Interval = 500 };
+    private readonly System.Windows.Forms.Timer activityTimer = new() { Interval = 1000 };
     private readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web);
     private readonly HttpClient http = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(150) };
     /// <summary>由宿主注入：启动进程内 Kestrel 并返回基地址。</summary>
     internal static Func<Task<string>>? StartLocalService;
     /// <summary>由宿主注入：停止进程内 Kestrel。</summary>
     internal static Func<Task>? StopLocalService;
+    internal static Func<Task>? CloseLocalService;
     /// <summary>由宿主注入：把端口/密码/外部访问写入实际监听配置。</summary>
     internal static Action<int, string, bool>? SaveServiceSettings;
     private string adminKey = "", baseUrl = "", lastRunId = "", lastStatusStamp = "";
@@ -52,6 +53,7 @@ internal sealed partial class LauncherForm : Form
     public LauncherForm()
     {
         BuildDashboardLayout();
+        InitializeNetworkSpeed();
         try{externalPort=new ProxyApiSettingsStore().Load("self").ListenPort;}catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or JsonException or ArgumentException){settingsResult.Text="无法读取全局配置，请检查 C:\\NodeController 权限或配置文件。";}
         mockConcurrency.ValueChanged+=(_,_)=>{if(lastDevicePool is not null)ShowDevicePool(lastDevicePool);};
         settingsButton.Click += async (_, _) => await ShowSettingsAsync();
@@ -59,7 +61,7 @@ internal sealed partial class LauncherForm : Form
         openConsole.Click += (_, _) => OpenConsole();
         saveButton.Click += async (_, _) => { try { await SaveSettingsAsync(); } catch { } };
         testButton.Click += async (_, _) => await StartDataSimulationAsync();
-        activityTimer.Tick += async (_, _) => { Interlocked.Exchange(ref uiHeartbeat,Stopwatch.GetTimestamp()); await PollActivityAsync(); await PollDataFileAsync(); };
+        activityTimer.Tick += (_, _) => { Interlocked.Exchange(ref uiHeartbeat,Stopwatch.GetTimestamp()); _ = PollActivityAsync(); _ = PollDataFileAsync(); };
         activityTimer.Start(); Shown += async (_, _) => { if(!contractPreview){await StartAsync(false);_ = CheckForUpdatesAsync(false);} };
         FormClosing += OnFormClosing; FormClosed += (_, _) => { stallCaptureStop.Cancel(); activityTimer.Dispose(); http.Dispose(); };
         UpdateButtons();
@@ -196,7 +198,7 @@ internal sealed partial class LauncherForm : Form
             activity.Text = snapshot.NetworkBusy
                 ? snapshot.NetworkState == "Extracting" ? $"{source} · 正在提取节点…" : $"{source} · {StateText(snapshot.NetworkState)}"
                 : snapshot.CpuBusy ? "后台计算进行中" : snapshot.FileBusy ? "数据文件解析进行中（代理任务独立）" : "任务状态：空闲";
-            // Keep the pool refresh on the same single-pending 500ms polling chain,
+            // Keep the pool refresh on the same single-pending 1000ms polling chain,
             // but only show Snapshot.ProxyNodes, never the accumulated old pool.
             // Data-only UI: never poll or render legacy Google/proxy-check results.
             if (baseUrl != expectedUrl || IsDisposed || Disposing) return;
@@ -361,7 +363,7 @@ internal sealed partial class LauncherForm : Form
     private async Task StopCoreAsync()
     {
         testCancellation?.Cancel();
-        if (StopLocalService is not null) { try { await StopLocalService(); } catch { } }
+        if (StopLocalService is not null) await StopLocalService();
         baseUrl = ""; adminKey = ""; categoryPreviewCache.Clear(); previewCacheTask="";
         lastDevicePool=null;lastDevicePoolAt=0;devicePoolStatus.Text="当前设备池：等待服务启动。";
     }
@@ -377,14 +379,35 @@ internal sealed partial class LauncherForm : Form
     private async void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
         if (allowClose) return;
-        if (busy || saving || updateBusy) { e.Cancel = true; return; }
-        if (!string.IsNullOrEmpty(baseUrl))
+        e.Cancel = true;
+        if (closingLocal) return; // Repeated clicks share this one drain.
+        closingLocal = true;
+        fileStartCancellation?.Cancel();
+        testCancellation?.Cancel();
+        activityTimer.Stop();
+        try
         {
-            e.Cancel = true;
-            if (MessageBox.Show(this, "退出将停止服务和正在运行的任务，确定退出？", "停止服务并退出", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-            await StopAsync(); allowClose = true; Close();
+            // No confirmation dialog, countdown, five-second delay or forced kill.
+            // Let an already-started local operation return before taking the drain
+            // snapshot. Waiting yields to the message pump; it never blocks the UI.
+            while (busy || saving || updateBusy || fileStarting || registeringFile || clearingData)
+            {
+                status.Text = "当前工作完成后自动退出…";
+                await Task.Delay(25);
+            }
+            busy = true; UpdateButtons();
+            var pending = CloseLocalService?.Invoke() ?? StopCoreAsync();
+            if (!pending.IsCompleted) status.Text = "正在完成在途工作，完成后自动退出…";
+            await pending;
+            allowClose = true; Close();
         }
-        else allowClose = true;
+        catch (Exception error)
+        {
+            RunLog.Error("service", "shutdown-incomplete", error);
+            status.Text = "工作收尾／保存失败，未退出；请检查磁盘与权限后重试。";
+            activityTimer.Start();
+        }
+        finally { closingLocal = false; busy = false; if (!IsDisposed) UpdateButtons(); }
     }
+    private bool closingLocal;
 }
-

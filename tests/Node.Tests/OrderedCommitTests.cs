@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Diagnostics;
 using Node.Contracts;
 using Node.Engine;
@@ -20,26 +21,31 @@ internal static class OrderedCommitTests
     private static async Task NeverReturns()
     {
         var root=NewRoot();var source=BuildSource(root,8);
-        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new NoDeviceRegistrar(),new HungRowVerifier(3));
-        var ready=lab.StartLocal("self",source,true);
-        var started=lab.StartSimulation("self",ready.Id,new(){Concurrency=8,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=2});
-        var released=await Until(()=>lab.Get("self",started.Id).RowsCommitted>=8,TimeSpan.FromSeconds(9));
-        var view=lab.Get("self",started.Id);
-        Console.WriteLine($"  NEVER_RETURNS state={view.State} committed={view.RowsCommitted} finished={view.RowsFinished} recovered={view.RowsRecovered} issue={view.LatestIssue} error={view.Error}");
-        Check(view.State=="Running"&&released,"row three must not hold back rows four to eight");
-        Check(view.RowsRecovered==1,"exactly one row is a placeholder: "+view.RowsRecovered);
-        Check(view.Counts["PasswordCorrect"]==7&&view.Counts["Other"]==1,"seven real outcomes plus one placeholder");
-        var row=lab.Page("self",started.Id,"all",1,100).Rows.Single(x=>x.LineNumber==3);
-        Check(row.Account=="account3"&&row.Password=="MockOnly3","placeholder still carries the original account/password bytes");
-        Check(row.Status=="Other"&&row.Reason.Contains("超过")&&row.Reason.Contains("未获得业务结论"),"placeholder reason: "+row.Reason);
-        Check(row.HttpStatus is null&&row.BusinessCode=="ROW_NOT_RETURNED","placeholder is never a password verdict");
+        var hungVerifier=new HungRowVerifier(3);
+        using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),new NoDeviceRegistrar(),hungVerifier);
+        try
+        {
+            var ready=lab.StartLocal("self",source,true);
+            var started=lab.StartSimulation("self",ready.Id,new(){Concurrency=8,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=2});
+            var released=await Until(()=>lab.Get("self",started.Id).RowsCommitted>=8,TimeSpan.FromSeconds(9));
+            var view=lab.Get("self",started.Id);
+            Console.WriteLine($"  NEVER_RETURNS state={view.State} committed={view.RowsCommitted} finished={view.RowsFinished} recovered={view.RowsRecovered} issue={view.LatestIssue} error={view.Error}");
+            Check(view.State=="Running"&&released,"row three must not hold back rows four to eight");
+            Check(view.RowsRecovered==1,"exactly one row is a placeholder: "+view.RowsRecovered);
+            Check(view.Counts["PasswordCorrect"]==7&&view.Counts["Other"]==1,"seven real outcomes plus one placeholder");
+            var row=lab.Page("self",started.Id,"all",1,100).Rows.Single(x=>x.LineNumber==3);
+            Check(row.Account=="account3"&&row.Password=="MockOnly3","placeholder still carries the original account/password bytes");
+            Check(row.Status=="Other"&&row.Reason.Contains("超过")&&row.Reason.Contains("未获得业务结论"),"placeholder reason: "+row.Reason);
+            Check(row.HttpStatus is null&&row.BusinessCode=="ROW_NOT_RETURNED","placeholder is never a password verdict");
+        }
+        finally { hungVerifier.Release.TrySetResult(); }
     }
 
     private static async Task StopBackfill()
     {
         var root=NewRoot();var source=BuildSource(root,6);
         var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new NoDeviceRegistrar(),new GatedFirstRowVerifier(gate));
+        using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),new NoDeviceRegistrar(),new GatedFirstRowVerifier(gate));
         var ready=lab.StartLocal("self",source,true);
         var started=lab.StartSimulation("self",ready.Id,new(){Concurrency=6,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=3600});
         await Until(()=>lab.Get("self",started.Id).RowsFinished>=5,TimeSpan.FromSeconds(9));
@@ -60,7 +66,7 @@ internal static class OrderedCommitTests
     private static async Task StopClosesAdmission()
     {
         var root=NewRoot();var source=BuildSource(root,20);var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var verifier=new GatedAllVerifier(gate);
-        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new NoDeviceRegistrar(),verifier);var ready=lab.StartLocal("self",source,true);
+        using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),new NoDeviceRegistrar(),verifier);var ready=lab.StartLocal("self",source,true);
         var started=lab.StartSimulation("self",ready.Id,new(){Concurrency=2,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=30});
         Check(await Until(()=>Volatile.Read(ref verifier.Started)==2,TimeSpan.FromSeconds(5)),"two workers did not claim their initial rows");
         var stopping=lab.Cancel("self",started.Id);Check(stopping.Stopping&&stopping.State=="Running","stop did not enter the cooperative drain state");
@@ -73,7 +79,7 @@ internal static class OrderedCommitTests
     private static async Task PauseClosesAdmission()
     {
         var root=NewRoot();var source=BuildSource(root,20);var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var verifier=new GatedAllVerifier(gate);
-        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new NoDeviceRegistrar(),verifier);var ready=lab.StartLocal("self",source,true);
+        using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),new NoDeviceRegistrar(),verifier);var ready=lab.StartLocal("self",source,true);
         var started=lab.StartSimulation("self",ready.Id,new(){Concurrency=2,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=30});
         Check(await Until(()=>Volatile.Read(ref verifier.Started)==2,TimeSpan.FromSeconds(5)),"two workers did not claim their initial rows");
         var paused=lab.Pause("self",started.Id,true);Check(paused.Paused&&paused.State=="Running","pause did not close admission");
@@ -90,7 +96,7 @@ internal static class OrderedCommitTests
     {
         var root=NewRoot();var source=BuildSource(root,4);
         var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new NoDeviceRegistrar(),new GatedFirstRowVerifier(gate,other:true));
+        using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),new NoDeviceRegistrar(),new GatedFirstRowVerifier(gate,other:true));
         var ready=lab.StartLocal("self",source,true);
         var started=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false});
         await Until(()=>lab.Get("self",started.Id).RowsFinished>=3,TimeSpan.FromSeconds(9));
@@ -115,19 +121,24 @@ internal static class OrderedCommitTests
     private static async Task StartRowRecovery()
     {
         var root=NewRoot();var source=BuildSource(root,12);
-        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new NoDeviceRegistrar(),new HungRowVerifier(6));
-        var ready=lab.StartLocal("self",source,true);
-        var started=lab.StartSimulation("self",ready.Id,new(){StartRow=5,Concurrency=8,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=2});
-        var released=await Until(()=>lab.Get("self",started.Id).RowsCommitted>=8,TimeSpan.FromSeconds(9));
-        Check(released,"selected rows five to twelve commit past the hung sixth row");
-        var view=lab.Get("self",started.Id);
-        Check(view.RowsRecovered==1&&view.Counts["PasswordCorrect"]==7,"one placeholder among eight selected rows");
-        var rows=lab.Page("self",started.Id,"all",1,100).Rows;
-        var placeholder=rows.Single(x=>x.Status=="Other");
-        Check(placeholder.LineNumber==6,"placeholder is the physical sixth line: "+placeholder.LineNumber);
-        Check(placeholder.Account=="account6"&&placeholder.Password=="MockOnly6","start-row prelude is not misread: "+placeholder.Account+"/"+placeholder.Password);
-        Check(rows.Select(x=>x.LineNumber).OrderBy(x=>x).SequenceEqual(new long[]{5,6,7,8,9,10,11,12}),"only the selected range is indexed");
-        Check(view.State=="Running"&&view.RowsCommitted==8,"recovered prefix remains available while the deliberately hung fixture is active");
+        var hungVerifier=new HungRowVerifier(6);
+        using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),new NoDeviceRegistrar(),hungVerifier);
+        try
+        {
+            var ready=lab.StartLocal("self",source,true);
+            var started=lab.StartSimulation("self",ready.Id,new(){StartRow=5,Concurrency=8,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=2});
+            var released=await Until(()=>lab.Get("self",started.Id).RowsCommitted>=8,TimeSpan.FromSeconds(9));
+            Check(released,"selected rows five to twelve commit past the hung sixth row");
+            var view=lab.Get("self",started.Id);
+            Check(view.RowsRecovered==1&&view.Counts["PasswordCorrect"]==7,"one placeholder among eight selected rows");
+            var rows=lab.Page("self",started.Id,"all",1,100).Rows;
+            var placeholder=rows.Single(x=>x.Status=="Other");
+            Check(placeholder.LineNumber==6,"placeholder is the physical sixth line: "+placeholder.LineNumber);
+            Check(placeholder.Account=="account6"&&placeholder.Password=="MockOnly6","start-row prelude is not misread: "+placeholder.Account+"/"+placeholder.Password);
+            Check(rows.Select(x=>x.LineNumber).OrderBy(x=>x).SequenceEqual(new long[]{5,6,7,8,9,10,11,12}),"only the selected range is indexed");
+            Check(view.State=="Running"&&view.RowsCommitted==8,"recovered prefix remains available while the deliberately hung fixture is active");
+        }
+        finally { hungVerifier.Release.TrySetResult(); }
     }
 
     private static string NewRoot(){var dir=Path.Combine(Path.GetTempPath(),"ordered-commit-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);return dir;}
@@ -155,9 +166,10 @@ internal static class OrderedCommitTests
     /// <summary>One physical row never returns until the task is stopped: the ordered prefix must move on.</summary>
     private sealed class HungRowVerifier(long hung):IAccountVerifier
     {
+        public TaskCompletionSource Release {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
         public async Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
         {
-            if(request.Record.LineNumber==hung)await Task.Delay(Timeout.Infinite,token);
+            if(request.Record.LineNumber==hung)await Release.Task.WaitAsync(token);
             return new(AccountOutcome.PasswordCorrect,false,new VerificationEvidence(200,"TEST_OK"));
         }
     }

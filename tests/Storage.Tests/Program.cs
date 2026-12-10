@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using Node.Engine;
 using Node.Engine.Verification;
 using Node.Contracts;
@@ -38,7 +39,7 @@ try {
  Console.WriteLine($"REPEATED257 rows=10000 evidence={new FileInfo(Path.Combine(repeat,"evidence.jsonl")).Length}");
  foreach(var debug in new[]{false,true}) {
   var folder=Path.Combine(root,debug?"debug-workspace":"normal-workspace");Directory.CreateDirectory(folder);var source=Path.Combine(folder,"synthetic.txt");await File.WriteAllLinesAsync(source,Enumerable.Range(0,1000).Select(i=>$"fixture{i}@example.test----MockOnly{i}"));var hash=SHA256.HashData(await File.ReadAllBytesAsync(source));var data=Path.Combine(folder,"data");string resultFolder;string id;
-  using(var lab=new DataFileWorkspace(data)){
+  using(var lab=OfflineWorkspace.Create(data)){
    var ready=lab.StartLocal("self",source,true);var job=lab.StartSimulation("self",ready.Id,new(){DebugMode=debug,UseDevicePool=true,DeviceMaxUses=100,DeviceCooldownSeconds=0,Concurrency=4,DelayMs=1,ValidateRowFormat=false});id=job.Id;var deadline=DateTime.UtcNow.AddSeconds(30);
    while(job.State=="Running"){if(DateTime.UtcNow>deadline)throw new Exception("deadline");await Task.Delay(20);job=lab.Get("self",id);}
    if(job.State!="Completed"||job.RowsCommitted!=1000)throw new Exception(job.Error);
@@ -62,7 +63,7 @@ try {
  var newLength=new FileInfo(legacyData).Length;Console.WriteLine($"LEGACY existing={oldLength} after={newLength}");if(bounded&&oldLength!=newLength)throw new Exception("oversized legacy history rewritten or grown");
  var integrated=Path.Combine(root,"integrated");Directory.CreateDirectory(integrated);var integratedSource=Path.Combine(integrated,"synthetic.txt");
  await File.WriteAllLinesAsync(integratedSource,Enumerable.Range(0,10000).Select(i=>$"fixture{i}----MockOnly{i}"));var sourceBytes=await File.ReadAllBytesAsync(integratedSource);var integratedData=Path.Combine(integrated,"data");string integratedId;
- using(var lab=new DataFileWorkspace(integratedData,accountVerifier:new EvidenceVerifier())){
+ using(var lab=OfflineWorkspace.Create(integratedData,accountVerifier:new EvidenceVerifier())){
   var ready=lab.StartLocal("self",integratedSource,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false});integratedId=job.Id;var deadline=DateTime.UtcNow.AddSeconds(30);
   while(job.State=="Running"){if(DateTime.UtcNow>deadline)throw new Exception("integrated deadline");await Task.Delay(10);job=lab.Get("self",job.Id);}
   if(job.State!="Completed"||job.RowsCommitted!=10000||job.Counts.GetValueOrDefault("Other")!=10000)throw new Exception("cap changed outcomes");
@@ -71,7 +72,7 @@ try {
   Console.WriteLine($"INTEGRATED state={job.State} rows={job.RowsCommitted} evidence={bytes} lastLimited={tail.BusinessCode=="NORMAL_DETAIL_LIMIT"} exportExact=True");
   if(bounded&&(bytes>8*1024*1024||tail.BusinessCode!="FIXTURE_10000"+new string('码',90)))throw new Exception("SQL outcome must survive optional cache limit");
  }
- using(var reopened=new DataFileWorkspace(integratedData)){var tail=reopened.Page("self",integratedId,"all",100,100).Rows[^1];if(tail.Account!="fixture9999"||(bounded&&tail.BusinessCode!="FIXTURE_10000"+new string('码',90)))throw new Exception("history reopen failed");}
+ using(var reopened=OfflineWorkspace.Create(integratedData)){var tail=reopened.Page("self",integratedId,"all",100,100).Rows[^1];if(tail.Account!="fixture9999"||(bounded&&tail.BusinessCode!="FIXTURE_10000"+new string('码',90)))throw new Exception("history reopen failed");}
  Console.WriteLine("PASS: synthetic storage, source unchanged, page readback, debug detail, normal no attempts; no external requests");
 } finally {Directory.Delete(root,true);}
 

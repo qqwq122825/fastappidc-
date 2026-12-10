@@ -20,6 +20,14 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if(args.Contains("--local-ui-check"))
+        {
+            ApplicationConfiguration.Initialize();
+            using var checkForm=new LauncherForm();
+            checkForm.PrepareLocalContract();checkForm.Show();Application.DoEvents();
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(checkForm.PreviewUiContract()));
+            return 0;
+        }
         var dataRoot = ReadOption(args, "--data") ?? Path.Combine(AppContext.BaseDirectory, "data");
         if (args.Contains("--web"))
             return RunWeb(dataRoot, int.TryParse(ReadOption(args, "--port"), out var port) ? port : 0);
@@ -46,19 +54,18 @@ internal static class Program
         LauncherForm.StopLocalService = async () =>
         {
             var app = webApp;
-            webApp = null; webUrl = null;
             if (app is null) return;
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            try { await app.StopAsync(cts.Token); } catch { }
-            try { await app.DisposeAsync(); } catch { }
+            await app.StopAsync();
+            await app.DisposeAsync();
+            webApp = null; webUrl = null;
         };
 
-        using var form = new LauncherForm();
-        form.FormClosed += (_, _) =>
+        LauncherForm.CloseLocalService = async () =>
         {
-            try { webApp?.StopAsync().Wait(TimeSpan.FromSeconds(3)); } catch { }
-            try { facade.DisposeAsync().AsTask().Wait(5000); } catch { }
+            if (LauncherForm.StopLocalService is { } stop) await stop();
+            await facade.DisposeAsync();
         };
+        using var form = new LauncherForm();
         Application.Run(form);
         return 0;
     }

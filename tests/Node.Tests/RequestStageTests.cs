@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using Node.Contracts;
 using Node.Engine;
 using Node.Engine.Verification;
@@ -17,7 +18,7 @@ internal static class RequestStageTests
         });
         yield return ("Live view reports concurrent request stages and clears them at terminal state",async()=>
         {
-            var root=Path.Combine(Path.GetTempPath(),"request-stage-live-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var source=Path.Combine(root,"fixture.txt");await File.WriteAllTextAsync(source,"one----MockOnly\ntwo----MockOnly");using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new UniqueRegistrar(),new Verifier(1,600));var ready=lab.StartLocal("self",source,true);var id=lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=2,ProxyTimeoutSeconds=2}).Id;var deadline=DateTime.UtcNow.AddSeconds(5);DataFileView view;do{view=lab.Get("self",id);if(view.ActiveStages.GetValueOrDefault("验证/步骤1")==2)break;Check(DateTime.UtcNow<deadline,"live stage counter deadline");await Task.Delay(10);}while(true);Check(view.ActiveStages["验证/步骤1"]==2,"two workers were not visible in the same stage");var done=await Wait(lab,id);Check(done.State=="Completed"&&done.ActiveStages.Count==0,"terminal stage counters not cleared");
+            var root=Path.Combine(Path.GetTempPath(),"request-stage-live-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var source=Path.Combine(root,"fixture.txt");await File.WriteAllTextAsync(source,"one----MockOnly\ntwo----MockOnly");using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),new UniqueRegistrar(),new Verifier(1,600));var ready=lab.StartLocal("self",source,true);var id=lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=2,ProxyTimeoutSeconds=2}).Id;var deadline=DateTime.UtcNow.AddSeconds(5);DataFileView view;do{view=lab.Get("self",id);if(view.ActiveStages.GetValueOrDefault("验证/步骤1")==2)break;Check(DateTime.UtcNow<deadline,"live stage counter deadline");await Task.Delay(10);}while(true);Check(view.ActiveStages["验证/步骤1"]==2,"two workers were not visible in the same stage");var done=await Wait(lab,id);Check(done.State=="Completed"&&done.ActiveStages.Count==0,"terminal stage counters not cleared");
         });
         yield return ("Wrapped transport failures retain the actionable inner reason",()=>
         {
@@ -38,13 +39,13 @@ internal static class RequestStageTests
         });
         yield return ("EOF cancels unprepared worker without inventing preparation failure or blank-device rows",async()=>
         {
-            var root=Path.Combine(Path.GetTempPath(),"request-stage-partial-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var source=Path.Combine(root,"fixture.txt");await File.WriteAllTextAsync(source,"one----MockOnly\ntwo----MockOnly\nthree----MockOnly");using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new PartialRegistrar(),new Verifier(1,1));var ready=lab.StartLocal("self",source,true);var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){KeepPreparingDevices=false,UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=2,ProxyTimeoutSeconds=1,ProxyRetryCount=0}).Id);var rows=lab.Page("self",done.Id,"all",1,100).Rows;Check(done.State=="Completed"&&done.RowsCommitted==3&&done.DevicePreparationFailures==0&&done.DeviceRegistering==0&&done.DeviceLeased==0&&rows.All(row=>row.DeviceId.Length>0),$"state={done.State} committed={done.RowsCommitted} prepFailures={done.DevicePreparationFailures} rows={rows.Count} blank={rows.Count(row=>row.DeviceId.Length==0)} error={done.Error}");
+            var root=Path.Combine(Path.GetTempPath(),"request-stage-partial-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var source=Path.Combine(root,"fixture.txt");await File.WriteAllTextAsync(source,"one----MockOnly\ntwo----MockOnly\nthree----MockOnly");using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),new PartialRegistrar(),new Verifier(1,1));var ready=lab.StartLocal("self",source,true);var done=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){KeepPreparingDevices=false,UseDevicePool=true,DeviceCooldownSeconds=0,Concurrency=2,ProxyTimeoutSeconds=1,ProxyRetryCount=0}).Id);var rows=lab.Page("self",done.Id,"all",1,100).Rows;Check(done.State=="Completed"&&done.RowsCommitted==3&&done.DevicePreparationFailures==0&&done.DeviceRegistering==0&&done.DeviceLeased==0&&rows.All(row=>row.DeviceId.Length>0),$"state={done.State} committed={done.RowsCommitted} prepFailures={done.DevicePreparationFailures} rows={rows.Count} blank={rows.Count(row=>row.DeviceId.Length==0)} error={done.Error}");
         });
     }
     private static void Check(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
     private static (DataFileWorkspace Lab,DataFileView Ready) Workspace(IDeviceRegistrar registrar,IAccountVerifier verifier)
     {
-        var root=Path.Combine(Path.GetTempPath(),"request-stage-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var source=Path.Combine(root,"fixture.txt");File.WriteAllText(source,"fixture----MockOnly\n");var lab=new DataFileWorkspace(Path.Combine(root,"data"),registrar,verifier);return(lab,lab.StartLocal("self",source,true));
+        var root=Path.Combine(Path.GetTempPath(),"request-stage-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);var source=Path.Combine(root,"fixture.txt");File.WriteAllText(source,"fixture----MockOnly\n");var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),registrar,verifier);return(lab,lab.StartLocal("self",source,true));
     }
     private static async Task<DataFileView> Wait(DataFileWorkspace lab,string id)
     {

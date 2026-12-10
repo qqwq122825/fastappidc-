@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
@@ -84,7 +85,7 @@ internal static class ExportResilienceTests
   public static async Task<Fixture> Create(int count,int[] invalid,bool single=false)
   {
    var f=new Fixture{Root=Path.Combine(Path.GetTempPath(),"node-export-resilience-"+Guid.NewGuid().ToString("N"))};Directory.CreateDirectory(f.Root);f.Data=Path.Combine(f.Root,"data");f.Source=Path.Combine(f.Root,"input.txt");File.WriteAllText(f.Source,string.Join('\n',Enumerable.Range(1,count).Select(n=>$"fixture{n}@example.test----MockOnly{n} trailing ")));
-   using(var lab=new DataFileWorkspace(f.Data)){var ready=lab.StartLocal("self",f.Source,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false,SuccessPercent=100});var end=DateTime.UtcNow.AddSeconds(15);while(job.State=="Running"){Check(DateTime.UtcNow<end,"fixture task deadline");await Task.Delay(5);job=lab.Get("self",job.Id);}Check(job.State=="Completed",job.Error);f.Job=job;f.Folder=Path.Combine(f.Data,job.ResultDirectory);}
+   using(var lab=OfflineWorkspace.Create(f.Data)){var ready=lab.StartLocal("self",f.Source,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false,SuccessPercent=100});var end=DateTime.UtcNow.AddSeconds(15);while(job.State=="Running"){Check(DateTime.UtcNow<end,"fixture task deadline");await Task.Delay(5);job=lab.Get("self",job.Id);}Check(job.State=="Completed",job.Error);f.Job=job;f.Folder=Path.Combine(f.Data,job.ResultDirectory);}
    using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Db,Pooling=false}.ToString())){db.Open();foreach(var n in invalid){using var cmd=db.CreateCommand();cmd.CommandText="UPDATE results SET account=NULL,password=NULL,result=$result WHERE line=$line";cmd.Parameters.AddWithValue("$result",single?"PasswordCorrect":"Other");cmd.Parameters.AddWithValue("$line",n);Check(cmd.ExecuteNonQuery()==1,"fixture bad line exists");}}
    var manifest=Path.Combine(f.Folder,"job.json");var json=JsonNode.Parse(File.ReadAllText(manifest))!;var counts=json["view"]!["counts"]!.AsObject();foreach(var key in counts.Select(x=>x.Key).ToArray())counts[key]=0;counts["PasswordCorrect"]=single?count:count-invalid.Length;if(!single)counts["Other"]=invalid.Length;File.WriteAllText(manifest,json.ToJsonString());
    // This fixture tests malformed credentials, NOT conflicting checkpoints.
@@ -93,7 +94,7 @@ internal static class ExportResilienceTests
    var view=json["view"]!.Deserialize<DataFileView>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
    using(var history=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(f.Data,"history.sqlite"),Pooling=false}.ToString()))
    {history.Open();using var update=history.CreateCommand();update.CommandText="UPDATE tasks SET view_json=$view WHERE owner='self' AND id=$id";update.Parameters.AddWithValue("$view",JsonSerializer.Serialize(view));update.Parameters.AddWithValue("$id",f.Job.Id);Check(update.ExecuteNonQuery()==1,"fixture history exists");}
-   f.Lab=new(f.Data);f.Job=f.Lab.Get("self",f.Job.Id);return f;
+   f.Lab=OfflineWorkspace.Create(f.Data);f.Job=f.Lab.Get("self",f.Job.Id);return f;
   }
   public void Dispose(){Lab.Dispose();Directory.Delete(Root,true);}
  }

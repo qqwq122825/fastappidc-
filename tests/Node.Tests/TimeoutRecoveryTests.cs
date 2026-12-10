@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
@@ -29,7 +30,7 @@ internal static class TimeoutRecoveryTests
         var root=Path.Combine(Path.GetTempPath(),"timeout-multi-ip-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         var source=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly");
         await using var first=new SocksFixture();await using var replacement=new SocksFixture();
-        var verifier=new Verifier(false);using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new Registrar(),verifier);
+        var verifier=new Verifier(false);using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),new Registrar(),verifier);
         var ready=lab.StartLocal("self",source,true);
         var running=lab.StartSimulation("self",ready.Id,new()
         {
@@ -47,7 +48,7 @@ internal static class TimeoutRecoveryTests
         var root=Path.Combine(Path.GetTempPath(),"header-recovery-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         var source=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly");
         await using var first=new SocksFixture();await using var second=new SocksFixture();
-        var registrar=new Registrar();var verifier=new HeaderFailureVerifier();using var lab=new DataFileWorkspace(Path.Combine(root,"data"),registrar,verifier);
+        var registrar=new Registrar();var verifier=new HeaderFailureVerifier();using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),registrar,verifier);
         var ready=lab.StartLocal("self",source,true);
         var running=lab.StartSimulation("self",ready.Id,new(){UseProxyFlow=true,UseDevicePool=true,PublicHeadersThroughProxy=true,DeviceCooldownSeconds=0,Concurrency=1,DelayMs=1,ProxyRetryCount=3,ProxyTimeoutSeconds=10,ValidateRowFormat=false},[new(){Address=first.Address},new(){Address=second.Address}]);
         var done=await Wait(lab,running.Id);
@@ -63,7 +64,7 @@ internal static class TimeoutRecoveryTests
         var source=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly");
         await using var first=new SocksFixture();await using var second=new SocksFixture();
         var registrar=new Registrar();var verifier=new Verifier(replaceDevice);
-        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),registrar,verifier);
+        using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),registrar,verifier);
         var ready=lab.StartLocal("self",source,true);
         var running=lab.StartSimulation("self",ready.Id,new()
         {
@@ -94,7 +95,7 @@ internal static class TimeoutRecoveryTests
         var root=Path.Combine(Path.GetTempPath(),"retry-budget-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         var source=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly");
         var verifier=new TryAgainVerifier();
-        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new Registrar(),verifier);
+        using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),new Registrar(),verifier);
         var ready=lab.StartLocal("self",source,true);
         var running=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ProxyRetryCount=3,ValidateRowFormat=false});
         var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
@@ -123,7 +124,7 @@ internal static class TimeoutRecoveryTests
         {
         var root=Path.Combine(Path.GetTempPath(),"transient-ec-retry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         var source=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly");
-        var verifier=new TransientEcVerifier(ec,rawReason);using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new Registrar(),verifier);
+        var verifier=new TransientEcVerifier(ec,rawReason);using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),new Registrar(),verifier);
         var ready=lab.StartLocal("self",source,true);
         var running=lab.StartSimulation("self",ready.Id,new(){DebugMode=debug,Concurrency=1,DelayMs=1,ProxyRetryCount=3,ValidateRowFormat=false});
         var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
@@ -139,7 +140,7 @@ internal static class TimeoutRecoveryTests
     {
         var root=Path.Combine(Path.GetTempPath(),"nonretry-ec-3000303-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         var source=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly");
-        var verifier=new TransientEcVerifier(-3000303,"Error Description not available");using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new Registrar(),verifier);
+        var verifier=new TransientEcVerifier(-3000303,"Error Description not available");using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),new Registrar(),verifier);
         var ready=lab.StartLocal("self",source,true);
         var running=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ProxyRetryCount=3,ValidateRowFormat=false});
         var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
@@ -155,7 +156,7 @@ internal static class TimeoutRecoveryTests
         var root=Path.Combine(Path.GetTempPath(),"timeout-final-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         var source=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly");
         await using var first=new SocksFixture();await using var replacement=new SocksFixture();
-        using var lab=new DataFileWorkspace(Path.Combine(root,"data"),new Registrar(),new Verifier(false,true));
+        using var lab=OfflineWorkspace.Create(Path.Combine(root,"data"),new Registrar(),new Verifier(false,true));
         var ready=lab.StartLocal("self",source,true);
         var running=lab.StartSimulation("self",ready.Id,new(){UseProxyFlow=true,UseDevicePool=true,PublicHeadersThroughProxy=true,DeviceCooldownSeconds=0,Concurrency=1,DelayMs=1,ProxyRetryCount=0,ProxyTimeoutSeconds=10,DebugMode=true,ValidateRowFormat=false,DeferredTimeoutLimit=0},[new(){Address=first.Address},new(){Address=replacement.Address}]);
         var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
@@ -168,7 +169,7 @@ internal static class TimeoutRecoveryTests
         var root=Path.Combine(Path.GetTempPath(),"deferred-timeout-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         var source=Path.Combine(root,"one.txt");await File.WriteAllTextAsync(source,"fixture----MockOnly");
         var registrar=new Registrar();var verifier=new DeferredResolveVerifier();var data=Path.Combine(root,"data");
-        using var lab=new DataFileWorkspace(data,registrar,verifier);var ready=lab.StartLocal("self",source,true);
+        using var lab=OfflineWorkspace.Create(data,registrar,verifier);var ready=lab.StartLocal("self",source,true);
         var running=lab.StartSimulation("self",ready.Id,new(){UseDevicePool=true,PublicHeaderReuse=7,DeviceCooldownSeconds=0,Concurrency=1,DelayMs=1,ProxyRetryCount=3,ValidateRowFormat=false});
         var done=await Wait(lab,running.Id);var row=lab.Page("self",done.Id,"all",1,100).Rows.Single();
         Check(done.State=="Completed"&&row.Status=="PasswordCorrect"&&verifier.Calls==5,"end queue must replace the first-stage Timeout with the resolved outcome");

@@ -22,6 +22,7 @@ public sealed partial class DataFileWorkspace
     private static string[] BundleCategories(DataFileView file,string category="all")=>category=="all"?ExportBusinessCategories.Where(item=>file.Counts.GetValueOrDefault(item)>0).ToArray():file.Counts.GetValueOrDefault(category)>0?[category]:[];
     private readonly SemaphoreSlim exportGate = new(1, 1);
     private readonly Dictionary<string, (FileExportView View, CancellationTokenSource Cancel)> exports = new();
+    private readonly Dictionary<string, Task> exportRunners = new();
     private string ExportFolder(string owner, string id)
     {
         if (!Guid.TryParseExact(id, "N", out _)) throw new ArgumentException();
@@ -31,6 +32,7 @@ public sealed partial class DataFileWorkspace
     {lock(maintenanceSync)return StartExportCore(owner,fileId,category,format);}
     private FileExportView StartExportCore(string owner,string fileId,string category,string format)
     {
+        ObjectDisposedException.ThrowIf(IsStopping,this);
         if(format is not ("original" or "accountPassword" or "accountPasswordBundle" or "details"))throw new ArgumentException("Unknown export format.");
         Category(category); var source = Find(owner, fileId); var file = Get(owner, fileId);if(file.SqliteResultsVersion==0||format=="original")VerifySource(source);if(format=="details"&&file.SqliteResultsVersion==0)throw new InvalidOperationException("旧历史没有结构化阶段字段；不伪造详情。");
         if (file.State == "Running" || !exportGate.Wait(0)) throw new InvalidOperationException("Another export is running.");
@@ -56,7 +58,11 @@ public sealed partial class DataFileWorkspace
                 TotalRows = totalRows, ExpectedBytes = format=="original"&&file.State == "Completed" && category == "all" && file.StartRow<=1 ? file.TotalBytes : 0 };
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
             lock(sync)exports[owner+":"+id]=(view,cancel);Store(Path.Combine(folder,"export.json"),view);
-            _ = Task.Run(() => BuildExport(owner, view, cancel.Token)); return view;
+            var runnerKey=owner+":"+id;
+            var runner=Task.Run(() => BuildExport(owner,view,cancel.Token));
+            lock(sync)exportRunners[runnerKey]=runner;
+            _=runner.ContinueWith(done=>{lock(sync)if(exportRunners.TryGetValue(runnerKey,out var current)&&ReferenceEquals(current,done))exportRunners.Remove(runnerKey);},CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+            return view;
         }
         catch { exportGate.Release(); throw; }
     }

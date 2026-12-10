@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
@@ -19,7 +20,7 @@ internal static class SoftwareErrorTests
                 {
                     var source=Path.Combine(root,"fixture.txt");await File.WriteAllLinesAsync(source,Enumerable.Range(1,5).Select(i=>$"fixture{i}@example.test----Synthetic-Pass-{i}"));
                     var data=Path.Combine(root,debug?"debug":"normal");string id;string folder;
-                    using(var lab=new DataFileWorkspace(data,accountVerifier:new FixtureVerifier()))
+                    using(var lab=OfflineWorkspace.Create(data,accountVerifier:new FixtureVerifier()))
                     {
                         var ready=lab.StartLocal("self",source,true);var job=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=2,ValidateRowFormat=false,DebugMode=debug,ProxyRetryCount=0,DeferredTimeoutLimit=0}).Id);id=job.Id;folder=Path.Combine(data,job.ResultDirectory);
                         Check(job.State=="Completed"&&job.RowsCommitted==5&&job.SqliteResultsVersion==1,"SQL completed");
@@ -34,7 +35,7 @@ internal static class SoftwareErrorTests
                         using var db=new SqliteConnection("Data Source="+Path.Combine(folder,"results.sqlite")+";Pooling=False");db.Open();using var command=db.CreateCommand();command.CommandText="SELECT password FROM results WHERE line=1";Check((string)command.ExecuteScalar()! =="Synthetic-Pass-1","password really in SQLite");
                     }
                     File.Delete(source);
-                    using(var reopened=new DataFileWorkspace(data))
+                    using(var reopened=OfflineWorkspace.Create(data))
                     {
                         Check(reopened.Page("self",id,"all",1,100).Rows.Count==5,"read without original TXT");
                         var exported=await Export(reopened,id,"details");var detail=await File.ReadAllTextAsync(reopened.ExportDownloadPath("self",exported.Id));
@@ -52,7 +53,7 @@ internal static class SoftwareErrorTests
             {
                 var source=Path.Combine(root,"fixture.txt");await File.WriteAllLinesAsync(source,Enumerable.Range(1,3).Select(i=>$"fatal{i}@example.test----Secret-{i}"));
                 var data=Path.Combine(root,"data");string folder;DataFileView job;
-                using(var lab=new DataFileWorkspace(data,accountVerifier:new FatalVerifier()))
+                using(var lab=OfflineWorkspace.Create(data,accountVerifier:new FatalVerifier()))
                 {
                     var ready=lab.StartLocal("self",source,true);job=await Wait(lab,lab.StartSimulation("self",ready.Id,new(){Concurrency=1,ValidateRowFormat=false,ProxyRetryCount=0}).Id);folder=Path.Combine(data,job.ResultDirectory);
                     Check(job.State=="Failed","fatal program exception stops the task: "+job.State);

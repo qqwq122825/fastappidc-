@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Diagnostics;
 using System.Text.Json;
 using Node.Contracts;
@@ -6,7 +7,7 @@ using Node.Engine.Verification;
 var cases=new List<object>();await RetryStillAlive();await GenuinelyInactive();var report=JsonSerializer.Serialize(new{allPassed=true,externalRequests=0,cases},new JsonSerializerOptions{WriteIndented=true});if(args.Length>0)File.WriteAllText(args[0],report);Console.WriteLine(report);
 (DataFileWorkspace Lab,DataFileView Job,RetryingVerifier Verifier) NewLab(bool active)
 {
- var dir=Path.Combine(Path.GetTempPath(),"ordered-progress-v16-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var input=Path.Combine(dir,"fixture.txt");File.WriteAllLines(input,Enumerable.Range(1,3).Select(i=>$"fixture{i}----mock"));var verifier=new RetryingVerifier{ActiveRetries=active};var lab=new DataFileWorkspace(Path.Combine(dir,"data"),deviceRegistrar:new ReadyRegistrar(),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=3,UseDevicePool=true,DeviceMaxUses=100,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=1,ProxyTimeoutSeconds=1});return(lab,job,verifier);
+ var dir=Path.Combine(Path.GetTempPath(),"ordered-progress-v16-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var input=Path.Combine(dir,"fixture.txt");File.WriteAllLines(input,Enumerable.Range(1,3).Select(i=>$"fixture{i}----mock"));var verifier=new RetryingVerifier{ActiveRetries=active};var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"),deviceRegistrar:new ReadyRegistrar(),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=3,UseDevicePool=true,DeviceMaxUses=100,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=1,ProxyTimeoutSeconds=1});return(lab,job,verifier);
 }
 async Task RetryStillAlive()
 {

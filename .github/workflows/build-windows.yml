@@ -1,139 +1,49 @@
-name: Build Windows EXE
-
+name: Active single-process Windows build
 on:
   workflow_dispatch:
+  workflow_call:
   push:
-    branches: [main]
-    tags: ['v*']
-    paths:
-      - 'src/**'
-      - 'tools/**'
-      - 'tests/**'
-      - 'scripts/check_hourly_speed_ui.js'
-      - 'scripts/Publish.ps1'
-      - 'scripts/Package-Server.ps1'
-      - 'global.json'
-      - 'Directory.Build.props'
-      - 'NodeController.slnx'
-      - '.github/workflows/build-windows.yml'
-
+    branches: [feature/real-facade]
+  pull_request:
 permissions:
-  contents: write
-
+  contents: read
 jobs:
-  build:
+  local-gate:
     runs-on: windows-2022
     timeout-minutes: 30
-    env:
-      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
-      NODE_APPLE_MODE: simulate
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-      - name: Verify normal-mode storage budget (synthetic data only)
-        shell: pwsh
-        run: |
-          dotnet run --project tests/Storage.Tests/Storage.Tests.csproj -c Release
-          if ($LASTEXITCODE -ne 0) { throw "Storage regression failed: $LASTEXITCODE" }
-      - name: Verify database export and ZIP cleanup tools (synthetic data only)
-        shell: pwsh
-        run: |
-          dotnet run --project tests/Tools.Tests/Tools.Tests.csproj -c Release
-          if ($LASTEXITCODE -ne 0) { throw "Tool regressions failed: $LASTEXITCODE" }
-      - name: Verify export names and counts (synthetic data only)
-        shell: pwsh
-        run: |
-          dotnet run --project tests/ExportNames.Tests/ExportNames.Tests.csproj -c Release
-          if ($LASTEXITCODE -ne 0) { throw "Export regression failed: $LASTEXITCODE" }
-      - name: Verify hourly display (per-second speed unchanged)
-        shell: pwsh
-        run: |
-          node scripts/check_hourly_speed_ui.js src/Node.Host/wwwroot/index.html
-          node scripts/check_preview_ui.js .
-          node scripts/check_summary_counts_ui.js .
-          node scripts/check_category_cache_ui.js .
-      - name: Test, publish standalone EXE and smoke test
-        id: package
-        shell: pwsh
-        run: ./scripts/Package-Server.ps1 -OutputDirectory ./artifacts/win-x64
-      - name: Verify native hourly display in packaged EXE
-        shell: pwsh
-        run: |
-          $stdout = Join-Path $env:RUNNER_TEMP 'native-hourly.json'
-          $stderr = Join-Path $env:RUNNER_TEMP 'native-hourly.stderr'
-          $exe = (Resolve-Path ./artifacts/win-x64/NodeController.exe).Path
-          $process = Start-Process -FilePath $exe -ArgumentList '--data-task-contract' -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-          if ($process.ExitCode -ne 0) {
-            Get-Content $stderr
-            throw "Native UI contract failed: $($process.ExitCode)"
-          }
-          $raw = Get-Content $stdout -Raw -Encoding utf8
-          Write-Output $raw
-          $contract = $raw | ConvertFrom-Json
-          if (-not $contract.updateButtonMounted) { throw 'Native update entry is not mounted.' }
-          $expectedVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion
-          if ($contract.uiDisplayCopy.title -notlike "*v$expectedVersion*") { throw 'Window title lacks the real version.' }
-          $phases = @($contract.averageSpeedPhases)
-          if ($phases.Count -ne 6) { throw 'Missing speed phases' }
-          $rates = @('—', '—', '40.0', '50.0', '50.0', '55.5')
-          $hourly = @('—', '—', '144000', '180000', '180000', '199800')
-          for ($i = 0; $i -lt $phases.Count; $i++) {
-            if ($phases[$i].value -ne $rates[$i]) { throw "Per-second speed changed: $i" }
-            if (-not $phases[$i].hourlyBelowAverage) { throw "Hourly label misplaced: $i" }
-            if ($i -lt 2) {
-              if ($phases[$i].hourly -notlike '*—') { throw "Preflight hourly display: $i" }
-            } elseif (($phases[$i].hourly -replace '[^0-9]', '') -ne $hourly[$i]) {
-              throw "Hourly speed mismatch: $i"
-            }
-          }
-          Write-Output 'NATIVE_HOURLY=PASS; original per-second rates unchanged'
-      - name: Verify preview100 and global settings contracts
-        shell: pwsh
-        run: |
-          $exe = (Resolve-Path ./artifacts/win-x64/NodeController.exe).Path
-          foreach ($flag in @('--preview-ui-contract', '--settings-contract', '--update-contract')) {
-            $stdout = Join-Path $env:RUNNER_TEMP ($flag.TrimStart('-') + '.json')
-            $stderr = $stdout + '.stderr'
-            $process = Start-Process -FilePath $exe -ArgumentList $flag -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-            if ($process.ExitCode -ne 0) { Get-Content $stderr; throw "Contract failed: $flag" }
-            $raw = Get-Content $stdout -Raw -Encoding utf8
-            Write-Output $raw
-            $value = $raw | ConvertFrom-Json
-            if ($flag -eq '--preview-ui-contract' -and ($value.firstRows -ne 100 -or $value.queryRows -ne 17 -or $value.resetRows -ne 100 -or $value.historyRows -ne 100 -or -not $value.noPager)) { throw 'Preview UI bounds failed.' }
-            if ($flag -eq '--settings-contract' -and ($value.defaultPort -ne 8776 -or $value.defaultDirectory -ne 'C:\NodeController\settings' -or -not $value.allFieldsRoundTrip -or -not $value.crossVersionSettings -or -not $value.writeFailureReported -or -not $value.legacyUnchanged)) { throw 'Global settings contract failed.' }
-            if ($flag -eq '--update-contract' -and ($value.updateContractVersion -ne 2 -or -not $value.isNewer -or -not $value.checksumAccepted -or -not $value.checksumRejected -or -not $value.waitsForOldPid -or -not $value.restartsNewExe -or -not $value.preservesDataDirectory -or -not $value.waitsForIdle -or -not $value.controllerClaim -or -not $value.failedDownloadRequeued -or -not $value.forceInterruptionRejected)) { throw 'Software update contract failed.' }
-          }
-      - name: Verify single local/external port and authorization boundary
-        shell: pwsh
-        run: |
-          python scripts/check_single_port.py artifacts/win-x64/NodeController.exe
-          if ($LASTEXITCODE -ne 0) { throw "Single-port acceptance failed: $LASTEXITCODE" }
-      - name: Upload Windows EXE
-        uses: actions/upload-artifact@v4
+      - uses: actions/setup-node@v4
         with:
-          name: ${{ steps.package.outputs.package_name }}
-          # One versioned artifact ZIP; its root has EXE/README/checksum, no duplicate inner ZIP.
-          path: |
-            artifacts/win-x64/NodeController.exe
-            artifacts/win-x64/README.txt
-            artifacts/win-x64/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 14
-      - name: Publish tagged GitHub Release for in-app updates
-        if: startsWith(github.ref, 'refs/tags/v')
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run local contracts, storage, legacy regressions and active web tests
+        run: python scripts/verify_local_single_process.py
+      - name: Publish the actual host (no deployment or release)
+        run: dotnet publish samples/OfflineTaskUiHost/OfflineTaskUiHost.csproj -c Release -r win-x64 --self-contained true -o artifacts/local-host
+      - name: Run the actual native bounded-preview fixture without any real facade
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $exe = (Resolve-Path ./artifacts/win-x64/NodeController.exe).Path
-          $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion
-          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag/version mismatch: $env:GITHUB_REF_NAME vs v$version" }
-          $zip = '${{ steps.package.outputs.package_path }}'
-          if (gh release view $env:GITHUB_REF_NAME 2>$null) {
-            gh release upload $env:GITHUB_REF_NAME $exe ./artifacts/win-x64/SHA256SUMS.txt ./artifacts/win-x64/README.txt $zip --clobber
-          } else {
-            gh release create $env:GITHUB_REF_NAME $exe ./artifacts/win-x64/SHA256SUMS.txt ./artifacts/win-x64/README.txt $zip --verify-tag --generate-notes --title "NodeController v$version"
-          }
+          $exe = (Resolve-Path artifacts/local-host/DataVerifier.exe).Path
+          $out = Join-Path $env:RUNNER_TEMP 'local-ui.json'
+          $err = $out + '.stderr'
+          $p = Start-Process $exe -ArgumentList '--local-ui-check' -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Native local UI check timed out' }
+          if ($p.ExitCode -ne 0) { Get-Content $err; throw 'Native local UI check failed' }
+          $report = Get-Content -Raw $out | ConvertFrom-Json
+          if ($report.firstRows -ne 100 -or $report.queryRows -ne 17 -or $report.resetRows -ne 100 -or -not $report.noPager) { throw 'Native bounded-query regression' }
+          if ($report.displayPollMs -ne 1000 -or -not $report.terminalCategoryCacheRetained) { throw 'Native cache/refresh policy failed' }
+          Get-Content $out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DataVerifier-local-acceptance-not-stable-release
+          path: artifacts/local-host/*
+          if-no-files-found: error
+          retention-days: 7

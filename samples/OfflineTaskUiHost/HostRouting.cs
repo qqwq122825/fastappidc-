@@ -21,8 +21,8 @@ internal static class HostRouting
         set { lock (Sync) currentId = value; }
     }
 
-    internal static Func<string, HttpMethod, object?, CancellationToken, Task<object?>> Create(RealTaskFacade facade, ProviderSettingsStore store, Guid owner)
-        => (path, method, body, token) => Route(facade, store, owner, path, method, body, token);
+    internal static Func<string, HttpMethod, object?, CancellationToken, Task<object?>> Create(RealTaskFacade facade, ProviderSettingsStore store, Guid owner, ILocalTaskService? local = null)
+        => (path, method, body, token) => Route(facade, local ?? facade.Local, store, owner, path, method, body, token);
 
     private static T BodyAs<T>(object? body)
     {
@@ -31,7 +31,7 @@ internal static class HostRouting
         return JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(body, Json), Json)!;
     }
 
-    private static async Task<object?> Route(RealTaskFacade facade, ProviderSettingsStore store, Guid owner,
+    private static async Task<object?> Route(RealTaskFacade facade, ILocalTaskService local, ProviderSettingsStore store, Guid owner,
         string path, HttpMethod method, object? body, CancellationToken token)
     {
         var uri = new Uri("http://local" + path);
@@ -41,22 +41,21 @@ internal static class HostRouting
 
         if (route == "/files/current")
         {
-            lock (Sync)
-            {
-                if (currentId is not Guid id) return null;
-                return facade.ViewOf(owner, id);
-            }
+            Guid? selected;lock(Sync)selected=currentId;
+            if(selected is not Guid id)return null;
+            return await Task.Run(()=>facade.ViewOf(owner,id),token).ConfigureAwait(false);
         }
 
         if (route.StartsWith("/files/") && route.EndsWith("/rows"))
         {
+            if (method != HttpMethod.Get) throw new InvalidOperationException("读取结果需要 GET。");
             var id = Guid.Parse(route.Split('/')[2]);
             var category = Q("category") is { Length: > 0 } c ? c : "all";
             if (category == "0") category = "all";
             var page = int.TryParse(Q("page"), out var pv) ? Math.Max(1, pv) : 1;
             var size = int.TryParse(Q("size"), out var sv) ? Math.Clamp(sv, 1, 100) : 100;
             // SQLite reads must not run on the desktop synchronization context.
-            return await Task.Run(() => facade.PageRows(owner, id, category, page - 1, size), token).ConfigureAwait(false);
+            return await local.RowsAsync(owner, id, new(category, page, size, Q("query"), Q("preview")=="true"), token).ConfigureAwait(false);
         }
 
         if (route.StartsWith("/files/") && (route.EndsWith("/simulate") || route.EndsWith("/repeat")))
@@ -66,6 +65,13 @@ internal static class HostRouting
             var view = await Task.Run(() => facade.StartSimulationNative(owner, id, options), token).ConfigureAwait(false);
             lock (Sync) currentId = Guid.Parse(view.Id);
             return view;
+        }
+
+        if (route.StartsWith("/files/") && route.EndsWith("/resume"))
+        {
+            var id = Guid.Parse(route.Split('/')[2]);
+            facade.Pause(owner, id, false);
+            return facade.ViewOf(owner, id);
         }
 
         if (route.StartsWith("/files/") && route.EndsWith("/pause"))
@@ -94,29 +100,31 @@ internal static class HostRouting
 
         if (route.StartsWith("/files/") && route.EndsWith("/exports"))
         {
+            if (method != HttpMethod.Post) throw new InvalidOperationException("创建导出需要 POST。");
             var id = Guid.Parse(route.Split('/')[2]);
             var category = Q("category") is { Length: > 0 } cc ? cc : "all";
             var format = Q("format") is { Length: > 0 } f ? f : "accountPasswordBundle";
-            return await Task.Run(() => facade.Workspace.StartExport(owner.ToString("N"), id.ToString("N"), category, format), token).ConfigureAwait(false);
+            return await local.StartExportAsync(owner, id, new(category, format), token).ConfigureAwait(false);
         }
 
         if (route.StartsWith("/file-exports/") && route.EndsWith("/cancel"))
         {
             if (method != HttpMethod.Post) throw new InvalidOperationException("取消导出需要 POST。");
             var id = route.Split('/')[2];
-            return facade.Workspace.CancelExport(owner.ToString("N"), id);
+            return await local.CancelExportAsync(owner, id, token).ConfigureAwait(false);
         }
 
         if (route.StartsWith("/file-exports/") && route.EndsWith("/download-ticket"))
         {
             var id = route.Split('/')[2];
+            await local.DownloadAsync(owner, id, token).ConfigureAwait(false);
             return new { url = $"/file-exports/{id}/download" };
         }
 
         if (route.StartsWith("/file-exports/"))
         {
             var id = route.Split('/')[2];
-            return facade.Workspace.GetExport(owner.ToString("N"), id);
+            return await local.ExportAsync(owner, id, token).ConfigureAwait(false);
         }
 
         if (route == "/proxy-api/settings")
@@ -185,24 +193,23 @@ internal static class HostRouting
 
         if (route == "/files/clear")
         {
-            await Task.Run(() => facade.Workspace.ClearData(), token).ConfigureAwait(false);
+            if (method != HttpMethod.Post) throw new InvalidOperationException("清理数据需要 POST。");
+            await local.ClearAsync(token).ConfigureAwait(false);
             lock (Sync) { LocalOpens.Clear(); currentId = null; }
             return new { cleared = true };
         }
 
         if (route == "/files/history")
         {
-            return facade.Workspace.History(owner.ToString("N"));
+            return await local.HistoryAsync(owner, token).ConfigureAwait(false);
         }
 
         if (route == "/activity")
         {
-            lock (Sync)
-            {
-                if (currentId is not Guid id) return new { fileBusy = false, cpuBusy = false };
-                var view = facade.ViewOf(owner, id);
-                return new { fileBusy = view.State == "Running", cpuBusy = false, state = view.State, rowsCommitted = view.RowsCommitted, rowsFinished = view.RowsFinished };
-            }
+            Guid? selected;lock(Sync)selected=currentId;
+            if(selected is not Guid id)return new {fileBusy=false,cpuBusy=false};
+            var view=await Task.Run(()=>facade.ViewOf(owner,id),token).ConfigureAwait(false);
+            return new {fileBusy=view.State=="Running",cpuBusy=false,state=view.State,rowsCommitted=view.RowsCommitted,rowsFinished=view.RowsFinished};
         }
 
         throw new InvalidOperationException("未映射的进程内路由：" + path);
@@ -210,14 +217,7 @@ internal static class HostRouting
 
     private static Dictionary<string, string> ParseQuery(string query)
     {
-        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (query.Length <= 1) return result;
-        foreach (var part in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var index = part.IndexOf('=');
-            if (index < 0) result[Uri.UnescapeDataString(part)] = "";
-            else result[Uri.UnescapeDataString(part[..index])] = Uri.UnescapeDataString(part[(index + 1)..]);
-        }
-        return result;
+        return Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(query)
+            .ToDictionary(pair => pair.Key, pair => pair.Value.ToString(), StringComparer.OrdinalIgnoreCase);
     }
 }

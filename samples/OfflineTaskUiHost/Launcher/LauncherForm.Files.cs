@@ -46,28 +46,34 @@ internal sealed partial class LauncherForm
     private readonly Label dataFileInfo = new() { Text = "本地原位读取；网页上传缓存在 data/file-cache。", AutoSize = true, MaximumSize = new Size(285, 0), ForeColor = Color.SlateGray };
     private DataFileView? currentDataFile;
     private long dataPage = 1;
-    private bool filePolling, registeringFile;
+    private bool filePolling, fileRowsPolling, registeringFile;
     private string fileRowsStamp = "";
     private string previewCacheTask="";
     private readonly Dictionary<string,DataFilePage> categoryPreviewCache=new();
     private void EnsurePreviewCacheTask(string id)
     {
         var key=baseUrl+"/"+id;if(previewCacheTask==key)return;
-        previewCacheTask=key;categoryPreviewCache.Clear();
+        previewCacheTask=key;categoryPreviewCache.Clear();fileGrid.Rows.Clear();
         foreach(var category in FileCategories)categoryPreviewCache[category]=new(){Preview=true};
     }
     private void ShowCachedCategory()
     {
-        fileGrid.Rows.Clear();if(currentDataFile is null||resultQuery.Length!=0)return;
+        if(currentDataFile is null||resultQuery.Length!=0){fileGrid.Rows.Clear();return;}
         EnsurePreviewCacheTask(currentDataFile.Id);
         var category=FileCategories[Math.Max(0,fileCategory.SelectedIndex)];
-        if(categoryPreviewCache.TryGetValue(category,out var cached))ShowPreviewPage(cached);
+        if(categoryPreviewCache.TryGetValue(category,out var cached))ShowPreviewPage(cached);else fileGrid.Rows.Clear();
     }
     private void ShowPreviewPage(DataFilePage page)
     {
-        fileGrid.Rows.Clear();foreach(var row in page.Rows.Take(100))fileGrid.Rows.Add(FileCells(row));
-        dataPage=1;filePageInfo.Text=$"{(page.LiveCache?"实时分类缓存":"预览")} {Math.Min(100,page.Rows.Count)}/100 条{(page.HasMore?"（还有更多）":"")} · 更多结果请输入完整邮箱查询 · {page.QueryMs:N1}ms";
+        RenderFileRows(page);
+        dataPage=1;filePageInfo.Text=$"{(page.LiveCache?"实时分类缓存":page.Query.Length>0?"查询结果":"最近已提交")} {Math.Min(100,page.Rows.Count)}/100 条{(page.HasMore?"（还有更多）":"")} · 更多结果请输入完整邮箱查询 · {page.QueryMs:N1}ms";
         filePrevious.Enabled=fileNext.Enabled=false;
+    }
+    private void RenderFileRows(DataFilePage page)
+    {
+        var cells=page.Rows.TakeLast(100).Select(FileCells).ToArray();
+        if(fileGrid.Rows.Count==cells.Length && cells.Select((row,i)=>row.Select((cell,j)=>Equals(fileGrid.Rows[i].Cells[j].Value,cell)).All(same=>same)).All(same=>same))return;
+        fileGrid.Rows.Clear();foreach(var row in cells)fileGrid.Rows.Add(row);
     }
     private string nativeSourcePath = "";
     private static readonly string[] FileCategories = ["all", "PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked", "TwoFactor", "NotExists", "Timeout", "Other"];
@@ -162,7 +168,6 @@ internal sealed partial class LauncherForm
             var changed = currentDataFile?.Id != view.Id; currentDataFile = view;EnsurePreviewCacheTask(view.Id);
             if (changed) { dataPage = 1; fileRowsStamp = ""; SetResultsView(true); }
             if (!dataResultsView) return;
-            var percent = view.TotalBytes > 0 ? view.BytesRead * 100d / view.TotalBytes : view.State == "Completed" ? 100 : 0;
             if(!registeringFile&&!fileInputFailed){dataFileInfo.ForeColor=Color.SlateGray;dataFileInfo.Text=DescribeInput(view);}
             ApplyFileSummary(view);
             if(!fileStarting&&!fileExporting)operationResult.Text=view.State=="Running"&&view.ValidationStarted&&!view.Paused&&!view.Stopping
@@ -170,25 +175,35 @@ internal sealed partial class LauncherForm
                 :FilePhaseText(view);
             fileSimulate.Enabled = !viewingHistory && !clearingData && !fileInputFailed && !registeringFile && !fileStarting && !fileExporting && view.State != "Running";
             cancelBatch.Enabled = activeExportId.Length > 0 || fileStarting || (!fileExporting && view.State == "Running"); fileExport.Enabled = !fileInputFailed && !fileExporting && view.State != "Running" && view.RowsCommitted > 0;
-            var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)]; var stamp = $"{view.Id}/{view.State}/{view.RowsCommitted}/{view.RowsFinished}/{dataPage}/{category}/{resultQuery}";
+            // Fire separately: a 30-second row query must not hold the status gate.
+            _ = PollFileRowsAsync(view, expected, inputEpoch);
+        }
+        catch { /* Keep the last successful status on transient read failure. */ }
+        finally { filePolling = false; UpdateButtons(); }
+    }
+    private async Task PollFileRowsAsync(DataFileView view, string expected, long inputEpoch)
+    {
+        if(fileRowsPolling || !Visible || WindowState==FormWindowState.Minimized)return;
+        fileRowsPolling=true;
+        try
+        {
+            var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)]; var stamp = $"{view.Id}/{view.State}/{view.RowsCommitted}/{view.DeferredRetriesCompleted}/{view.PreviewContentVersion}/{dataPage}/{category}/{resultQuery}";
             if (stamp != fileRowsStamp)
             {
                 var requestedPage = dataPage;var askedQuery=resultQuery;
                 var page = await ApiAsync<DataFilePage>($"/files/{view.Id}/rows?page=1&size=100&category={category}&preview=true&query={Uri.EscapeDataString(askedQuery)}");
-                if (page is null || expected != baseUrl || inputEpoch!=fileSelectionEpoch || requestedPage != dataPage || askedQuery!=resultQuery || category!=FileCategories[Math.Max(0,fileCategory.SelectedIndex)] || !dataResultsView || IsDisposed || Disposing) return;
-                page=page with{Rows=page.Rows.Take(100).ToList()};
+                if (page is null || expected != baseUrl || inputEpoch!=fileSelectionEpoch || currentDataFile?.Id!=view.Id || requestedPage != dataPage || askedQuery!=resultQuery || category!=FileCategories[Math.Max(0,fileCategory.SelectedIndex)] || !dataResultsView || IsDisposed || Disposing) return;
+                page=page with{Rows=page.Rows.TakeLast(100).ToList()};
                 if(askedQuery.Length==0)categoryPreviewCache[category]=page;
-                fileGrid.Rows.Clear();
-                foreach (var row in page.Rows.Take(100)) fileGrid.Rows.Add(FileCells(row));
-                var pages = Math.Max(1, (page.Total + 99) / 100);
-                if(page.Preview){dataPage=1;filePageInfo.Text=$"{(page.LiveCache?"实时分类缓存":"预览")} {Math.Min(100,page.Rows.Count)}/100 条{(page.HasMore?"（还有更多）":"")} · 更多结果请输入完整邮箱查询 · {page.QueryMs:N1}ms";filePrevious.Enabled=fileNext.Enabled=false;}
+                RenderFileRows(page);
+                if(page.Preview){dataPage=1;filePageInfo.Text=$"{(page.LiveCache?"实时分类缓存":page.Query.Length>0?"查询结果":"最近已提交")} {Math.Min(100,page.Rows.Count)}/100 条{(page.HasMore?"（还有更多）":"")} · 更多结果请输入完整邮箱查询 · {page.QueryMs:N1}ms";filePrevious.Enabled=fileNext.Enabled=false;}
                 else if(page.LiveCache){dataPage=1;filePageInfo.Text=$"实时缓存 {page.Total:N0}/{page.LiveCapacity:N0} 条 · 累计返回 {page.ReturnedTotal:N0} · 查询 {page.QueryMs:N1}ms";filePrevious.Enabled=fileNext.Enabled=false;}
-                else{filePageInfo.Text = $"第 {dataPage:N0}/{pages:N0} 页 · {page.Total:N0} 行 · 查询 {page.QueryMs:N1}ms"; filePrevious.Enabled = dataPage > 1; fileNext.Enabled = dataPage < pages;}
+                else{dataPage=1;filePageInfo.Text = $"分类预览 {Math.Min(100,page.Rows.Count)}/100 条 · 总计 {page.Total:N0} 行 · {page.QueryMs:N1}ms"; filePrevious.Enabled = fileNext.Enabled = false;}
                 fileRowsStamp = stamp;
             }
         }
-        catch { /* File cache failures do not disturb the independent proxy task/UI. */ }
-        finally { filePolling = false; UpdateButtons(); }
+        catch { /* The next status tick retries rows; status never waits on this gate. */ }
+        finally { fileRowsPolling=false; }
     }
     private static string ShortDeviceId(string value)=>string.IsNullOrEmpty(value)?"—":value.Length<=18?value:value[..8]+"…"+value[^6..];
     private static object[] FileCells(DataFileRow row)=>[row.LineNumber,row.Account+(row.Truncated&&row.Password.Length==0?"…":""),row.Password+(row.Truncated&&row.Password.Length>0?"…":""),FileStatus(row.Status),row.VerificationElapsedMs>0?$"{row.VerificationElapsedMs:N0} ms":"—",row.SrpComputeMicroseconds>0?$"{row.SrpComputeMicroseconds/1000d:N3} ms":"—",row.TimeoutCount,ShortDeviceId(row.DeviceId),string.IsNullOrEmpty(row.DeviceModel)?"—":row.DeviceModel,string.IsNullOrEmpty(row.DeviceOsVersion)?"—":row.DeviceOsVersion,row.DeviceMaxUses>0?$"{row.DeviceUsed}/{row.DeviceMaxUses}":"—",row.HttpStatus?.ToString()??"—",string.IsNullOrEmpty(row.BusinessCode)?"—":row.BusinessCode,row.Stage is 0?"init":row.Stage is 1?"complete":"—",DisplayText(string.IsNullOrEmpty(row.Reason)?row.Detail:row.Reason),DisplayText(row.AppleRawReason),DisplayText(row.TimeoutDetail)];
@@ -225,8 +240,9 @@ internal sealed partial class LauncherForm
             if (export.State != "Completed") {RunLog.Warn("export","job-terminal",$"exportId={export.Id} state={export.State} error={DisplayText(export.Error)}");fileExportInfo.Text = "导出 " + export.State + "：" + DisplayText(export.Error); return; }
             activeExportId = ""; fileExportCancel.Enabled = false;
             var ticket = await ApiAsync<JsonElement>("/file-exports/" + export.Id + "/download-ticket", HttpMethod.Post);
-            using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };
-            using var response = await client.GetAsync(baseUrl + ticket.GetProperty("url").GetString(), HttpCompletionOption.ResponseHeadersRead); response.EnsureSuccessStatusCode();
+            using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
+            using var request = OfflineTaskUiHost.DesktopDownloadRequest.Create(baseUrl, ticket.GetProperty("url").GetString() ?? "", adminKey);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead); response.EnsureSuccessStatusCode();
             var destination=export.Name.EndsWith(".zip",StringComparison.OrdinalIgnoreCase)&&!picker.FileName.EndsWith(".zip",StringComparison.OrdinalIgnoreCase)?Path.ChangeExtension(picker.FileName,".zip"):picker.FileName;
             if(!string.Equals(destination,picker.FileName,StringComparison.OrdinalIgnoreCase)&&File.Exists(destination)&&MessageBox.Show(this,"含异常行的导出为ZIP，目标已存在，是否覆盖？\n"+destination,"确认覆盖",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
             await using var stream = await response.Content.ReadAsStreamAsync(); await using var output = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None, 65536, true);

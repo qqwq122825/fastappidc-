@@ -29,3 +29,6 @@ Thumbs.db
 /dist-fixed/
 /test-inputs/
 /*.exe
+
+# Local consolidation/rollback archives (not source inputs).
+/docs/history/consolidation-20261210/*.zip

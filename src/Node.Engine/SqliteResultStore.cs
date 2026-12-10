@@ -12,6 +12,7 @@ internal sealed class SqliteResultStore : IDisposable
 {
     internal OrderedCommitObservation? Observation {get;set;}
     private bool pendingWrites;
+    public long ContentVersion {get;private set;}
     private readonly SqliteConnection db;private SqliteTransaction transaction;private readonly SqliteCommand insert;
     private readonly Dictionary<VerificationEvidence,VerificationEvidence> compactTemplates=[];
     private readonly string folder,task;private readonly bool debug;private FileStream? errors,diagnostics;
@@ -91,6 +92,7 @@ internal sealed class SqliteResultStore : IDisposable
             complete.Parameters.AddWithValue("$completed",DateTimeOffset.UtcNow.ToString("O"));complete.Parameters.AddWithValue("$result",result);complete.Parameters.AddWithValue("$line",line);
             if(complete.ExecuteNonQuery()!=1)throw new InvalidDataException("Deferred retry row missing.");
         }
+        ContentVersion++;
     }
     private long? Log(long line,VerificationEvidence evidence,SoftwareError failure)
     {
@@ -128,6 +130,14 @@ internal sealed class SqliteResultStore : IDisposable
         return (long)cmd.ExecuteScalar()!;
     }
 
+    public static long CountFiltered(string folder,string category,long afterLine,long maximumLine,string query)
+    {
+        using var db=Open(folder,true);using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT count(*) FROM results WHERE ($category='all' OR result=$category) AND line>$after AND line<=$maximum AND account=$query";
+        cmd.Parameters.AddWithValue("$category",category);cmd.Parameters.AddWithValue("$after",afterLine);
+        cmd.Parameters.AddWithValue("$maximum",maximumLine);cmd.Parameters.AddWithValue("$query",query);
+        return (long)cmd.ExecuteScalar()!;
+    }
     public static long Count(string folder){using var db=Open(folder,true);using var cmd=db.CreateCommand();cmd.CommandText="SELECT count(*) FROM results";return (long)cmd.ExecuteScalar()!;}
     public static void ValidatePrefix(string folder,long first,long last,IReadOnlyDictionary<string,long> expected)
     {
@@ -140,12 +150,16 @@ internal sealed class SqliteResultStore : IDisposable
             throw new InvalidDataException("SQLite committed result prefix is incomplete or category counts conflict.");
     }
     public static List<DataFileRow> Read(string folder,string category,long offset,int limit,long afterLine=-1,long maximumLine=long.MaxValue,string query="")
+        => ReadCore(folder,category,offset,limit,afterLine,maximumLine,query,false);
+    public static List<DataFileRow> ReadRecent(string folder,string category,long afterLine,long maximumLine,int limit)
+        => ReadCore(folder,category,0,limit,afterLine,maximumLine,"",true);
+    private static List<DataFileRow> ReadCore(string folder,string category,long offset,int limit,long afterLine,long maximumLine,string query,bool newestFirst)
     {
         if(query.Length>0)EnsureAccountIndex(folder);
         using var db=Open(folder,true);using var cmd=db.CreateCommand();
-        cmd.CommandText="SELECT * FROM results WHERE ($category='all' OR result=$category) AND line>$after AND line<=$maximum"+(query.Length>0?" AND account=$query":"")+" ORDER BY line LIMIT $limit OFFSET $offset";
+        cmd.CommandText="SELECT * FROM results WHERE line>$after AND line<=$maximum"+(category=="all"?"":" AND result=$category")+(query.Length>0?" AND account=$query":"")+(newestFirst?" ORDER BY line DESC":" ORDER BY line")+" LIMIT $limit OFFSET $offset";
         if(query.Length>0)cmd.Parameters.AddWithValue("$query",query);
-        cmd.Parameters.AddWithValue("$maximum",maximumLine);cmd.Parameters.AddWithValue("$after",afterLine);cmd.Parameters.AddWithValue("$category",category);cmd.Parameters.AddWithValue("$limit",limit);cmd.Parameters.AddWithValue("$offset",offset);
+        cmd.Parameters.AddWithValue("$maximum",maximumLine);cmd.Parameters.AddWithValue("$after",afterLine);if(category!="all")cmd.Parameters.AddWithValue("$category",category);cmd.Parameters.AddWithValue("$limit",limit);cmd.Parameters.AddWithValue("$offset",offset);
         using var reader=cmd.ExecuteReader();var rows=new List<DataFileRow>();
         while(reader.Read())
         {

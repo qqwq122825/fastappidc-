@@ -36,11 +36,13 @@ internal sealed partial class LauncherForm
         proxyPoolInfo.Text=view.ProxyFlow?$"{(view.LowIpMode?"低IP模式":"多IP模式")} · IP池状态：可用 {view.ProxyPoolUsable:N0}/{view.ProxyPoolTarget:N0} · 补池线 {view.ProxyPoolUsable:N0}/{view.ProxyPoolRefillFloor:N0} · 总入口 {view.ProxyPoolAvailable:N0} · 冷却 {view.ProxyPoolCooling:N0}\n入口故障 {view.ProxyEntryFailures:N0} · 已删除 {view.ProxyPoolEvicted:N0} · 业务超时 {view.BusinessTimeouts:N0} · 末尾队列 {view.DeferredRetriesCompleted:N0}/{view.DeferredTimeoutsQueued:N0} · 已解决 {view.DeferredRetriesResolved:N0} · {view.DeferredRetryPhase}{view.ProxyPoolState}{poolWait} {view.ProxyPoolError}":"IP池状态：未启用代理。";
         var keys=new[]{"PasswordCorrect","PasswordIncorrect","NotActivated","Locked","TwoFactor","NotExists","Timeout","Other"};
         var partialTotal=view.TotalRows==0&&view.RowsRead.GetValueOrDefault()>0;
-        var titles=new[]{"总数","完成","剩余","速度","密码正确","密码错误","未激活","锁定","双重验证","不存在","超时","其他"};
+        var titles=new[]{"总数","已返回","剩余","速度","密码正确","密码错误","未激活","锁定","双重验证","不存在","超时","其他"};
         var complete=view.ValidationStarted?(view.State=="Running"?Math.Max(view.RowsCommitted,view.RowsFinished):view.RowsCommitted):0;
         var total=Math.Max(view.RowsRead??view.TotalRows,complete);
         var values=new[]{DashboardNumbers.Count(total)+(partialTotal?"+":""),DashboardNumbers.Count(complete),view.ValidationStarted?DashboardNumbers.Count(Math.Max(0,total-complete))+(partialTotal?"+":""):"0",view.ValidationStarted?view.RowsPerSecond.ToString("N1"):"—"}.Concat(keys.Select(k=>DashboardNumbers.Count(view.Counts.GetValueOrDefault(k)))).ToArray();
         for(var i=0;i<MetricKeys.Length;i++){metricTitles[MetricKeys[i]].Text=titles[i];metricLabels[MetricKeys[i]].Text=values[i];metricCells[MetricKeys[i]].Visible=true;var exact=i==0?total:i==1?complete:i==2?Math.Max(0,total-complete):i>=4?view.Counts.GetValueOrDefault(keys[i-4]):0;metricCountTips.SetToolTip(metricLabels[MetricKeys[i]],i==3?"条/秒（原始速度）":exact.ToString("N0",System.Globalization.CultureInfo.InvariantCulture)+" 条");}
+        var otherCategories=view.Counts.Where(p=>!keys.Contains(p.Key)).Sum(p=>p.Value);
+        metricCountTips.SetToolTip(metricLabels["completed"],$"已返回 {complete:N0} · 已提交 {view.RowsCommitted:N0} · 待提交 {Math.Max(0,complete-view.RowsCommitted):N0} · 其余分类 {otherCategories:N0}（跳过/解析/空行/编码/超长）");
         hourlyRateCaption.Text=TaskRateText.Format(view);
         if(fileExporting)return;
         var percent=view.ValidationStarted&&total>0?complete*100d/total:view.TotalBytes>0?view.BytesRead*100d/view.TotalBytes:view.State=="Completed"?100:0;

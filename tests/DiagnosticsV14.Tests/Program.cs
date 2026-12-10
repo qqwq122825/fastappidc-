@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -12,7 +13,7 @@ using Node.Host;
 
 var evidence=new List<object>();var dir=Path.Combine(Path.GetTempPath(),"diagnostic-v14-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
 var input=Path.Combine(dir,"private-name@example.test.txt");File.WriteAllLines(input,Enumerable.Range(1,4).Select(i=>$"secret-account-{i}----secret-password"));
-var verifier=new HeldVerifier();using var lab=new DataFileWorkspace(Path.Combine(dir,"data"),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=30});
+var verifier=new HeldVerifier();using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"),accountVerifier:verifier);var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=30});
 await Until(()=>lab.Get("self",job.Id).RowsFinished==3);
 var work=lab.CaptureSidebandSnapshot(job.Id);Check(work.Availability=="SidebandAggregate"&&work.OrderedCommit is {NextPhysicalRow:1,HeadClaimed:true,HeadReturned:false,WaitingResults:3,ActualRowsWritten:0,RowDeadlineSeconds:30},"ordered head aggregates incorrect");
 evidence.Add(new{check="ordered_head_waiting_three_results",passed=true});

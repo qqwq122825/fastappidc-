@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Compression;
@@ -22,7 +23,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     {
         var dir=Path.Combine(Path.GetTempPath(),"node-export-format-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"synthetic.txt");
         var lines=Enumerable.Range(0,205).Select(i=>$"fixture{i}@example.test{(i%2==0?"----":"---")}MockOnly{i}---后缀 ").ToArray();await File.WriteAllTextAsync(path,"\uFEFF"+string.Join('\n',lines));var original=await File.ReadAllBytesAsync(path);
-        using var lab=new DataFileWorkspace(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",path,true);var job=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false,Seed=20261201}).Id);
+        using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",path,true);var job=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false,Seed=20261201}).Id);
         async Task<FileExportView> Export(string category)
         {
             var item=lab.StartExport("self",job.Id,category,"accountPassword");var end=DateTime.UtcNow.AddSeconds(10);while(item.State=="Running"){True(DateTime.UtcNow<end,"export bounded");await Task.Delay(10);item=lab.GetExport("self",item.Id);}Equal("Completed",item.State,"export completed");return item;
@@ -33,7 +34,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     ("Start position0 means first account;100 means physical account100", async () =>
     {
         var dir=Path.Combine(Path.GetTempPath(),"node-start-row-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"rows.txt");
-        await File.WriteAllLinesAsync(path,Enumerable.Range(1,105).Select(i=>$"account{i}----MockOnly"));using var lab=new DataFileWorkspace(Path.Combine(dir,"data"));
+        await File.WriteAllLinesAsync(path,Enumerable.Range(1,105).Select(i=>$"account{i}----MockOnly"));using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"));
         var first=lab.StartLocal("self",path,true);var fromZero=await WaitFile(lab,"self",lab.StartSimulation("self",first.Id,new(){StartRow=0,Concurrency=4,DelayMs=1,ValidateRowFormat=false}).Id);
         Equal(105L,fromZero.RowsCommitted,"zero starts at first");Equal(1L,lab.Page("self",fromZero.Id,"all",1,100).Rows[0].LineNumber,"zero first physical row");
         var second=lab.StartLocal("self",path,true);var fromHundred=await WaitFile(lab,"self",lab.StartSimulation("self",second.Id,new(){StartRow=100,Concurrency=99,DelayMs=1,ValidateRowFormat=false}).Id);
@@ -45,7 +46,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     {
         var dir=Path.Combine(Path.GetTempPath(),"node-empty-skip-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"rows.txt");
         await File.WriteAllTextAsync(path,"first@example.test----MockOnly\n\nsecond@example.test----MockOnly");
-        using var lab=new DataFileWorkspace(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",path,true);
+        using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",path,true);
         var final=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=3,DelayMs=1,ValidateRowFormat=true,SuccessPercent=100}).Id);
         Equal("Completed",final.State,"task completes around an empty physical line");Equal(3L,final.RowsCommitted,"ordered physical line checkpoints remain exact");
         Equal(2L,final.Counts["PasswordCorrect"],"only non-empty accounts are verified");Equal(1L,final.Counts["Skipped"],"empty line is auto-skipped");Equal(0L,final.AccountsSkipped,"empty line is not a successful-account skip");Equal(0L,final.Counts["Other"],"empty line never enters Other");
@@ -55,7 +56,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     {
         var dir=Path.Combine(Path.GetTempPath(),"node-crash-recovery-"+Guid.NewGuid().ToString("N"));var data=Path.Combine(dir,"data");Directory.CreateDirectory(dir);var source=Path.Combine(dir,"rows.txt");
         await File.WriteAllTextAsync(source,"same@example.test----one\nsame@example.test----two\nother@example.test----three\n");string taskFolder;
-        using(var lab=new DataFileWorkspace(data))
+        using(var lab=OfflineWorkspace.Create(data))
         {
             var ready=lab.StartLocal("self",source,true);var done=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,SkipAfterAccountSuccess=true,SuccessPercent=100}).Id);
             Equal(1L,done.AccountsSkipped,"only duplicate successful account counted");taskFolder=Path.Combine(data,done.ResultDirectory);
@@ -65,19 +66,19 @@ var tests = new List<(string Name, Func<Task> Run)>
     }),
     ("Malformed selected account export fails without publishing misleading TXT", async () =>
     {
-        var dir=Path.Combine(Path.GetTempPath(),"node-export-invalid-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"synthetic.txt");await File.WriteAllTextAsync(path,"fixture----MockOnly\ninvalid line");using var lab=new DataFileWorkspace(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",path,true);var job=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ValidateRowFormat=false}).Id);var export=lab.StartExport("self",job.Id,"all","accountPassword");var end=DateTime.UtcNow.AddSeconds(10);while(export.State=="Running"){True(DateTime.UtcNow<end,"invalid export bounded");await Task.Delay(10);export=lab.GetExport("self",export.Id);}Equal("Failed",export.State,"invalid row not fabricated/skipped");True(export.Error.Contains("第2行"),"safe line-number cause, not credentials");Throws<InvalidOperationException>(()=>lab.ExportDownloadPath("self",export.Id));Throws<ArgumentException>(()=>lab.StartExport("self",job.Id,"all","unknown"));
+        var dir=Path.Combine(Path.GetTempPath(),"node-export-invalid-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"synthetic.txt");await File.WriteAllTextAsync(path,"fixture----MockOnly\ninvalid line");using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",path,true);var job=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=1,ValidateRowFormat=false}).Id);var export=lab.StartExport("self",job.Id,"all","accountPassword");var end=DateTime.UtcNow.AddSeconds(10);while(export.State=="Running"){True(DateTime.UtcNow<end,"invalid export bounded");await Task.Delay(10);export=lab.GetExport("self",export.Id);}Equal("Failed",export.State,"invalid row not fabricated/skipped");True(export.Error.Contains("第2行"),"safe line-number cause, not credentials");Throws<InvalidOperationException>(()=>lab.ExportDownloadPath("self",export.Id));Throws<ArgumentException>(()=>lab.StartExport("self",job.Id,"all","unknown"));
     }),
     ("Running task pauses admission, drains claimed work, resumes and terminates without source loss", async () =>
     {
-        var dir=Path.Combine(Path.GetTempPath(),"node-pause-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"external.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Repeat("fixture----MockOnly",100)));var before=await File.ReadAllBytesAsync(path);using var lab=new DataFileWorkspace(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",path,true);var task=lab.StartSimulation("self",ready.Id,new(){Concurrency=2,DelayMs=60,ValidateRowFormat=false});await Task.Delay(150);True(lab.Pause("self",task.Id,true).Paused,"pause acknowledged");await Task.Delay(850);var paused=lab.Get("self",task.Id);True(paused.Paused,"pause remains active while already claimed work drains");Throws<InvalidOperationException>(()=>lab.DeleteHistory("self",task.Id));True(!lab.Pause("self",task.Id,false).Paused,"resume acknowledged");await Task.Delay(650);True(lab.Get("self",task.Id).RowsCommitted>=paused.RowsCommitted,"resume never loses drained results");lab.Pause("self",task.Id,true);lab.Cancel("self",task.Id);var ended=await WaitFile(lab,"self",task.Id);Equal("Cancelled",ended.State,"terminate while paused completes");True(!ended.Paused,"terminal no longer paused");Throws<InvalidOperationException>(()=>lab.Pause("self",task.Id,false));var folder=Path.Combine(dir,"data",ended.ResultDirectory);lab.DeleteHistory("self",task.Id);True(!Directory.Exists(folder),"history folder removed");True(!lab.History("self",resultsOnly:true).Items.Any(x=>x.Id==task.Id),"history catalogue removed");var after=await File.ReadAllBytesAsync(path);True(before.SequenceEqual(after),"source exact after deleting history");
+        var dir=Path.Combine(Path.GetTempPath(),"node-pause-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"external.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Repeat("fixture----MockOnly",100)));var before=await File.ReadAllBytesAsync(path);using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"));var ready=lab.StartLocal("self",path,true);var task=lab.StartSimulation("self",ready.Id,new(){Concurrency=2,DelayMs=60,ValidateRowFormat=false});await Task.Delay(150);True(lab.Pause("self",task.Id,true).Paused,"pause acknowledged");await Task.Delay(850);var paused=lab.Get("self",task.Id);True(paused.Paused,"pause remains active while already claimed work drains");Throws<InvalidOperationException>(()=>lab.DeleteHistory("self",task.Id));True(!lab.Pause("self",task.Id,false).Paused,"resume acknowledged");await Task.Delay(650);True(lab.Get("self",task.Id).RowsCommitted>=paused.RowsCommitted,"resume never loses drained results");lab.Pause("self",task.Id,true);lab.Cancel("self",task.Id);var ended=await WaitFile(lab,"self",task.Id);Equal("Cancelled",ended.State,"terminate while paused completes");True(!ended.Paused,"terminal no longer paused");Throws<InvalidOperationException>(()=>lab.Pause("self",task.Id,false));var folder=Path.Combine(dir,"data",ended.ResultDirectory);lab.DeleteHistory("self",task.Id);True(!Directory.Exists(folder),"history folder removed");True(!lab.History("self",resultsOnly:true).Items.Any(x=>x.Id==task.Id),"history catalogue removed");var after=await File.ReadAllBytesAsync(path);True(before.SequenceEqual(after),"source exact after deleting history");
     }),
     ("Confirmed data cleanup empties cache/history, rejects active work, preserves source", async () =>
     {
-        var dir=Path.Combine(Path.GetTempPath(),"node-clear-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"external.txt");await File.WriteAllTextAsync(path,"fixture----MockOnly\n");var original=await File.ReadAllBytesAsync(path);var store=Path.Combine(dir,"data");using var lab=new DataFileWorkspace(store);
+        var dir=Path.Combine(Path.GetTempPath(),"node-clear-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"external.txt");await File.WriteAllTextAsync(path,"fixture----MockOnly\n");var original=await File.ReadAllBytesAsync(path);var store=Path.Combine(dir,"data");using var lab=OfflineWorkspace.Create(store);
         var ready=lab.StartLocal("self",path,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,DelayMs=2000,ValidateRowFormat=false});
         Throws<InvalidOperationException>(()=>lab.ClearData());True(lab.History("self").Total>=2,"busy clear leaves history");lab.Cancel("self",job.Id);await WaitFile(lab,"self",job.Id);
         Throws<InvalidOperationException>(()=>lab.StartSimulation("self",job.Id,new(){Concurrency=1,DelayMs=1}));True(lab.Get("self",job.Id).ResultDirectory.StartsWith("tasks"),"task time folder metadata");
-        lab.CreateUpload("self",new(){Name="partial.txt",Size=100});lab.ClearData();True(!Directory.EnumerateFileSystemEntries(Path.Combine(store,"tasks")).Any(),"time folders cleared");Equal(0L,lab.History("self").Total,"history empty");True(lab.Current("self") is null,"no stale current pointer");True(!Directory.EnumerateFileSystemEntries(Path.Combine(store,"file-cache")).Any(),"cache empty");var after=await File.ReadAllBytesAsync(path);True(original.SequenceEqual(after),"external source exact");using var reopened=new DataFileWorkspace(store);Equal(0L,reopened.History("self").Total,"restart no cache reimport");var next=reopened.StartLocal("self",path,true);Equal("Ready",next.State,"workspace remains usable");
+        lab.CreateUpload("self",new(){Name="partial.txt",Size=100});lab.ClearData();True(!Directory.EnumerateFileSystemEntries(Path.Combine(store,"tasks")).Any(),"time folders cleared");Equal(0L,lab.History("self").Total,"history empty");True(lab.Current("self") is null,"no stale current pointer");True(!Directory.EnumerateFileSystemEntries(Path.Combine(store,"file-cache")).Any(),"cache empty");var after=await File.ReadAllBytesAsync(path);True(original.SequenceEqual(after),"external source exact");using var reopened=OfflineWorkspace.Create(store);Equal(0L,reopened.History("self").Total,"restart no cache reimport");var next=reopened.StartLocal("self",path,true);Equal("Ready",next.State,"workspace remains usable");
     }),
     ("Synthetic account outcomes never invent network timeouts", () => RunSync(() =>
     {
@@ -108,24 +109,24 @@ var tests = new List<(string Name, Func<Task> Run)>
     }),
     ("SQLite auto history and opt-in indexed debug trace retain retry causes", async () =>
     {
-        var dir=Path.Combine(Path.GetTempPath(),"node-history-debug-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var input=Path.Combine(dir,"synthetic.txt");await File.WriteAllTextAsync(input,"sim1----MockOnly\nsim2----MockOnly\nsim3----MockOnly\nsim4----MockOnly");var store=Path.Combine(dir,"store");using var lab=new DataFileWorkspace(store);
+        var dir=Path.Combine(Path.GetTempPath(),"node-history-debug-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var input=Path.Combine(dir,"synthetic.txt");await File.WriteAllTextAsync(input,"sim1----MockOnly\nsim2----MockOnly\nsim3----MockOnly\nsim4----MockOnly");var store=Path.Combine(dir,"store");using var lab=OfflineWorkspace.Create(store);
         True(File.Exists(lab.HistoryDatabasePath),"db auto-created");True(File.ReadAllBytes(lab.HistoryDatabasePath).AsSpan(0,16).SequenceEqual(Encoding.ASCII.GetBytes("SQLite format 3\0")),"realSQLite header");var ready=lab.StartLocal("self",input,true);
         var simple=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=2,DelayMs=1,ValidateRowFormat=false}).Id);Equal(0L,simple.DebugAttemptsWritten,"normal mode no attempt log");Equal(0L,lab.DebugTrace("self",simple.Id).Total,"no hidden debug records");True(!Directory.EnumerateFiles(store,"attempts.jsonl",SearchOption.AllDirectories).Any(),"no debug file in normal mode");
         await using var socks=new MiniSocksServer();var closed=new TcpListener(IPAddress.Loopback,0);closed.Start();var port=((IPEndPoint)closed.LocalEndpoint).Port;closed.Stop();
         var debug=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){KeepPreparingDevices=false,Concurrency=2,UseProxyFlow=true,DebugMode=true,ProxyRetryCount=1,DelayMs=30,SuccessPercent=100,ValidateRowFormat=false},[new(){Address=$"127.0.0.1:{port}"},new(){Address=socks.Address}]).Id);
         Equal("Completed",debug.State,"debug task done");Equal(4L,debug.Counts["PasswordCorrect"],"setup retry changed to good entry");Equal(1,debug.ProxyPoolEvicted,"confirmed bad SOCKS entry must be deleted once");True(debug.ProxyEntryFailures>0&&debug.BusinessTimeouts==0&&debug.ProxyPoolCooling==0,"SOCKS setup failure is deleted, not cooled or counted as business timeout");var trace=lab.DebugTrace("self",debug.Id,0,100);True(trace.Items.Any(x=>x.LineNumber==0&&x.WillRetry&&x.Stage is "TCPConnect" or "SOCKS5Handshake"),"failed setup proxy and retry decision retained");True(trace.Items.Any(x=>x.Stage=="MockResult"),"mock final stage retained");Equal(debug.DebugAttemptsWritten,trace.Total,"published log prefix");Equal(2,lab.DebugTrace("self",debug.Id,2,2).Items.Count,"indexed late log page");True(lab.Page("self",debug.Id,"all",1,100).Rows.All(x=>x.ProxyAddress==socks.Address),"all account rows keep the successfully bound worker proxy");
-        var history=lab.History("self");True(history.Items.Any(x=>x.Id==debug.Id&&x.DebugMode&&x.RowsCommitted==4),"task summary saved inSQLite");Equal(0L,lab.History("other").Total,"history owner isolation");var order=history.Items.Select(x=>x.Id).ToArray();using var reopened=new DataFileWorkspace(store);True(reopened.History("self").Items.Select(x=>x.Id).SequenceEqual(order),"legacy import does not reorder existingSQLite history");Equal(4L,reopened.SelectHistory("self",debug.Id).RowsCommitted,"history reopened, no rerun");Equal(trace.Total,reopened.DebugTrace("self",debug.Id).Total,"debug index reopened");
+        var history=lab.History("self");True(history.Items.Any(x=>x.Id==debug.Id&&x.DebugMode&&x.RowsCommitted==4),"task summary saved inSQLite");Equal(0L,lab.History("other").Total,"history owner isolation");var order=history.Items.Select(x=>x.Id).ToArray();using var reopened=OfflineWorkspace.Create(store);True(reopened.History("self").Items.Select(x=>x.Id).SequenceEqual(order),"legacy import does not reorder existingSQLite history");Equal(4L,reopened.SelectHistory("self",debug.Id).RowsCommitted,"history reopened, no rerun");Equal(trace.Total,reopened.DebugTrace("self",debug.Id).Total,"debug index reopened");
         Console.WriteLine($"  SQLITE_DEBUG_FIXTURE db=SQLite3 rows=4 debugOff=0 debugOn={trace.Total} evicted=1 deletedBadEntry=true changedEntry=true");
     }),
     ("num200 deficit refill is single-flight while the first small response already works", async () =>
     {
-        var dir=Path.Combine(Path.GetTempPath(),"node-refill-stop-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"synthetic.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Repeat("sim----MockOnly",20)));using var lab=new DataFileWorkspace(Path.Combine(dir,"store"));var ready=lab.StartLocal("self",path,true);await using var socks=new MiniSocksServer();var calls=0;var running=0;var peak=0;var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dir=Path.Combine(Path.GetTempPath(),"node-refill-stop-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"synthetic.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Repeat("sim----MockOnly",20)));using var lab=OfflineWorkspace.Create(Path.Combine(dir,"store"));var ready=lab.StartLocal("self",path,true);await using var socks=new MiniSocksServer();var calls=0;var running=0;var peak=0;var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task<IReadOnlyList<ProxyPoolNode>> Refill(int requested,CancellationToken token){Equal(199,requested,"first partial1 requests the exact199-entry deficit");Interlocked.Increment(ref calls);var active=Interlocked.Increment(ref running);peak=Math.Max(peak,active);entered.TrySetResult();try{await Task.Delay(10000,token);return [new(){Address=socks.Address}];}finally{Interlocked.Decrement(ref running);}}
         var timer=Stopwatch.StartNew();var view=lab.StartSimulation("self",ready.Id,new(){Concurrency=2,UseProxyFlow=true,ProxyTtlSeconds=60,DelayMs=400,ValidateRowFormat=false},[new(){Address=socks.Address}],Refill);Equal(200,view.ProxyPoolTarget,"provider request target");Equal(1,view.ProxyPoolAvailable,"first partial response starts immediately");await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));True(timer.ElapsedMilliseconds>=950,"deficit supplement no earlier than1s");await Task.Delay(1100);Equal(1,calls,"no second request while first awaits");lab.Cancel("self",view.Id);var final=await WaitFile(lab,"self",view.Id);Equal("Cancelled",final.State,"stop finishes");Equal(0,running,"no orphan refill");Equal(1,peak,"single-flight provider");
     }),
     ("Expired first batch is replaced while in-flight mock jobs finish", async () =>
     {
-        var dir=Path.Combine(Path.GetTempPath(),"node-refill-ttl-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"synthetic.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Repeat("sim----MockOnly",12)));using var lab=new DataFileWorkspace(Path.Combine(dir,"store"));var ready=lab.StartLocal("self",path,true);await using var socks=new MiniSocksServer();var calls=0;
+        var dir=Path.Combine(Path.GetTempPath(),"node-refill-ttl-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"synthetic.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Repeat("sim----MockOnly",12)));using var lab=OfflineWorkspace.Create(Path.Combine(dir,"store"));var ready=lab.StartLocal("self",path,true);await using var socks=new MiniSocksServer();var calls=0;
         async Task<IReadOnlyList<ProxyPoolNode>> Refill(int _,CancellationToken token){Interlocked.Increment(ref calls);await Task.Delay(30,token);return [new(){Address=socks.Address}];}
         var final=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=2,UseProxyFlow=true,ProxyTtlSeconds=1,DelayMs=250,SuccessPercent=100,ValidateRowFormat=false},[new(){Address=socks.Address}],Refill).Id);Equal("Completed",final.State,"no stale-assignment hang");Equal(12L,final.Counts["PasswordCorrect"],"all simulated rows finish");True(calls>=1&&final.ProxyPoolRefills>=2&&final.ProxyPoolExpired>=1,"actual expiry and replacement");Equal(0L,final.Counts["Timeout"],"in-flight leases not forcibly aborted onTTL");
     }),
@@ -149,7 +150,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     ("Real SOCKS5 shared slots and persisted row entry mapping agree", async () =>
     {
         var dir=Path.Combine(Path.GetTempPath(),"node-shared-pool-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"synthetic.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Range(1,16).Select(i=>$"sim{i}----MockOnly")));
-        var store=Path.Combine(dir,"store");using var lab=new DataFileWorkspace(store);var ready=lab.StartLocal("self",path,true);using var stop=new CancellationTokenSource();var arrived=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var counts=new int[4];var total=0;var extra=0;
+        var store=Path.Combine(dir,"store");using var lab=OfflineWorkspace.Create(store);var ready=lab.StartLocal("self",path,true);using var stop=new CancellationTokenSource();var arrived=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var counts=new int[4];var total=0;var extra=0;
         var listeners=new List<TcpListener>();var acceptors=new List<Task>();var handlers=new ConcurrentBag<Task>();var nodes=new List<ProxyPoolNode>();
         for(var i=0;i<4;i++)
         {
@@ -161,7 +162,7 @@ var tests = new List<(string Name, Func<Task> Run)>
             var final=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=16,UseProxyFlow=true,DelayMs=150,ValidateRowFormat=false},nodes).Id);
             Equal("Completed",final.State,"all jobs done");Equal(16L,final.ProxyHandshakeSucceeded,"16 real greetings");True(counts.All(n=>n==4),"4 simultaneous jobs per first-batch entry");Equal(16,final.PeakInFlight,"slots not capped to4 entries");Equal(4,final.ProxySlotsPerNodeMin,"published floor");Equal(4,final.ProxySlotsPerNodeMax,"published ceil");Equal(0,extra,"greeting only, no CONNECT");
             var page=lab.Page("self",final.Id,"all",1,100);foreach(var node in nodes)Equal(4,page.Rows.Count(x=>x.ProxyAddress==node.Address),"disk rows retain actual worker entry");
-            using var reopened=new DataFileWorkspace(store);True(reopened.Page("self",final.Id,"all",1,100).Rows.Select(x=>x.ProxyAddress).SequenceEqual(page.Rows.Select(x=>x.ProxyAddress)),"mapping survives reopen");
+            using var reopened=OfflineWorkspace.Create(store);True(reopened.Page("self",final.Id,"all",1,100).Rows.Select(x=>x.ProxyAddress).SequenceEqual(page.Rows.Select(x=>x.ProxyAddress)),"mapping survives reopen");
             Console.WriteLine("  SHARED_SOCKS_FIXTURE entries=4 slots=16 observedPerEntry=4 recordBytes=32 CONNECT=0");
         }
         finally{stop.Cancel();foreach(var listener in listeners)listener.Stop();await Task.WhenAll(acceptors);try{await Task.WhenAll(handlers);}catch(OperationCanceledException){}}
@@ -170,7 +171,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     {
         var directory = Path.Combine(Path.GetTempPath(), "node-mock-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "synthetic.txt"); var bytes = Encoding.UTF8.GetBytes(string.Join('\n', Enumerable.Range(1, 6000).Select(i => $"sim{i:D10}----MockOnly{i:D10}")));
-        await File.WriteAllBytesAsync(path, bytes); using var lab = new DataFileWorkspace(Path.Combine(directory, "store"));
+        await File.WriteAllBytesAsync(path, bytes); using var lab = OfflineWorkspace.Create(Path.Combine(directory, "store"));
         var parsed = await WaitFile(lab, "self", lab.StartLocal("self", path).Id);
         var mock = await WaitFile(lab, "self", lab.StartSimulation("self", parsed.Id, new() { Concurrency = 2000, DelayMs = 30 }).Id);
         Equal("Completed", mock.State, "mock completion"); Equal(6000L, mock.RowsCommitted, "no lost or duplicated physical rows");
@@ -192,7 +193,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     {
         var directory = Path.Combine(Path.GetTempPath(), "node-mock-edge-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "input.txt"); await File.WriteAllTextAsync(path, "a----b\r\nno-separator\n----missing\r\nmissing----\n\nlast----value");
-        using var lab = new DataFileWorkspace(Path.Combine(directory, "store")); var parsed = await WaitFile(lab, "self", lab.StartLocal("self", path).Id);
+        using var lab = OfflineWorkspace.Create(Path.Combine(directory, "store")); var parsed = await WaitFile(lab, "self", lab.StartLocal("self", path).Id);
         Throws<ArgumentException>(() => lab.StartSimulation("self", parsed.Id, new() { Concurrency=0 }));
         var result = await WaitFile(lab, "self", lab.StartSimulation("self", parsed.Id, new() { Concurrency=2, DelayMs=1, SuccessPercent=100 }).Id);
         Equal(2L,result.Counts["PasswordCorrect"],"format-correct rows");Equal(3L,result.Counts["Other"],"only malformed non-empty rows enter Other");Equal(1L,result.Counts["Skipped"],"empty row is auto-skipped");
@@ -219,13 +220,13 @@ var tests = new List<(string Name, Func<Task> Run)>
     })),
     ("Recognized header encoding and delimiter accompany ready file", async () =>
     {
-        var dir=Path.Combine(Path.GetTempPath(),"node-recognize-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"input.txt");using var lab=new DataFileWorkspace(Path.Combine(dir,"store"));
+        var dir=Path.Combine(Path.GetTempPath(),"node-recognize-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"input.txt");using var lab=OfflineWorkspace.Create(Path.Combine(dir,"store"));
         await File.WriteAllBytesAsync(path,new byte[]{239,187,191}.Concat(Encoding.UTF8.GetBytes("sim----MockOnly\n")).ToArray());var bom=lab.StartLocal("bom",path,true);Equal("UTF-8 BOM",bom.HeaderEncoding,"BOM tag");Equal("账号----密码",bom.DetectedRecordFormat,"four hyphens");Equal(0L,bom.RowsCommitted,"recognition is not validation");
         await File.WriteAllTextAsync(path,"sim---MockOnly\n");var plain=lab.StartLocal("plain",path,true);Equal("UTF-8",plain.HeaderEncoding,"plain tag");Equal("账号---密码",plain.DetectedRecordFormat,"three-compatible tag");True(plain.PreflightBytes<=65536&&plain.PreflightRows==1,"bounded header only");
     }),
     ("Live simulator publishes one-second samples independently of disk commit", async () =>
     {
-        var dir=Path.Combine(Path.GetTempPath(),"node-speed-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"input.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Repeat("sim----MockOnly",2500)));using var lab=new DataFileWorkspace(Path.Combine(dir,"store"));var ready=lab.StartLocal("self",path,true);
+        var dir=Path.Combine(Path.GetTempPath(),"node-speed-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"input.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Repeat("sim----MockOnly",2500)));using var lab=OfflineWorkspace.Create(Path.Combine(dir,"store"));var ready=lab.StartLocal("self",path,true);
         var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=20,DelayMs=30,ValidateRowFormat=false});DataFileView? previous=null;var windows=new HashSet<long>();var deadline=DateTime.UtcNow.AddSeconds(30);
         while(job.State=="Running")
         {
@@ -242,7 +243,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     ("Read total and classified completion are separate bounded live counters", async () =>
     {
         var dir=Path.Combine(Path.GetTempPath(),"node-progress-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"input.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Repeat("sim----MockOnly",600)));
-        using var lab=new DataFileWorkspace(Path.Combine(dir,"store"));var ready=lab.StartLocal("self",path,true);Equal(0L,ready.RowsRead??-1,"selection does not preload rows");Equal(0L,ready.TotalRows,"total is unknown before start");Equal(0L,ready.RowsCommitted,"registration is not validation completion");
+        using var lab=OfflineWorkspace.Create(Path.Combine(dir,"store"));var ready=lab.StartLocal("self",path,true);Equal(0L,ready.RowsRead??-1,"selection does not preload rows");Equal(0L,ready.TotalRows,"total is unknown before start");Equal(0L,ready.RowsCommitted,"registration is not validation completion");
         var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=20,DelayMs=80,ValidateRowFormat=false});var fullyLoadedBeforeCompletion=false;var previousRead=0L;var deadline=DateTime.UtcNow.AddSeconds(15);
         while(job.State=="Running")
         {
@@ -261,7 +262,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     ("Streaming format checker matches readiness checker beyond sample", async () =>
     {
         var dir=Path.Combine(Path.GetTempPath(),"node-format-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);var path=Path.Combine(dir,"input.txt");
-        await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Repeat("sim----MockOnly",100).Concat(new[]{"   ----MockOnly","sim----   ","sim-----"})));using var lab=new DataFileWorkspace(Path.Combine(dir,"store"));
+        await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Repeat("sim----MockOnly",100).Concat(new[]{"   ----MockOnly","sim----   ","sim-----"})));using var lab=OfflineWorkspace.Create(Path.Combine(dir,"store"));
         var ready=lab.StartLocal("self",path,true);Equal(1,ready.PreflightRows,"bounded header check only");var final=await WaitFile(lab,"self",lab.StartSimulation("self",ready.Id,new(){Concurrency=32,DelayMs=1}).Id);
         var rows=lab.Page("self",final.Id,"all",2,100).Rows;Equal(3,rows.Count,"tail rows");True(rows.Take(2).All(x=>x.Status=="Other"&&x.Detail.Contains("格式错误")),"malformed tail never simulated as valid");True(!rows[2].Detail.Contains("格式错误"),"hyphen password parse preserved");
         await File.WriteAllTextAsync(path,"sim----MockOnly\n   ----value");Equal("Ready",lab.StartLocal("other",path,true).State,"does not prevalidate every row");
@@ -271,19 +272,19 @@ var tests = new List<(string Name, Func<Task> Run)>
         var directory=Path.Combine(Path.GetTempPath(),"node-preflight-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);
         var path=Path.Combine(directory,"input.txt");var line="sim----"+new string('x',1016)+"\n";var bytes=Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat(line,4096)));await File.WriteAllBytesAsync(path,bytes);
         var store=Path.Combine(directory,"store");string id;
-        using(var lab=new DataFileWorkspace(store))
+        using(var lab=OfflineWorkspace.Create(store))
         {
             var ready=lab.StartLocal("self",path,prepareOnly:true);id=ready.Id;Equal("Ready",ready.State,"file is registered without loading rows");Equal("PreflightOnly_NoBusinessValidation",ready.Mode,"registration mode");
             Equal(0L,ready.PreflightBytes,"no data shard is preloaded");Equal(1,ready.PreflightRows,"only first readable account is format checked");Equal(0L,ready.RowsRead??0,"row reader has not started");Equal(0L,ready.TotalRows,"total remains unknown before start");Equal(0L,ready.RowsCommitted,"registration is not validation");Equal("",ready.Sha256,"registration does not claim result checksum");True(!ready.ValidationStarted&&!lab.IsBusy,"idle until explicit Start");await Task.Delay(100);var unchanged=lab.Get("self",id);Equal(0L,unchanged.RowsRead??0,"no background reader after selection");Equal(0L,unchanged.TotalRows,"no background count after selection");Equal(0L,lab.Page("self",id,"all",1,100).Total,"no fabricated result rows");
         }
-        using(var lab=new DataFileWorkspace(store))
+        using(var lab=OfflineWorkspace.Create(store))
         {
             var reopened=lab.Get("self",id);Equal("Ready",reopened.State,"registered manifest reopens");Equal(0L,reopened.RowsRead??0,"reopen does not start preload");var started=lab.StartSimulation("self",id,new(){Concurrency=2000,DelayMs=1});True(started.ValidationStarted,"click starts the reader");
             var final=await WaitFile(lab,"self",started.Id);Equal("Completed",final.State,"stream completion");Equal(4096L,final.TotalRows,"exact count at EOF");Equal(4096L,final.Counts.Values.Sum(),"all rows categorized");
             using var output=new MemoryStream();await lab.ExportAsync("self",final.Id,"all",output,CancellationToken.None);True(output.ToArray().SequenceEqual(bytes),"streamed results preserve full source bytes");
         }
         var largePath=Path.Combine(directory,"large.txt");const int largeRows=300_005;await File.WriteAllTextAsync(largePath,string.Concat(Enumerable.Repeat("sim----MockOnly\n",largeRows)));
-        using(var lab=new DataFileWorkspace(Path.Combine(directory,"large-store")))
+        using(var lab=OfflineWorkspace.Create(Path.Combine(directory,"large-store")))
         {
             var ready=lab.StartLocal("large",largePath,true);Equal(0L,ready.RowsRead??0,"large file is not preloaded");Equal(0L,ready.TotalRows,"large total remains unknown");await Task.Delay(100);Equal(0L,lab.Get("large",ready.Id).RowsRead??0,"large file has no background reader");
             var running=lab.StartSimulation("large",ready.Id,new(){Concurrency=2000,DelayMs=1,ValidateRowFormat=false,ProxyRetryCount=3});
@@ -304,7 +305,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     })),
     ("Upload completes to bounded Ready; bad sample rejected without a task", async () =>
     {
-        var directory=Path.Combine(Path.GetTempPath(),"node-preflight-upload-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);using var lab=new DataFileWorkspace(directory);
+        var directory=Path.Combine(Path.GetTempPath(),"node-preflight-upload-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);using var lab=OfflineWorkspace.Create(directory);
         var bytes=Encoding.UTF8.GetBytes("sim1---MockOnly1\r\nsim2----MockOnly2");var u=lab.CreateUpload("self",new(){Name="upload.txt",Size=bytes.Length});await lab.AppendChunkAsync("self",u.Id,0,new MemoryStream(bytes),CancellationToken.None);
         var ready=lab.FinishUpload("self",u.Id,prepareOnly:true);Equal("Ready",ready.State,"no upload scan");Equal(1,ready.PreflightRows,"first example only");Equal(0L,ready.RowsCommitted,"not validation");
         var path=Path.Combine(directory,"bad.txt");await File.WriteAllTextAsync(path,"no separator");Throws<FormatException>(()=>lab.StartLocal("bad",path,prepareOnly:true));True(lab.Current("bad") is null&&!lab.IsBusy,"rejection publishes no ready job");
@@ -314,7 +315,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     {
         var directory = Path.Combine(Path.GetTempPath(), "node-file-fixture-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "data.txt"); var bytes = Encoding.UTF8.GetBytes("\uFEFF137.184.119.209:8546\r\n\r\n普通数据\nlast"); await File.WriteAllBytesAsync(path, bytes);
-        using var lab = new DataFileWorkspace(Path.Combine(directory, "store")); var started = lab.StartLocal("self", path); var final = await WaitFile(lab, "self", started.Id);
+        using var lab = OfflineWorkspace.Create(Path.Combine(directory, "store")); var started = lab.StartLocal("self", path); var final = await WaitFile(lab, "self", started.Id);
         Equal("Completed", final.State, "generic parse completes"); Equal(4L, final.RowsCommitted, "physical records incl empty"); Equal(3L, final.Counts["Parsed"], "IP-looking line is ordinary data"); Equal(1L, final.Counts["Empty"], "empty category");
         var page = lab.Page("self", started.Id, "all", 2, 2); Equal(2, page.Rows.Count, "server-side second page"); Equal(3L, page.Rows[0].LineNumber, "ordinal stable");
         using var output = new MemoryStream(); await lab.ExportAsync("self", started.Id, "all", output, CancellationToken.None); True(output.ToArray().SequenceEqual(bytes), "all export exact original bytes");
@@ -325,7 +326,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     }),
     ("Data file chunk upload resumes without duplicate appends", async () =>
     {
-        var directory = Path.Combine(Path.GetTempPath(), "node-upload-fixture-" + Guid.NewGuid().ToString("N")); using var lab = new DataFileWorkspace(directory);
+        var directory = Path.Combine(Path.GetTempPath(), "node-upload-fixture-" + Guid.NewGuid().ToString("N")); using var lab = OfflineWorkspace.Create(directory);
         var bytes = Encoding.UTF8.GetBytes("one\r\ntwo\nthree"); var upload = lab.CreateUpload("alice", new UploadFileRequest { Name = "sample.txt", Size = bytes.Length });
         using (var a = new MemoryStream(bytes[..5])) upload = await lab.AppendChunkAsync("alice", upload.Id, 0, a, CancellationToken.None);
         Equal(5L, lab.Upload("alice", upload.Id).Received, "resume offset persists");
@@ -339,7 +340,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     {
         var directory = Path.Combine(Path.GetTempPath(), "node-lines-fixture-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory); var path = Path.Combine(directory, "edges.txt");
         using (var f = File.Create(path)) { f.Write(Enumerable.Repeat((byte)'x', 1024 * 1024 - 1).ToArray()); f.Write(Encoding.ASCII.GetBytes("\r\n")); f.Write([255, 10]); f.Write(new byte[1024 * 1024 + 1]); f.WriteByte(10); f.Write(Encoding.ASCII.GetBytes("tail")); }
-        using var lab = new DataFileWorkspace(Path.Combine(directory, "store")); var job = lab.StartLocal("self", path); var final = await WaitFile(lab, "self", job.Id);
+        using var lab = OfflineWorkspace.Create(Path.Combine(directory, "store")); var job = lab.StartLocal("self", path); var final = await WaitFile(lab, "self", job.Id);
         Equal("Completed", final.State, "edge scan"); Equal(4L, final.RowsCommitted, "split CRLF is one delimiter"); Equal(2L, final.Counts["Parsed"], "first and tail ordinary data"); Equal(1L, final.Counts["InvalidUtf8"], "bad encoding"); Equal(1L, final.Counts["TooLong"], "bounded long line");
         using var output = new MemoryStream(); await lab.ExportAsync("self", job.Id, "all", output, CancellationToken.None); Equal(new FileInfo(path).Length, output.Length, "all edge bytes preserved");
     }),
@@ -347,7 +348,7 @@ var tests = new List<(string Name, Func<Task> Run)>
     {
         var directory = Path.Combine(Path.GetTempPath(), "node-export-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory);
         var path = Path.Combine(directory,"synthetic.txt");var bytes=Encoding.UTF8.GetBytes("a---p\r\nb----q\nc---r");await File.WriteAllBytesAsync(path,bytes);
-        using var lab=new DataFileWorkspace(Path.Combine(directory,"store"));var parsed=await WaitFile(lab,"self",lab.StartLocal("self",path).Id);
+        using var lab=OfflineWorkspace.Create(Path.Combine(directory,"store"));var parsed=await WaitFile(lab,"self",lab.StartLocal("self",path).Id);
         var mock=await WaitFile(lab,"self",lab.StartSimulation("self",parsed.Id,new(){Concurrency=3,MinDelayMs=2,MaxDelayMs=6,SuccessPercent=100}).Id);
         Equal(3L,mock.Counts["PasswordCorrect"],"three and four separator compatibility");True(mock.ScheduledDelayMinMs>=2&&mock.ScheduledDelayMaxMs<=6,"actual scheduled random bounds");
         Throws<ArgumentException>(()=>lab.StartSimulation("self",mock.Id,new(){MinDelayMs=6000,MaxDelayMs=2000}));
@@ -356,13 +357,13 @@ var tests = new List<(string Name, Func<Task> Run)>
         Equal("Completed",export.State,"export final publication");Equal(100d,export.Percent,"export progress completion");Equal(3L,export.RowsWritten,"all category rows across pages");
         True(File.ReadAllBytes(lab.ExportDownloadPath("self",export.Id)).SequenceEqual(bytes),"background export preserves exact bytes");
         Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant(),export.Sha256,"export hash committed");
-        using var reopened=new DataFileWorkspace(Path.Combine(directory,"store"));Equal("Completed",reopened.GetExport("self",export.Id).State,"export manifest survives process recreation");
+        using var reopened=OfflineWorkspace.Create(Path.Combine(directory,"store"));Equal("Completed",reopened.GetExport("self",export.Id).State,"export manifest survives process recreation");
     }),
     ("SOCKS5 worker binds one checked route before device and accounts, never CONNECT or Google", async () =>
     {
         var directory=Path.Combine(Path.GetTempPath(),"node-socks-mock-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);
         var path=Path.Combine(directory,"synthetic.txt");await File.WriteAllTextAsync(path,string.Join('\n',Enumerable.Range(1,128).Select(i=>$"sim{i}---MockOnly")));
-        using var lab=new DataFileWorkspace(Path.Combine(directory,"store"));var parsed=await WaitFile(lab,"self",lab.StartLocal("self",path).Id);
+        using var lab=OfflineWorkspace.Create(Path.Combine(directory,"store"));var parsed=await WaitFile(lab,"self",lab.StartLocal("self",path).Id);
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start(4096);var port=((IPEndPoint)listener.LocalEndpoint).Port;
         using var stop=new CancellationTokenSource();var handlers=new ConcurrentBag<Task>();var greetings=0;var extraBytes=0;
         var accept=Task.Run(async()=>{try{while(!stop.IsCancellationRequested){var client=await listener.AcceptTcpClientAsync(stop.Token);handlers.Add(Task.Run(async()=>{using(client){var stream=client.GetStream();var hello=new byte[3];await stream.ReadExactlyAsync(hello,stop.Token);if(!hello.SequenceEqual(new byte[]{5,1,0}))Interlocked.Increment(ref extraBytes);Interlocked.Increment(ref greetings);await stream.WriteAsync(new byte[]{5,0},stop.Token);var b=new byte[1];if(await stream.ReadAsync(b,stop.Token)>0)Interlocked.Increment(ref extraBytes);}}));}}catch(OperationCanceledException){}});

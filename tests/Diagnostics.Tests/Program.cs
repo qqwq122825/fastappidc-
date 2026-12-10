@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
@@ -13,7 +14,7 @@ using Node.Host;
 var root=Path.GetFullPath(args.Length>0?args[0]:Path.Combine(AppContext.BaseDirectory,"../../../../.."));var dir=Path.Combine(Path.GetTempPath(),"stall-probe-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
 var input=Path.Combine(dir,"private-name@example.test.txt");await File.WriteAllLinesAsync(input,Enumerable.Range(1,4).Select(i=>$"secret-account-{i}----secret-password"));
 var rowGate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-using var lab=new DataFileWorkspace(Path.Combine(dir,"data"),accountVerifier:new GatedVerifier(rowGate));
+using var lab=OfflineWorkspace.Create(Path.Combine(dir,"data"),accountVerifier:new GatedVerifier(rowGate));
 var ready=lab.StartLocal("self",input,true);var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=4,DelayMs=1,ValidateRowFormat=false,ProxyTimeoutSeconds=20,RowDeadlineSeconds=30});
 await Until(()=>lab.Get("self",job.Id).RowsFinished==3);await Task.Delay(150);
 var live=lab.Get("self",job.Id);Check(live.RowsCommitted==0&&live.RowsFinished==3,"controlled first-row stall must retain three finished rows");
@@ -105,7 +106,7 @@ static async Task<bool> SlowInventoryCheck()
 {
     var dir=Path.Combine(Path.GetTempPath(),"stall-inventory-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
     var path=Path.Combine(dir,"input.txt");File.WriteAllText(path,"fixture----password\n");
-    using var registrar=new SlowInventoryRegistrar();using var workspace=new DataFileWorkspace(Path.Combine(dir,"data"),registrar);
+    using var registrar=new SlowInventoryRegistrar();using var workspace=OfflineWorkspace.Create(Path.Combine(dir,"data"),registrar);
     var ready=workspace.StartLocal("self",path,true);
     var inventory=Task.Factory.StartNew(()=>workspace.DevicePoolState(),CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
     await registrar.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));

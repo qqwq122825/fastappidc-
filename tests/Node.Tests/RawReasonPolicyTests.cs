@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using Microsoft.Data.Sqlite;
 using Node.Contracts;
 using Node.Engine;
@@ -52,7 +53,7 @@ internal static class RawReasonPolicyTests
         public string Data{get;}public DataFileWorkspace Lab{get;}public Verifier Verify{get;}
         public Fixture(bool debug,bool other,bool live)
         {
-            this.debug=debug;Directory.CreateDirectory(root);Data=Path.Combine(root,"data");var input=Path.Combine(root,"rows.txt");File.WriteAllText(input,live?"first----MockOnly\nsecond----MockOnly":"first----MockOnly");Verify=new(other,live);Lab=new(Data,accountVerifier:Verify);ready=Lab.StartLocal("self",input,true);
+            this.debug=debug;Directory.CreateDirectory(root);Data=Path.Combine(root,"data");var input=Path.Combine(root,"rows.txt");File.WriteAllText(input,live?"first----MockOnly\nsecond----MockOnly":"first----MockOnly");Verify=new(other,live);Lab=OfflineWorkspace.Create(Data,accountVerifier:Verify);ready=Lab.StartLocal("self",input,true);
         }
         public string Start(bool deferred)=>Lab.StartSimulation("self",ready.Id,new(){DebugMode=debug,Concurrency=2,DelayMs=1,ValidateRowFormat=false,ProxyRetryCount=1,DeferredTimeoutLimit=deferred?5:0}).Id;
         public async Task<DataFileView> Done(string id)

@@ -1,3 +1,4 @@
+using OfflineFixtures;
 using System.Collections;
 using System.Diagnostics;
 using System.Reflection;
@@ -31,7 +32,7 @@ if(atomic is not null){
 }else checks["transient_retry"]="not-supported";
 // Offline simulator only: no proxy, no devices, no network and no real accounts.
 var input=Path.Combine(root,"anonymous.txt");File.WriteAllLines(input,Enumerable.Range(1,60).Select(i=>"fixture_"+i+"----inert"));
-using(var ws=new DataFileWorkspace(Path.Combine(root,"data"))){
+using(var ws=OfflineWorkspace.Create(Path.Combine(root,"data"))){
  var ready=ws.StartLocal("fixture",input,true);
  var job=ws.StartSimulation("fixture",ready.Id,new(){Concurrency=1,DelayMs=80,ValidateRowFormat=false,DeferredTimeoutLimit=0});
  var jobs=(IDictionary)typeof(DataFileWorkspace).GetField("jobs",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(ws)!;
@@ -51,7 +52,7 @@ using(var ws=new DataFileWorkspace(Path.Combine(root,"data"))){
  checks["remaining_unique_temps"]=Directory.GetFiles(folder,"job.json.*.tmp").Length;
 }
 if(atomic is not null){
- using var cadenceWs=new DataFileWorkspace(Path.Combine(root,"cadence"));var ready=cadenceWs.StartLocal("fixture",input,true);
+ using var cadenceWs=OfflineWorkspace.Create(Path.Combine(root,"cadence"));var ready=cadenceWs.StartLocal("fixture",input,true);
  var jobs=(IDictionary)typeof(DataFileWorkspace).GetField("jobs",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(cadenceWs)!;
  var job=jobs["fixture:"+ready.Id]!;var type=job.GetType();var version=type.GetField("CheckpointVersion")!;var last=type.GetField("LastCheckpointTimestamp")!;
  var queue=typeof(DataFileWorkspace).GetMethod("QueueSave",BindingFlags.Instance|BindingFlags.NonPublic)!;
