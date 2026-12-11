@@ -10,6 +10,8 @@ public sealed class ProviderSettings
     public string ProxyKind { get; set; } = "socks5";
     public int Concurrency { get; set; } = 3000;
     public bool LowIpMode { get; set; } = true;
+    /// <summary>低IP模式的IP池目标；0 表示默认 200，多IP模式下忽略。</summary>
+    public int LowIpPoolTarget { get; set; } = FileSimulationRequest.DefaultLowIpPoolTarget;
     public int RetryCount { get; set; } = 3;
     public int TimeoutSeconds { get; set; } = 15;
     public bool PublicHeadersThroughProxy { get; set; } = true;
@@ -40,6 +42,7 @@ public sealed class ProviderSettings
         if (DeviceCooldownSeconds is < 0 or > 3600) throw new InvalidOperationException("设备冷却超出范围。");
         if (StartRow < 0) throw new InvalidOperationException("起始行不能为负。");
         if (MaxBufferedRows != 0 && MaxBufferedRows is < 100000 or > 100000000) throw new InvalidOperationException("预读窗口超出范围。");
+        if (LowIpPoolTarget is < 0 or > 8192) throw new InvalidOperationException("低IP模式IP池目标超出范围（0..8192）。");
     }
 }
 

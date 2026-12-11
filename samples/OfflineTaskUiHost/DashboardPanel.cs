@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Node.Contracts.Ui;
 using Node.Real.Facade;
+using Node.Contracts;
 
 namespace OfflineTaskUiHost;
 
@@ -29,6 +30,7 @@ internal sealed class DashboardPanel : UserControl
     private readonly NumericUpDown startRow = Field(0, int.MaxValue, 0);
     private readonly NumericUpDown concurrency = Field(1, 8192, 3000);
     private readonly CheckBox lowIpMode = new() { Text = "低IP模式（默认开启）", AutoSize = true, Checked = true };
+    private readonly NumericUpDown lowIpPoolTarget = new() { Minimum = 1, Maximum = 8192, Value = FileSimulationRequest.DefaultLowIpPoolTarget, Width = 90, AccessibleName = "低IP模式IP池目标（默认200）" };
     private readonly NumericUpDown retryCount = Field(0, 5, 3);
     private readonly NumericUpDown timeoutSeconds = Field(1, 60, 15);
     private readonly CheckBox throughProxy = new() { Text = "公共头走代理", AutoSize = true, Checked = true };
@@ -132,7 +134,9 @@ internal sealed class DashboardPanel : UserControl
         AddRow(column, Caption("并发数"));
         AddRow(column, concurrency);
         AddRow(column, lowIpMode);
-        AddRow(column, Hint("入口握手失败直接摘除；设备注册/公共头连续失败3次才摘除。活跃线程不受影响；业务503只换IP不删除。低IP目标200，多IP目标=并发。"));
+        AddRow(column, Caption("IP池目标（低IP模式）"));
+        AddRow(column, lowIpPoolTarget);
+        AddRow(column, Hint("入口握手失败直接摘除；设备注册/公共头连续失败3次才摘除。活跃线程不受影响；业务503只换IP不删除。低IP目标取“IP池目标”输入框，多IP目标=并发。"));
         AddRow(column, Caption("账号请求重试（额外次数）"));
         AddRow(column, retryCount);
         AddRow(column, Caption("每阶段超时 / 秒"));
@@ -281,6 +285,7 @@ internal sealed class DashboardPanel : UserControl
         deviceUses.Value = Math.Clamp(s.DeviceMaxUses, deviceUses.Minimum, deviceUses.Maximum);
         deviceCooldown.Value = Math.Clamp(s.DeviceCooldownSeconds, deviceCooldown.Minimum, deviceCooldown.Maximum);
         lowIpMode.Checked = s.LowIpMode;
+        lowIpPoolTarget.Value = Math.Clamp(s.LowIpPoolTarget <= 0 ? FileSimulationRequest.DefaultLowIpPoolTarget : s.LowIpPoolTarget, 1, 8192);
         throughProxy.Checked = s.PublicHeadersThroughProxy;
         skipSuccess.Checked = s.SkipAfterAccountSuccess;
         debugMode.Checked = s.DebugMode;
@@ -299,6 +304,7 @@ internal sealed class DashboardPanel : UserControl
             DeviceCooldownSeconds = (int)deviceCooldown.Value,
             StartRow = (long)startRow.Value,
             LowIpMode = lowIpMode.Checked,
+            LowIpPoolTarget = lowIpMode.Checked ? (int)Math.Clamp(lowIpPoolTarget.Value, 1, 8192) : (int)concurrency.Value,
             PublicHeadersThroughProxy = throughProxy.Checked,
             SkipAfterAccountSuccess = skipSuccess.Checked,
             DebugMode = debugMode.Checked

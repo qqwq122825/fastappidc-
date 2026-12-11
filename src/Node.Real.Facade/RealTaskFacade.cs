@@ -377,6 +377,7 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         SkipAfterAccountSuccess = settings.SkipAfterAccountSuccess,
         DebugMode = settings.DebugMode,
         LowIpMode = settings.LowIpMode,
+        LowIpPoolTarget = settings.LowIpPoolTarget,
         ProxyTtlSeconds = 60,
         ProxyTimeoutSeconds = settings.TimeoutSeconds,
         ProxyRetryCount = settings.RetryCount,

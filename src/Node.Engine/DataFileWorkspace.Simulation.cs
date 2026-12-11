@@ -42,6 +42,7 @@ public sealed partial class DataFileWorkspace
         if (options.StartRow < 0 || options.Concurrency is < 1 or > 8192 || options.DelayMs is < 0 or > 60000 || options.MinDelayMs is < 1 or > 60000 || options.MaxDelayMs < options.MinDelayMs || options.MaxDelayMs > 60000 || options.SuccessPercent is < 0 or > 100)
             throw new ArgumentException("Mock concurrency 1..8192, delay 1..60000ms, success 0..100%.");
         if(options.MaxBufferedRows!=0&&options.MaxBufferedRows is <100000 or >100000000)throw new ArgumentException("Read-ahead limit must be 0 or 100000..100000000.");
+        if(options.LowIpPoolTarget is <0 or >8192)throw new ArgumentException("低IP模式IP池目标必须为0..8192；0表示默认200。");
         if(options.DeviceCooldownSeconds is <0 or >3600)throw new ArgumentException("设备冷却秒数必须为0..3600，0表示关闭。");
         if(options.DeviceMaxUses<1)throw new ArgumentException("设备使用次数必须为正整数。");
         if(options.PublicHeaderReuse<1)throw new ArgumentException("公共头使用次数必须为正整数。");
@@ -54,7 +55,9 @@ public sealed partial class DataFileWorkspace
         var source = Find(owner, sourceId);
         if(source.View.ValidationStarted)throw new InvalidOperationException("历史/已启动任务仅可查看和导出，不支持重新校验；请选择新的TXT输入。");
         VerifySource(source);
-        var proxyPoolTarget=options.LowIpMode?PreferredProxyPoolTarget:options.Concurrency;
+        // Low-IP mode pools a shared entry set; the target is configurable (default 200).
+        var lowIpTarget=options.LowIpPoolTarget>0?options.LowIpPoolTarget:PreferredProxyPoolTarget;
+        var proxyPoolTarget=options.LowIpMode?lowIpTarget:options.Concurrency;
         ProxyPoolNode[] selectedProxyNodes=options.UseProxyFlow?proxyNodes!.Take(proxyPoolTarget).ToArray():[];
         var plan = options.UseProxyFlow ? new ProxySlotPlan(options.Concurrency, selectedProxyNodes.Length) : null;
         if (source.View.State == "Running" || !scanGate.Wait(0)) throw new InvalidOperationException("A file task is running.");

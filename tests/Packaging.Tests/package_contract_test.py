@@ -25,7 +25,8 @@ class PackagingContract(unittest.TestCase):
         self.assertIn("'DataVerifier.exe'",self.ps)
         self.assertNotIn('NodeController.exe',self.ps)
     def test_versioned_deliverable(self):
-        self.assertIn("Directory.Build.props",self.ps)
+        self.assertIn("Content -LiteralPath $project",self.ps)
+        self.assertNotIn("Directory.Build.props",self.ps)
         self.assertIn("$deliverable = 'DataVerifier-' + $version + '.exe'",self.ps)
         self.assertIn("$destination = Join-Path $OutputDirectory $deliverable",self.ps)
         sums=self.ps[self.ps.index('SHA256SUMS.txt'):]

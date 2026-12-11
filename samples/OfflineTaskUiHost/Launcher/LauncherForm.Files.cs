@@ -15,10 +15,11 @@ internal sealed partial class LauncherForm
     private readonly ProgressBar fileOpenProgress=new(){Minimum=0,Maximum=1000,Value=0,Height=12,Visible=false,Style=ProgressBarStyle.Continuous};
     private Button fileSimulate => testButton;
     private readonly CheckBox mockProxyFlow = new() { Text = "连接代理（SOCKS5）", AutoSize = true, Checked = true };
-    private readonly Label proxyPoolInfo = new() { Text = "IP池状态：未启动（目标200；首次补满，之后可用入口低于100才补池）。", AutoSize = true, MaximumSize = new Size(285,0), ForeColor=Color.SlateGray };
+    private readonly Label proxyPoolInfo = new() { Text = "IP池状态：未启动（首次补满，之后可用入口低于目标一半才补池）。", AutoSize = true, MaximumSize = new Size(285,0), ForeColor=Color.SlateGray };
     private readonly NumericUpDown mockConcurrency = new() { Minimum = 1, Maximum = 8192, Value = 2000, Width = 120, AccessibleName = "并发数" };
     private readonly NumericUpDown startRow=new(){Minimum=0,Maximum=int.MaxValue,Value=0,Width=120,AccessibleName="从第几个开始（0=第1个）"};
     private readonly CheckBox lowIpMode=new(){Text="低IP模式（默认开启）",AutoSize=true,Checked=true};
+    private readonly NumericUpDown lowIpPoolTarget=new(){Minimum=1,Maximum=8192,Value=FileSimulationRequest.DefaultLowIpPoolTarget,Width=90,AccessibleName="低IP模式IP池目标（默认200）"};
     private readonly CheckBox publicHeadersThroughProxy=new(){Text="公共头走代理",AutoSize=true,Checked=true};
     private readonly NumericUpDown publicHeaderReuse=new(){Minimum=1,Maximum=1000000,Value=15,Width=120,AccessibleName="公共头使用次数"};
     private readonly NumericUpDown deviceMaxUses=new(){Minimum=1,Maximum=int.MaxValue,Value=100,Width=120,AccessibleName="设备次数"};
@@ -84,7 +85,10 @@ internal sealed partial class LauncherForm
         add(new Label { Text = "数据文件", AutoSize = true, ForeColor = Color.SlateGray }, 20);
         add(openDataFile, 7); add(dataDropZone, 6); add(dataFileInfo, 5);add(fileOpenProgress,4);
         add(new Label { Text = "从第几个开始（0=第1个）", AutoSize = true }, 10);add(startRow,5);add(new Label{Text="填100即从第100个账号开始。",AutoSize=true,MaximumSize=new Size(285,0),ForeColor=Color.SlateGray},3);
-        add(new Label { Text = "并发数", AutoSize = true }, 14); add(mockConcurrency, 5);add(lowIpMode,8);add(new Label{Text="入口握手失败直接摘除；设备注册/公共头连续失败3次才摘除，活跃线程不受影响；业务503只换IP不删除。低IP目标200，多IP目标=并发。",AutoSize=true,MaximumSize=new Size(278,0)},5);add(proxyPoolInfo,5);
+        add(new Label { Text = "并发数", AutoSize = true }, 14); add(mockConcurrency, 5);add(lowIpMode,8);
+        add(new Label { Text = "IP池目标", AutoSize = true }, 8); add(lowIpPoolTarget, 5);
+        poolTargetHint=new Label{Text=PoolTargetHintText(),AutoSize=true,MaximumSize=new Size(278,0)};
+        add(new Label{Text="入口握手失败直接摘除；设备注册/公共头连续失败3次才摘除，活跃线程不受影响；业务503只换IP不删除。",AutoSize=true,MaximumSize=new Size(278,0)},5);add(poolTargetHint,3);add(proxyPoolInfo,5);
         add(new Label { Text = "账号请求重试（额外次数）", AutoSize = true }, 8);add(retryCount,5);
         add(new Label { Text = "每阶段超时 / 秒", AutoSize = true }, 8);add(timeoutSeconds,5);
         add(publicHeadersThroughProxy,10);add(new Label{Text="公共头使用次数",AutoSize=true},5);add(publicHeaderReuse,5);add(new Label{Text="设备次数",AutoSize=true},10);add(deviceMaxUses,5);add(new Label{Text="设备冷却 / 秒（0关闭）",AutoSize=true},10);add(deviceCooldownSeconds,5);add(skipAfterAccountSuccess,10);add(debugMode,10);add(fileDetails,8);add(saveTaskConfiguration,8);
@@ -115,9 +119,10 @@ internal sealed partial class LauncherForm
             if (string.IsNullOrWhiteSpace(sourceUrl.Text)) { operationResult.Text = "请填写代理API；SOCKS5默认启用。"; return; }
             await SaveSettingsAsync(false);
             var requestedConcurrency=(int)mockConcurrency.Value;
-            operationResult.Text = lowIpMode.Checked?"正在提取目标200个IP；准备连续失败3次才摘除，业务503仅换IP…":$"正在提取目标{requestedConcurrency:N0}个IP；准备连续失败3次才摘除，业务503仅换IP…";
+            var requestedPoolTarget=PoolTargetValue();
+            operationResult.Text = lowIpMode.Checked?$"正在提取目标{requestedPoolTarget:N0}个IP；准备连续失败3次才摘除，业务503仅换IP…":$"正在提取目标{requestedConcurrency:N0}个IP；准备连续失败3次才摘除，业务503仅换IP…";
             currentDataFile = await ApiAsync<DataFileView>("/files/" + currentDataFile.Id + "/simulate", HttpMethod.Post,
-                new FileSimulationRequest { MaxBufferedRows=FileSimulationRequest.DefaultMaxBufferedRows,KeepPreparingDevices=true,StartRow=(long)startRow.Value,PublicHeadersThroughProxy=publicHeadersThroughProxy.Checked,PublicHeaderReuse=(int)publicHeaderReuse.Value,ProxyMaxUses=0,LowIpMode=lowIpMode.Checked,Concurrency = requestedConcurrency, UseProxyFlow = true, ValidateRowFormat=false,SkipAfterAccountSuccess=skipAfterAccountSuccess.Checked,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 },startStop.Token);
+                new FileSimulationRequest { MaxBufferedRows=FileSimulationRequest.DefaultMaxBufferedRows,KeepPreparingDevices=true,StartRow=(long)startRow.Value,PublicHeadersThroughProxy=publicHeadersThroughProxy.Checked,PublicHeaderReuse=(int)publicHeaderReuse.Value,ProxyMaxUses=0,LowIpMode=lowIpMode.Checked,LowIpPoolTarget=requestedPoolTarget,Concurrency = requestedConcurrency, UseProxyFlow = true, ValidateRowFormat=false,SkipAfterAccountSuccess=skipAfterAccountSuccess.Checked,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 },startStop.Token);
             if(currentDataFile is not null){operationResult.Text=FilePhaseText(currentDataFile)+(currentDataFile.Concurrency<requestedConcurrency?$" · 已按账号数将并发 {requestedConcurrency} 降为 {currentDataFile.Concurrency}":"");RunLog.Info("task","started",$"taskId={currentDataFile.Id} concurrency={currentDataFile.Concurrency}");}
             dataPage = 1; fileRowsStamp = ""; await PollDataFileAsync();
         }

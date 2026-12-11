@@ -14,7 +14,7 @@
 
 安装 .NET 10 SDK，双击 `一键打包.cmd`。入口调用 `scripts/Package-SingleProcess.ps1`，仅发布 `samples/OfflineTaskUiHost/OfflineTaskUiHost.csproj`，不走旧服务端 `Package-Server.ps1`，不构建整个解决方案。
 
-输出：`artifacts/dist/DataVerifier-<版本>.exe`（Windows x64、自包含、单文件，版本取自 `Directory.Build.props`）及 `SHA256SUMS.txt`。启动时桌面与业务服务在同一进程，不需要旁边放 SDK、运行时或业务 DLL；原生依赖由 .NET 单文件机制自动提取。
+输出：`artifacts/dist/DataVerifier-<版本>.exe`（Windows x64、自包含、单文件；版本取自 `samples/OfflineTaskUiHost/OfflineTaskUiHost.csproj` 的单进程版本线）及 `SHA256SUMS.txt`。启动时桌面与业务服务在同一进程，不需要旁边放 SDK、运行时或业务 DLL；原生依赖由 .NET 单文件机制自动提取。
 
 脚本先在临时目录发布，再运行不触碰真实业务接口的 `--local-ui-check`；全部成功后才替换现有 EXE，并清理临时目录。失败返回非零状态，现有交付 EXE 不因发布或测试失败而被替换。
 

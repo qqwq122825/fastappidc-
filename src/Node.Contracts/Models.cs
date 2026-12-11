@@ -159,6 +159,8 @@ public sealed record ProxyApiSettings
     public int DeviceCooldownSeconds {get;init;}
     public bool SkipAfterAccountSuccess {get;init;}
     public bool LowIpMode {get;init;}=true;
+    // Low-IP entry-pool target. 0 keeps the built-in 200.
+    public int LowIpPoolTarget {get;init;}=200;
     public bool DebugMode {get;init;}
     public string SourceUrl { get; init; } = "";
     public ProxyKind ProxyKind { get; init; } = ProxyKind.Socks5;

@@ -18,6 +18,45 @@ async Task<DataFileView> Finish(DataFileWorkspace lab, string id, int seconds = 
     return view;
 }
 
+await Test("low_ip_pool_target_is_configurable_and_defaults_to_200", async () =>
+{
+    // Only the pool target projection is asserted here: proxy flow needs real SOCKS5
+    // entries, and these fixtures are documentation addresses that never answer.
+    var nodes=Enumerable.Range(1,500).Select(i=>new ProxyPoolNode{Address=$"127.0.0.1:{i}",ProxyKind=ProxyKind.Socks5}).ToArray();
+    async Task<DataFileView> Start(string tag,int? target,bool lowIp,int concurrency)
+    {
+        var folder=NewFolder("perfport-pooltarget-"+tag);
+        var input=Path.Combine(folder,"synthetic.txt");
+        await File.WriteAllLinesAsync(input,Enumerable.Range(1,4).Select(i=>$"fixture{i}@example.invalid----synthetic-only"));
+        var lab=OfflineWorkspace.Create(Path.Combine(folder,"data"));
+        try
+        {
+            var source=lab.StartLocal("self",input,true);
+            var view=lab.StartSimulation("self",source.Id,new(){Concurrency=concurrency,DelayMs=1,UseProxyFlow=true,LowIpMode=lowIp,LowIpPoolTarget=target??0},nodes);
+            return view;
+        }
+        finally{await lab.DisposeAsync();Directory.Delete(folder,true);}
+    }
+    var custom=await Start("custom",400,true,4);
+    Check(custom.ProxyPoolTarget==400,"explicit low-IP pool target not honoured: "+custom.ProxyPoolTarget);
+    var fallback=await Start("default",null,true,4);
+    Check(fallback.ProxyPoolTarget==FileSimulationRequest.DefaultLowIpPoolTarget,"default pool target changed: "+fallback.ProxyPoolTarget);
+    var multi=await Start("multi",400,false,6);
+    Check(multi.ProxyPoolTarget==6,"multi-IP mode must target concurrency, got "+multi.ProxyPoolTarget);
+    using(var lab=OfflineWorkspace.Create(Path.Combine(NewFolder("perfport-pooltarget-bad"),"data")))
+    {
+        var folder=NewFolder("perfport-pooltarget-badfile");
+        var input=Path.Combine(folder,"synthetic.txt");
+        await File.WriteAllLinesAsync(input,Enumerable.Range(1,2).Select(i=>$"fixture{i}@example.invalid----synthetic-only"));
+        var source=lab.StartLocal("self",input,true);
+        var rejected=false;
+        try{lab.StartSimulation("self",source.Id,new(){Concurrency=2,UseProxyFlow=true,LowIpMode=true,LowIpPoolTarget=9000},nodes);}
+        catch(ArgumentException){rejected=true;}
+        Check(rejected,"out-of-range pool target was accepted");
+        Directory.Delete(folder,true);
+    }
+    Console.WriteLine("{\"pool_target_custom\":400,\"pool_target_default\":200,\"multi_ip_targets_concurrency\":true,\"range_enforced\":true}");
+});
 await Test("explicit_read_window_limits_without_changing_legacy_default", () => { ReadAheadWindowChecks.Run(); return Task.CompletedTask; });
 await Test("native_sqlite_all_columns_nulls_unicode_constraints_and_rollback_match_managed", () => { SqliteWriterParityChecks.Run(); return Task.CompletedTask; });
 await Test("encoding_probe_and_legacy_roundtrip_regression", () => { EncodingRegressionChecks.Run(); return Task.CompletedTask; });

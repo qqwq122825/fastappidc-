@@ -306,6 +306,7 @@ internal static class HostEndpoints
                 deviceCooldownSeconds = s.DeviceCooldownSeconds,
                 skipAfterAccountSuccess = s.SkipAfterAccountSuccess,
                 lowIpMode = s.LowIpMode,
+                lowIpPoolTarget = s.LowIpPoolTarget,
                 debugMode = s.DebugMode,
                 sourceUrl = s.SourceUrl,
                 proxyKind = 2,
@@ -373,6 +374,7 @@ internal static class HostEndpoints
             s.DeviceMaxUses = Int("deviceMaxUses", s.DeviceMaxUses);
             s.DeviceCooldownSeconds = Int("deviceCooldownSeconds", s.DeviceCooldownSeconds);
             s.LowIpMode = Bool("lowIpMode", s.LowIpMode);
+            s.LowIpPoolTarget = Int("lowIpPoolTarget", s.LowIpPoolTarget);
             s.PublicHeadersThroughProxy = Bool("publicHeadersThroughProxy", s.PublicHeadersThroughProxy);
             s.SkipAfterAccountSuccess = Bool("skipAfterAccountSuccess", s.SkipAfterAccountSuccess);
             s.DebugMode = Bool("debugMode", s.DebugMode);

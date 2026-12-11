@@ -252,9 +252,13 @@ public sealed record FileSimulationRequest
 {
     // Bounded read-ahead: live pre-read rows are capped instead of following free memory.
     public const int DefaultMaxBufferedRows = 524288;
+    // Low-IP mode keeps a shared entry pool; this is its target size (multi-IP mode uses concurrency).
+    public const int DefaultLowIpPoolTarget = 200;
     public bool KeepPreparingDevices {get;init;}=true;
     // 0 preserves the legacy adaptive policy. Positive values bound live read-ahead.
     public int MaxBufferedRows {get;init;}
+    // 0 keeps DefaultLowIpPoolTarget. Only used when LowIpMode is on.
+    public int LowIpPoolTarget {get;init;}
     // 0 means the first physical line; a positive value is one-based and inclusive.
     public long StartRow { get; init; }
     public bool PublicHeadersThroughProxy { get; init; }
