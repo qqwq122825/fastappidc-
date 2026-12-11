@@ -54,7 +54,11 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         this.dataRoot = Path.GetFullPath(dataRoot);
         Directory.CreateDirectory(this.dataRoot);
         // main 的真实 Apple 工作区：设备注册 + GSA 校验 + Anisette 公共头。
-        var apple = AppleVerificationSettings.FromEnvironment(this.dataRoot);
+        var configured = new ProviderSettingsStore(this.dataRoot).Load();
+        var apple = string.IsNullOrWhiteSpace(configured.AnisetteOrigins)
+            ? AppleVerificationSettings.FromEnvironment(this.dataRoot)
+            : AppleVerificationSettings.FromEnvironment(this.dataRoot,
+                new Dictionary<string,string?>{["NODE_ANISETTE_ORIGINS"]=configured.AnisetteOrigins});
         var anisette = new AppleAnisetteClient(apple);
         workspace = new DataFileWorkspace(this.dataRoot,
             new AppleDeviceRegistrar(anisette),

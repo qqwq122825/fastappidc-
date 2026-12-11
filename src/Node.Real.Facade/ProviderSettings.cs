@@ -15,6 +15,8 @@ public sealed class ProviderSettings
     public int RetryCount { get; set; } = 3;
     public int TimeoutSeconds { get; set; } = 15;
     public bool PublicHeadersThroughProxy { get; set; } = true;
+    /// <summary>公共头（anisette v3）服务地址，逗号分隔；空 = 内置公共列表。改完重启生效。</summary>
+    public string AnisetteOrigins { get; set; } = "";
     public int PublicHeaderReuse { get; set; } = 5;
     public int DeviceMaxUses { get; set; } = 29;
     public int DeviceCooldownSeconds { get; set; }
@@ -43,6 +45,10 @@ public sealed class ProviderSettings
         if (StartRow < 0) throw new InvalidOperationException("起始行不能为负。");
         if (MaxBufferedRows != 0 && MaxBufferedRows is < 100000 or > 100000000) throw new InvalidOperationException("预读窗口超出范围。");
         if (LowIpPoolTarget is < 0 or > 8192) throw new InvalidOperationException("低IP模式IP池目标超出范围（0..8192）。");
+        if (AnisetteOrigins.Length > 2048) throw new InvalidOperationException("公共头服务地址过长。");
+        foreach (var origin in AnisetteOrigins.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+                throw new InvalidOperationException("公共头服务地址必须是 http(s) URL：" + origin);
     }
 }
 

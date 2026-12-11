@@ -39,9 +39,13 @@ internal static class Program
     {
         ApplicationConfiguration.Initialize();
         Directory.CreateDirectory(dataRoot);
-        var facade = new RealTaskFacade(dataRoot);
         var settingsStore = new ProviderSettingsStore(dataRoot);
         MigrateLegacySettings(settingsStore);
+        // 公共头服务器（anisette）允许在设置里指定，启动时生效，避免依赖公共共享服务。
+        var startupSettings = settingsStore.Load();
+        if (!string.IsNullOrWhiteSpace(startupSettings.AnisetteOrigins))
+            Environment.SetEnvironmentVariable("NODE_ANISETTE_ORIGINS", startupSettings.AnisetteOrigins);
+        var facade = new RealTaskFacade(dataRoot);
         // 设置直接写文件：不再依赖本机服务是否已启动，关掉窗口也不会丢。
         LauncherForm.LoadTaskSettings = () => TaskView(settingsStore.Load());
         LauncherForm.SaveTaskSettings = posted =>
