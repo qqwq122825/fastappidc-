@@ -118,7 +118,8 @@ internal sealed partial class LauncherForm
     }
     private async Task StartDataSimulationAsync()
     {
-        if (viewingHistory || clearingData || fileInputFailed || fileStarting || registeringFile || fileExporting || currentDataFile is null || currentDataFile.State == "Running" || string.IsNullOrEmpty(baseUrl)) return;
+        using var startup = RunLog.BeginStartup();
+        if (viewingHistory || clearingData || fileInputFailed || fileStarting || registeringFile || fileExporting || currentDataFile is null || currentDataFile.State == "Running" || string.IsNullOrEmpty(baseUrl)) { startup.Blocked("precondition"); return; }
         using var startStop=new CancellationTokenSource();fileStartCancellation=startStop;
         fileStarting = true;RunLog.Info("task","start-click",$"fileId={currentDataFile.Id} startRow={(long)startRow.Value} concurrency={(int)mockConcurrency.Value}");UpdateButtons();
         try
@@ -128,25 +129,31 @@ internal sealed partial class LauncherForm
                 // 引擎明确拒绝"已启动任务重新校验"（历史任务只读）。要再跑一遍必须重新登记同一份 TXT。
                 if(viewingHistory||string.IsNullOrWhiteSpace(nativeSourcePath)||!File.Exists(nativeSourcePath))
                 {
+                    startup.Blocked("source-unavailable");
                     operationResult.Text="该文件已跑完或正在查看历史结果：请重新选择 TXT 后再开始。";
                     return;
                 }
+                startup.Step("reregister-input");
                 var reopened=await ApiAsync<LocalFileOpenView>("/local-file-open",HttpMethod.Post,new{path=nativeSourcePath});
-                if(reopened?.Result is not DataFileView fresh){operationResult.Text="无法重新登记该 TXT；请重新选择文件后再开始。";return;}
+                if(reopened?.Result is not DataFileView fresh){startup.Blocked("source-registration-empty");operationResult.Text="无法重新登记该 TXT；请重新选择文件后再开始。";return;}
                 currentDataFile=fresh;fileCategory.SelectedIndex=0;dataPage=1;fileRowsStamp="";fileGrid.Rows.Clear();
             }
-            if (string.IsNullOrWhiteSpace(sourceUrl.Text)) { operationResult.Text = "请填写代理API；SOCKS5默认启用。"; return; }
+            if (string.IsNullOrWhiteSpace(sourceUrl.Text)) { startup.Blocked("settings-missing"); operationResult.Text = "请填写代理API；SOCKS5默认启用。"; return; }
+            startup.Step("save-settings");
             await SaveSettingsAsync(false);
             var requestedConcurrency=(int)mockConcurrency.Value;
             var requestedPoolTarget=PoolTargetValue();
             operationResult.Text = lowIpMode.Checked?$"正在提取目标{requestedPoolTarget:N0}个IP；准备连续失败3次才摘除，业务503仅换IP…":$"正在提取目标{requestedConcurrency:N0}个IP；准备连续失败3次才摘除，业务503仅换IP…";
+            startup.Step("submit-start");
             currentDataFile = await ApiAsync<DataFileView>("/files/" + currentDataFile.Id + "/simulate", HttpMethod.Post,
                 new FileSimulationRequest { MaxBufferedRows=FileSimulationRequest.DefaultMaxBufferedRows,KeepPreparingDevices=true,StartRow=(long)startRow.Value,PublicHeadersThroughProxy=publicHeadersThroughProxy.Checked,PublicHeaderReuse=(int)publicHeaderReuse.Value,ProxyMaxUses=0,LowIpMode=lowIpMode.Checked,LowIpPoolTarget=requestedPoolTarget,Concurrency = requestedConcurrency, UseProxyFlow = true, ValidateRowFormat=false,SkipAfterAccountSuccess=skipAfterAccountSuccess.Checked,UseDevicePool=true,DeviceMaxUses=(int)deviceMaxUses.Value,DeviceCooldownSeconds=(int)deviceCooldownSeconds.Value,DebugMode=debugMode.Checked,ProxyTtlSeconds=60 },startStop.Token);
-            if(currentDataFile is not null){operationResult.Text=FilePhaseText(currentDataFile)+(currentDataFile.Concurrency<requestedConcurrency?$" · 已按账号数将并发 {requestedConcurrency} 降为 {currentDataFile.Concurrency}":"");RunLog.Info("task","started",$"taskId={currentDataFile.Id} concurrency={currentDataFile.Concurrency}");}
+            if(currentDataFile is not null){startup.AttachTask(currentDataFile.Id);operationResult.Text=FilePhaseText(currentDataFile)+(currentDataFile.Concurrency<requestedConcurrency?$" · 已按账号数将并发 {requestedConcurrency} 降为 {currentDataFile.Concurrency}":"");RunLog.Info("task","started",$"taskId={currentDataFile.Id} concurrency={currentDataFile.Concurrency}");}
+            startup.Step("refresh-status");
             dataPage = 1; fileRowsStamp = ""; await PollDataFileAsync();
+            startup.Complete();
         }
-        catch(OperationCanceledException)when(startStop.IsCancellationRequested){operationResult.Text="已取消启动请求；请确认当前任务状态。";}
-        catch(Exception error){RunLog.Error("task","start-failed",error);operationResult.Text = "未开始：请检查代理API、白名单、文件状态和当前任务。"; }
+        catch(OperationCanceledException)when(startStop.IsCancellationRequested){startup.Cancelled();operationResult.Text="已取消启动请求；请确认当前任务状态。";}
+        catch(Exception error){startup.Failed(error);RunLog.Error("task","start-failed",error);operationResult.Text = "未开始：请检查代理API、白名单、文件状态和当前任务。"; }
         finally { if(ReferenceEquals(fileStartCancellation,startStop))fileStartCancellation=null;fileStarting = false; UpdateButtons(); }
     }
     private async Task RegisterLocalDataFileAsync(string path)
