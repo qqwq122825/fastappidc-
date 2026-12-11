@@ -79,6 +79,15 @@ await Test("start_options_override_the_saved_pool_target_without_a_save", () =>
     Check(untouched.LowIpPoolTarget==200,"missing start override must fall back to the saved 200, got "+untouched.LowIpPoolTarget);
     var multi=Map(new Node.Contracts.Ui.SimulationOptions(Concurrency:6){LowIpMode=false,LowIpPoolTarget=400});
     Check(!multi.LowIpMode&&multi.LowIpPoolTarget==400,"multi-IP mode must still carry the value for display");
+    // The same applies to the other four knobs: a typed value must not need a save.
+    var tuned=Map(new Node.Contracts.Ui.SimulationOptions(Concurrency:4){TimeoutSeconds=25,Retries=3,HeaderUses=20,DeviceUses=99999});
+    Check(tuned.ProxyTimeoutSeconds==25&&tuned.ProxyRetryCount==3&&tuned.PublicHeaderReuse==20&&tuned.DeviceMaxUses==99999,
+        $"typed timeout/retries/headerUses/deviceUses dropped: {tuned.ProxyTimeoutSeconds}/{tuned.ProxyRetryCount}/{tuned.PublicHeaderReuse}/{tuned.DeviceMaxUses}");
+    var savedOnly=Map(new Node.Contracts.Ui.SimulationOptions(Concurrency:4));
+    Check(savedOnly.ProxyTimeoutSeconds==saved.TimeoutSeconds&&savedOnly.ProxyRetryCount==saved.RetryCount,
+        "missing overrides must fall back to the saved settings");
+    // rowDeadlineSeconds is derived from the effective stage timeout; 25s must not look like 15s.
+    Check(tuned.ProxyTimeoutSeconds*(tuned.ProxyRetryCount+2)*2==250,"deadline formula expectation changed");
     Console.WriteLine("{\"typed_target\":400,\"saved_fallback\":200,\"start_override\":true}");
     return Task.CompletedTask;
 });

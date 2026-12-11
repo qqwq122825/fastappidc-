@@ -3,8 +3,8 @@ using System.Collections.Immutable;
 namespace Node.Contracts.Ui;
 
 public readonly record struct TaskHandle(Guid Id);
-public sealed record SimulationOptions(int Concurrency = 3, int TimeoutSeconds = 5, int Retries = 1,
-    int Speed = 0, bool AutoPrefetch = true, int HeaderUses = 5, int DeviceUses = 29)
+public sealed record SimulationOptions(int Concurrency = 3, int? TimeoutSeconds = null, int? Retries = null,
+    int Speed = 0, bool AutoPrefetch = true, int? HeaderUses = null, int? DeviceUses = null)
 {
     // Null keeps the host's existing policy; one claimed but unfinished row also occupies one slot.
     public int? MaxUnacknowledged { get; init; }

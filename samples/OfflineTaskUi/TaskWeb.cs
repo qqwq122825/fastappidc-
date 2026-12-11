@@ -146,8 +146,8 @@ public static class TaskWeb
         return 0;
     }
     private static bool IsValid(SimulationOptions o) => o.Concurrency is >= 1 and <= 256 &&
-        o.TimeoutSeconds is >= 1 and <= 6 && o.Retries is >= 0 and <= 3 && o.Speed is >= 0 and <= 4 &&
-        o.HeaderUses is >= 1 and <= 1000 && o.DeviceUses is >= 1 and <= 1000 && SimulationOptions.IsValidWindow(o.MaxUnacknowledged);
+        o.TimeoutSeconds is null or (>= 1 and <= 300) && o.Retries is null or (>= 0 and <= 5) && o.Speed is >= 0 and <= 4 &&
+        o.HeaderUses is null or (>= 1 and <= 1000000) && o.DeviceUses is null or (>= 1 and <= 1000000) && SimulationOptions.IsValidWindow(o.MaxUnacknowledged);
     private static bool Integer(IQueryCollection query, string key, int fallback, int min, int max, out int n)
     {
         n = fallback;
