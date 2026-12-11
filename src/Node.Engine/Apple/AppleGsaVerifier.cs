@@ -322,7 +322,8 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         {
             var gateway=owner.settings.Gateway;
             if(gateway is not null&&gateway.Matches(address))
-                return AppleProxyRoute.Parse($"socks5://{gateway.UserFor(SessionId())}:{gateway.Password}@{gateway.HostPort}")!;
+                // 不带 session：网关按连接分配出口，换代次即换连接（新 IP）。
+                return gateway.RouteForConnection();
             return AppleProxyRoute.Parse(address!)!;
         }
         // 每个 worker 一个 Session：种子在构造时分配，保证不同 worker 的会话不同（=不同出口 IP）。
@@ -403,8 +404,18 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
 
         // No default User-Agent: every Apple request sets it per request from the device
         // headers, so one client can serve registration and verification without doubling it.
+        // 网关模式：整个任务只保留两条长连接池客户端，失败重试在两者间轮换 = 新连接 = 新出口 IP。
+        private HttpClient? gatewayA;
+        private HttpClient? gatewayB;
         public HttpClient Client(AppleProxyRoute? route,string proxyAddress)
         {
+            if(owner.settings.Gateway is not null&&owner.settings.Gateway.Matches(proxyAddress))
+            {
+                var flip=(Interlocked.CompareExchange(ref routeGeneration,0,0)&1)==1;
+                return flip
+                    ? gatewayB??=AppleHttp.Create(route,owner.settings.ExtraCaPem,TimeSpan.FromSeconds(30))
+                    : gatewayA??=AppleHttp.Create(route,owner.settings.ExtraCaPem,TimeSpan.FromSeconds(30));
+            }
             // 网关模式下换出口 = 换代次：键里带上代次，旧客户端被释放、旧连接断开。
             var key=proxyAddress.Trim()+"#"+Volatile.Read(ref routeGeneration);
             if(http is not null&&StringComparer.Ordinal.Equals(routeKey,key))return http;
@@ -419,6 +430,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         public ValueTask DisposeAsync()
         {
             http?.Dispose();http=null;routeKey="";
+            gatewayA?.Dispose();gatewayA=null;gatewayB?.Dispose();gatewayB=null;
             headersHttp?.Dispose();headersHttp=null;headersKey="";accountHeaders=null;headerDevice=null;headerRecord=null;preparedHeaders=null;preparedDevice=null;
             return ValueTask.CompletedTask;
         }
