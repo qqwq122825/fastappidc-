@@ -23,7 +23,8 @@ internal static class RequestStageTests
         yield return ("Wrapped transport failures retain the actionable inner reason",()=>
         {
             var reason=RequestStageRunner.SafeReason(new InvalidOperationException("outer operation failed",new HttpRequestException("proxy connect failed",new IOException("connection reset"))));
-            Check(reason.Contains("outer operation failed")&&reason.Contains("HTTP/")&&reason.Contains("网络/文件IO失败"),reason);return Task.CompletedTask;
+            // The message and the whole inner chain must survive; only the wrapper wording changed.
+            Check(reason.Contains("outer operation failed")&&reason.Contains("HTTP/")&&reason.Contains("proxy connect failed")&&reason.Contains("connection reset"),reason);return Task.CompletedTask;
         });
         yield return ("Registration and verification use fresh request stages, not one task budget",async()=>
         {

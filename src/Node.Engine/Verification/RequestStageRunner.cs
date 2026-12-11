@@ -71,16 +71,18 @@ public sealed class RequestStageRunner(TimeSpan timeout)
         return Observer(new(current?.Line??0,current?.Attempt??1,SoftwareDiagnostics.Redact(current?.Proxy,256),stage,outcome,SoftwareDiagnostics.Redact(detail,512),duration,Timeout.TotalSeconds));
     }
     public ValueTask TraceAsync(string stage,string detail)=>Observe(stage,"Info",detail,0);
+    /// <summary>Keeps the original message and the whole inner chain: a bare type name cannot
+    /// explain why a proxy or an endpoint failed.</summary>
     public static string SafeReason(Exception error)=>error switch
     {
-        RequestStageTimeoutException stage=>$"阶段超时；预算{stage.Timeout.TotalSeconds:0.###}秒",
+        RequestStageTimeoutException stage=>$"阶段超时；预算{stage.Timeout.TotalSeconds:0.###}秒"+(stage.InnerException is null?"":" -> "+SafeReason(stage.InnerException)),
         OperationCanceledException=>"请求取消或超出阶段预算",
-        SocketException socket=>"Socket/"+socket.SocketErrorCode,
-        HttpRequestException http=>"HTTP/"+http.HttpRequestError+(http.StatusCode is { } status?"/"+(int)status:"")+(http.InnerException is null?"":" -> "+SafeReason(http.InnerException)),
-        InvalidOperationException invalid when invalid.InnerException is not null=>invalid.Message+" -> "+SafeReason(invalid.InnerException),
-        InvalidDataException=>"响应数据或SOCKS协议格式无效",
-        IOException io=>"网络/文件IO失败"+(io.InnerException is null?"":" -> "+SafeReason(io.InnerException)),
-        _=>error.GetType().Name
+        SocketException socket=>$"Socket/{socket.SocketErrorCode}: {socket.Message}",
+        HttpRequestException http=>"HTTP/"+http.HttpRequestError+(http.StatusCode is { } status?"/"+(int)status:"")+": "+(http.Message.Length>0?http.Message:"-")+(http.InnerException is null?"":" -> "+SafeReason(http.InnerException)),
+        InvalidOperationException invalid=>invalid.Message+(invalid.InnerException is null?"":" -> "+SafeReason(invalid.InnerException)),
+        InvalidDataException data=>"数据/SOCKS: "+data.Message+(data.InnerException is null?"":" -> "+SafeReason(data.InnerException)),
+        IOException io=>"IO: "+io.Message+(io.InnerException is null?"":" -> "+SafeReason(io.InnerException)),
+        _=>error.GetType().Name+": "+error.Message
     };
     public async Task<T> RunAsync<T>(string stage,Func<CancellationToken,Task<T>> request,CancellationToken token)
     {

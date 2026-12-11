@@ -383,13 +383,8 @@ public sealed partial class DataFileWorkspace
             if(string.IsNullOrEmpty(address))return;
             var key=stage+"|"+address;
             if(routeStats.Count>MaximumRouteKeys)routeStats.Clear();
-            var metric=routeStats.GetOrAdd(key,static _=>new long[4]);
-            Interlocked.Increment(ref metric[0]);
-            Interlocked.Add(ref metric[1],(long)durationMs);
-            long previous;
-            do{previous=Volatile.Read(ref metric[2]);if(previous>=(long)durationMs)break;}
-            while(Interlocked.CompareExchange(ref metric[2],(long)durationMs,previous)!=previous);
-            if(!outcome.StartsWith("Success",StringComparison.Ordinal)&&!outcome.StartsWith("Info",StringComparison.Ordinal))Interlocked.Increment(ref metric[3]);
+            var failed=!outcome.StartsWith("Success",StringComparison.Ordinal)&&!outcome.StartsWith("Info",StringComparison.Ordinal);
+            RouteTiming.Record(routeStats.GetOrAdd(key,static _=>RouteTiming.Empty()),durationMs,failed);
         }
         requestStages.Observer=async observed=>
         {
@@ -475,20 +470,8 @@ public sealed partial class DataFileWorkspace
                         if(deltaCount<=0)continue;
                         stages.Add(new{stage=key,count=deltaCount,averageMs=Math.Round(deltaTicks*1000d/Stopwatch.Frequency/deltaCount,1),maxMs=Math.Round(maxTicks*1000d/Stopwatch.Frequency,1)});
                     }
-                    var routes=new List<object>();
-                    foreach(var item in routeStats)
-                    {
-                        var parts=item.Key.Split('|',2);
-                        if(parts.Length!=2)continue;
-                        var count=Interlocked.Read(ref item.Value[0]);var ticks=Interlocked.Read(ref item.Value[1]);
-                        var had=previousRoutes.TryGetValue(item.Key,out var before)?before:null;
-                        var deltaCount=count-(had is null?0:Interlocked.Read(ref had[0]));
-                        var deltaTicks=ticks-(had is null?0:Interlocked.Read(ref had[1]));
-                        previousRoutes[item.Key]=new[]{count,ticks,Interlocked.Read(ref item.Value[2]),Interlocked.Read(ref item.Value[3])};
-                        if(deltaCount<=0)continue;
-                        routes.Add(new{stage=parts[0],exit=parts[1],count=deltaCount,averageMs=Math.Round(deltaTicks*1000d/Stopwatch.Frequency/deltaCount,1),failures=Interlocked.Read(ref item.Value[3])-(had is null?0:Interlocked.Read(ref had[3])),maxMs=Math.Round(Interlocked.Read(ref item.Value[2])*1000d/Stopwatch.Frequency,1)});
-                    }
-                    var slowest=routes.OrderByDescending(item=>(double)item.GetType().GetProperty("averageMs")!.GetValue(item)!).Take(5).ToArray();
+                    // Milliseconds in, milliseconds out: the helper owns the arithmetic.
+                    var slowest=RouteTiming.Collapse(previousRoutes,routeStats,5);
                     var line=System.Text.Json.JsonSerializer.Serialize(new
                     {
                         atSec=(int)(clock.ElapsedMilliseconds/1000),

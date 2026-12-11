@@ -18,6 +18,30 @@ async Task<DataFileView> Finish(DataFileWorkspace lab, string id, int seconds = 
     return view;
 }
 
+await Test("route_timing_reports_milliseconds_not_ticks", () =>
+{
+    // The window counters hold milliseconds. Dividing them again by Stopwatch.Frequency made every
+    // average collapse to 0, which is what slowestExits used to report.
+    var previous=new Dictionary<string,long[]>(StringComparer.Ordinal);
+    var current=new Dictionary<string,long[]>(StringComparer.Ordinal);
+    var metric=Node.Engine.Verification.RouteTiming.Empty();
+    for(var i=0;i<4;i++) Node.Engine.Verification.RouteTiming.Record(metric,i==3?5000:1000,i==3);
+    current["GSA/init|198.51.100.7:1080"]=metric;
+    var first=Node.Engine.Verification.RouteTiming.Collapse(previous,current,5);
+    Check(first.Length==1,"no route sample");
+    Check(Math.Abs(first[0].AverageMs-2000)<1,$"average not in ms: {first[0].AverageMs}");
+    Check(Math.Abs(first[0].MaxMs-5000)<1,$"max not in ms: {first[0].MaxMs}");
+    Check(first[0].Count==4&&first[0].Failures==1,"count/failures wrong");
+    // A second window only reports the delta.
+    Node.Engine.Verification.RouteTiming.Record(metric,300,false);
+    var second=Node.Engine.Verification.RouteTiming.Collapse(previous,current,5);
+    Check(second.Length==1&&second[0].Count==1&&Math.Abs(second[0].AverageMs-300)<1,$"delta window wrong: {second.Length}/{second.FirstOrDefault()?.Count}/{second.FirstOrDefault()?.AverageMs}");
+    // SafeReason keeps the underlying message instead of a bare type name.
+    var reason=Node.Engine.Verification.RequestStageRunner.SafeReason(new IOException("SOCKS connect refused",new System.Net.Sockets.SocketException(10061)));
+    Check(reason.Contains("SOCKS connect refused")&&(reason.Contains("10061")||reason.Contains("ConnectionRefused")),"SafeReason dropped the message: "+reason);
+    Console.WriteLine($"{{\"avg_ms\":{first[0].AverageMs},\"max_ms\":{first[0].MaxMs},\"delta_avg_ms\":{second[0].AverageMs},\"reason\":\"{reason}\"}}");
+    return Task.CompletedTask;
+});
 await Test("debug_snapshots_record_a_detailed_sample_every_ten_seconds", async () =>
 {
     var dir=Path.Combine(Path.GetTempPath(),"snapshot-check-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
