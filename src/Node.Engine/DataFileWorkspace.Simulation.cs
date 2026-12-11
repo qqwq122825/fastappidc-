@@ -65,7 +65,7 @@ public sealed partial class DataFileWorkspace
         try
         {
             var id = Guid.NewGuid().ToString("N");var created=DateTimeOffset.UtcNow;var local=created.ToOffset(TimeSpan.FromHours(8));var relative=Path.Combine("tasks",local.ToString("yyyy-MM-dd"),local.ToString("HH-mm-ss-fff")+"_"+id);var folder=Path.Combine(Path.GetDirectoryName(root)!,relative);Directory.CreateDirectory(folder);var selectedFirstRow=options.StartRow<=0?1:options.StartRow;long SelectedRows(long physicalRows)=>Math.Max(0,physicalRows-selectedFirstRow+1);
-            File.WriteAllText(Path.Combine(folder,"README.txt"),"历史任务结果（只读，不支持重新校验）\n时间目录按UTC+8命名。job.json为任务元数据，rows.bin和*.idx为结果索引，调试开启时有attempts.jsonl/idx。\n新任务业务结果在 results.sqlite；预览最多100条，更多请按完整邮箱查询。账号密码/详情导出不再依赖原TXT；旧历史或原格式字节导出仍需原文件。请通过程序历史任务查看、筛选和导出，不要手动修改索引。\n");
+            File.WriteAllText(Path.Combine(folder,"README.txt"),"历史任务结果（只读，不支持重新校验）\n时间目录按UTC+8命名。job.json为任务元数据，rows.bin和*.idx为结果索引，调试开启时有attempts.jsonl/idx 与 debug-snapshots.jsonl（每约10秒一条详细快照：并发、设备/代理池、各阶段增量耗时、最慢出口）。\n新任务业务结果在 results.sqlite；预览最多100条，更多请按完整邮箱查询。账号密码/详情导出不再依赖原TXT；旧历史或原格式字节导出仍需原文件。请通过程序历史任务查看、筛选和导出，不要手动修改索引。\n");
             ExpiringProxyPool? livePool=null;
             if(options.UseProxyFlow)
             {
@@ -374,11 +374,29 @@ public sealed partial class DataFileWorkspace
             await output.Writer.WriteAsync(item,cancellation);
         }
         requestStages.Progress=TouchRow;
+        // Per-exit timing, bounded: feeds the ten-second debug snapshots so "which exit is slow"
+        // is answered from real requests instead of a separate probe.
+        var routeStats=new System.Collections.Concurrent.ConcurrentDictionary<string,long[]>(StringComparer.Ordinal);
+        const int MaximumRouteKeys=4096;
+        void RecordRoute(string stage,string address,double durationMs,string outcome)
+        {
+            if(string.IsNullOrEmpty(address))return;
+            var key=stage+"|"+address;
+            if(routeStats.Count>MaximumRouteKeys)routeStats.Clear();
+            var metric=routeStats.GetOrAdd(key,static _=>new long[4]);
+            Interlocked.Increment(ref metric[0]);
+            Interlocked.Add(ref metric[1],(long)durationMs);
+            long previous;
+            do{previous=Volatile.Read(ref metric[2]);if(previous>=(long)durationMs)break;}
+            while(Interlocked.CompareExchange(ref metric[2],(long)durationMs,previous)!=previous);
+            if(!outcome.StartsWith("Success",StringComparison.Ordinal)&&!outcome.StartsWith("Info",StringComparison.Ordinal))Interlocked.Increment(ref metric[3]);
+        }
         requestStages.Observer=async observed=>
         {
             TouchRow(observed.LineNumber);
             var elapsed=(long)(observed.DurationMs*Stopwatch.Frequency/1000d);
             RecordStage(observed.Stage,Stopwatch.GetTimestamp()-elapsed);
+            RecordRoute(observed.Stage,observed.ProxyAddress,observed.DurationMs,observed.Outcome);
             if(trace is not null)await trace.Writer.WriteAsync(new(observed.LineNumber,observed.Attempt,DateTimeOffset.UtcNow,observed.Stage,observed.ProxyAddress,observed.Outcome+": "+observed.Detail,false,observed.DurationMs)
                 {FailureKind=observed.Outcome,TimeoutSeconds=observed.TimeoutSeconds});
         };
@@ -428,6 +446,77 @@ public sealed partial class DataFileWorkspace
             catch(OperationCanceledException)when(rateStop.IsCancellationRequested){}
         }
         var speedPublisher=PublishSpeedAsync();
+        var debugSnapshotsWritten=0;
+        async Task DebugSnapshotsAsync()
+        {
+            if(!options.DebugMode)return;
+            StreamWriter? writer=null;
+            try
+            {
+                writer=new StreamWriter(new FileStream(Path.Combine(job.Folder,"debug-snapshots.jsonl"),FileMode.Create,FileAccess.Write,FileShare.Read,65536,true))
+                    {AutoFlush=true};
+                var previousStages=new Dictionary<string,long[]>(StringComparer.Ordinal);
+                var previousRoutes=new Dictionary<string,long[]>(StringComparer.Ordinal);
+                var lastCommitted=Interlocked.Read(ref committed);
+                while(!rateStop.IsCancellationRequested)
+                {
+                    // ~10 s with jitter so thousands of workers do not line up on one instant.
+                    await Task.Delay(9000+Random.Shared.Next(0,2000),rateStop.Token).ConfigureAwait(false);
+                    var view=job.View;var pool=job.Devices?.Snapshot();var committedNow=Interlocked.Read(ref committed);
+                    var stages=new List<object>();
+                    foreach(var item in stageMetrics)
+                    {
+                        var key=item.Key;var now=item.Value;
+                        var count=Interlocked.Read(ref now[0]);var ticks=Interlocked.Read(ref now[1]);var maxTicks=Interlocked.Read(ref now[2]);
+                        var hadCount=previousStages.TryGetValue(key,out var before)?Interlocked.Read(ref before![0]):0;
+                        var hadTicks=before is null?0:Interlocked.Read(ref before[1]);
+                        var deltaCount=count-hadCount;var deltaTicks=ticks-hadTicks;
+                        previousStages[key]=new[]{count,ticks,maxTicks};
+                        if(deltaCount<=0)continue;
+                        stages.Add(new{stage=key,count=deltaCount,averageMs=Math.Round(deltaTicks*1000d/Stopwatch.Frequency/deltaCount,1),maxMs=Math.Round(maxTicks*1000d/Stopwatch.Frequency,1)});
+                    }
+                    var routes=new List<object>();
+                    foreach(var item in routeStats)
+                    {
+                        var parts=item.Key.Split('|',2);
+                        if(parts.Length!=2)continue;
+                        var count=Interlocked.Read(ref item.Value[0]);var ticks=Interlocked.Read(ref item.Value[1]);
+                        var had=previousRoutes.TryGetValue(item.Key,out var before)?before:null;
+                        var deltaCount=count-(had is null?0:Interlocked.Read(ref had[0]));
+                        var deltaTicks=ticks-(had is null?0:Interlocked.Read(ref had[1]));
+                        previousRoutes[item.Key]=new[]{count,ticks,Interlocked.Read(ref item.Value[2]),Interlocked.Read(ref item.Value[3])};
+                        if(deltaCount<=0)continue;
+                        routes.Add(new{stage=parts[0],exit=parts[1],count=deltaCount,averageMs=Math.Round(deltaTicks*1000d/Stopwatch.Frequency/deltaCount,1),failures=Interlocked.Read(ref item.Value[3])-(had is null?0:Interlocked.Read(ref had[3])),maxMs=Math.Round(Interlocked.Read(ref item.Value[2])*1000d/Stopwatch.Frequency,1)});
+                    }
+                    var slowest=routes.OrderByDescending(item=>(double)item.GetType().GetProperty("averageMs")!.GetValue(item)!).Take(5).ToArray();
+                    var line=System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        atSec=(int)(clock.ElapsedMilliseconds/1000),
+                        utc=DateTimeOffset.UtcNow.ToString("O"),
+                        state=view.State,
+                        inFlight=view.InFlight,peakInFlight=view.PeakInFlight,concurrency=view.Concurrency,
+                        rowsRead=view.RowsRead,rowsFinished=view.RowsFinished,rowsCommitted=view.RowsCommitted,
+                        rowsRecovered=view.RowsRecovered,rowsPerSecond=Math.Round(view.RowsPerSecond,1),
+                        committedThisWindow=committedNow-lastCommitted,
+                        cpuPercent=Math.Round(view.CpuAveragePercent,1),workingSetMb=Math.Round(view.WorkingSetBytes/1048576d,1),
+                        gcHeapMb=Math.Round(GC.GetTotalMemory(false)/1048576d,1),threads=Process.GetCurrentProcess().Threads.Count,
+                        device=pool is null?null:new{identities=IdentityCount(),idle=pool.Idle,leased=pool.Leased,registering=pool.Registering,registered=view.DevicesRegistered,reused=view.DevicesReused,retired=view.DevicesRetired,preparationFailures=view.DevicePreparationFailures,usesStarted=view.DeviceUsesStarted},
+                        proxy=new{available=view.ProxyPoolAvailable,usable=view.ProxyPoolUsable,expired=view.ProxyPoolExpired,evicted=view.ProxyPoolEvicted,cooling=view.ProxyPoolCooling,refills=view.ProxyPoolRefills,nodes=view.ProxyNodeCount,activeNodes=view.ProxyActiveNodeCount,entryFailures=view.ProxyEntryFailures,handshakeAttempts=View_ProxyHandshakeAttempts(job),handshakeSucceeded=View_ProxyHandshakeSucceeded(job),slotsMin=view.ProxySlotsPerNodeMin,slotsMax=view.ProxySlotsPerNodeMax},
+                        activeStages=activeStages.ToArray(),
+                        stages=stages.OrderByDescending(item=>(double)item.GetType().GetProperty("averageMs")!.GetValue(item)!).ToArray(),
+                        slowestExits=slowest
+                    });
+                    await writer.WriteLineAsync(line).ConfigureAwait(false);
+                    lastCommitted=committedNow;debugSnapshotsWritten++;
+                }
+            }
+            catch(OperationCanceledException){}
+            catch(Exception error){LogTerminalFailure(error,"DebugSnapshots");}
+            finally{if(writer is not null)await writer.DisposeAsync().ConfigureAwait(false);}
+        }
+        static long View_ProxyHandshakeAttempts(Job job)=>job.View.ProxyHandshakeAttempts;
+        static long View_ProxyHandshakeSucceeded(Job job)=>job.View.ProxyHandshakeSucceeded;
+        var debugSnapshotLoop=DebugSnapshotsAsync();
         void PublishReadRows()
         {
             lock(sync)if(job.View.State=="Running")job.View=job.View with{RowsRead=Math.Max(job.View.RowsRead??0,Math.Max(job.View.RowsCommitted,Math.Min(Interlocked.Read(ref producedRows),job.View.RowsCommitted+capacity)))};
@@ -499,6 +588,7 @@ public sealed partial class DataFileWorkspace
                     deviceCleanupFailures = Math.Max(0,(job.Devices?.Snapshot().CleanupFailures??0)-(job.DeviceBaseline?.CleanupFailures??0)),
                     deviceUsesStarted = Interlocked.Read(ref job.DeviceUses),
                     stages,
+                    debug = options.DebugMode ? new{snapshots="debug-snapshots.jsonl",snapshotsWritten=Volatile.Read(ref debugSnapshotsWritten),traces="attempts.jsonl"} : null,
                     devicePool = job.Devices is null ? null : new
                     {
                         identities = IdentityCount(),
@@ -1631,7 +1721,7 @@ public sealed partial class DataFileWorkspace
             }
             preparationWatcherStop.Cancel();preparationStop.Cancel();await Cleanup(()=>preparationWatcher,"PreparationWatcher");
             refillStop.Cancel();trace?.Writer.TryComplete();await Cleanup(()=>refiller,"ProxyRefiller");await Cleanup(()=>traceWriter,"AttemptTraceCleanup");
-            rateStop.Cancel();await Cleanup(()=>speedPublisher,"SpeedPublisher");
+            rateStop.Cancel();await Cleanup(()=>speedPublisher,"SpeedPublisher");await Cleanup(()=>debugSnapshotLoop,"DebugSnapshots");
             if(accountSuccess is not null)await Cleanup(()=>accountSuccess.DisposeAsync().AsTask(),"AccountSuccessCleanup");
             if(deviceCatalogue is not null)await Cleanup(()=>deviceCatalogue.CompleteAsync(),"DeviceCatalogueCleanup");
             // Dispose the result/error stream last, so every earlier cleanup failure

@@ -32,6 +32,10 @@ public sealed class AppleAnisetteClient
 {
     private const int MaximumResponse = 1024 * 1024;
     private const int MaximumSteps = 16;
+    /// <summary>Per-endpoint slice of the stage budget. A working endpoint answers in 3–5 s
+    /// through a provider exit, so 6 s keeps it and cuts a dead one short instead of letting
+    /// it eat the whole budget.</summary>
+    public const int PerOriginBudgetSeconds = 6;
     private readonly AppleVerificationSettings settings;
     private readonly AppleDeviceStateStore store;
     private readonly HttpClient apple;
@@ -80,7 +84,13 @@ public sealed class AppleAnisetteClient
                 finally{Interlocked.Decrement(ref headerActive);}
             }
             catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
-            { last = error; }
+            {
+                last = error is OperationCanceledException
+                    ? new RequestStageTimeoutException("公共头/get_headers",TimeSpan.FromSeconds(PerOriginBudgetSeconds),null)
+                    : error;
+                // A sticky endpoint that just failed must not stay first in line.
+                if (string.Equals(workingOrigin,origin,StringComparison.OrdinalIgnoreCase)) workingOrigin = null;
+            }
         }
         if(last is RequestStageTimeoutException headerTimeout)throw headerTimeout;
         throw new InvalidOperationException("Anisette 公共头获取失败（所有注入服务器均不可用）。", last);

@@ -21,9 +21,9 @@
     <Product>数据校验</Product>
     <AssemblyTitle>ID 校验</AssemblyTitle>
     <!-- 单进程架构独立版本线，从 v1 起。 -->
-    <Version>1.0.5</Version>
-    <AssemblyVersion>1.0.5.0</AssemblyVersion>
-    <FileVersion>1.0.5.0</FileVersion>
+    <Version>1.0.6</Version>
+    <AssemblyVersion>1.0.6.0</AssemblyVersion>
+    <FileVersion>1.0.6.0</FileVersion>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Node.Real.Facade/Node.Real.Facade.csproj" />

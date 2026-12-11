@@ -7,6 +7,9 @@ internal static class HeaderRetryChecks
 {
     internal static async Task Run()
     {
+        // A dead endpoint must not eat the whole stage budget: every endpoint gets its own slice.
+        var slice=Node.Engine.Apple.AppleAnisetteClient.PerOriginBudgetSeconds;
+        if(slice<4||slice>10)throw new Exception("per-origin budget out of the useful range: "+slice);
         var folder=Path.Combine(Path.GetTempPath(),"header-retry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
         await using var server=await HeaderFixtureServer.StartAsync().ConfigureAwait(false);
         try

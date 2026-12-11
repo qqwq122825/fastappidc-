@@ -18,6 +18,38 @@ async Task<DataFileView> Finish(DataFileWorkspace lab, string id, int seconds = 
     return view;
 }
 
+await Test("debug_snapshots_record_a_detailed_sample_every_ten_seconds", async () =>
+{
+    var dir=Path.Combine(Path.GetTempPath(),"snapshot-check-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
+    var input=Path.Combine(dir,"fixture.txt");
+    File.WriteAllText(input,string.Join("\n",Enumerable.Range(1,40).Select(i=>$"u{i}@example.com----p{i}")));
+    using var lab=OfflineFixtures.OfflineWorkspace.Create(Path.Combine(dir,"data"));
+    var ready=lab.StartLocal("self",input,true);
+    var job=lab.StartSimulation("self",ready.Id,new(){Concurrency=1,UseDevicePool=true,DeviceMaxUses=100,ProxyRetryCount=0,
+        ProxyTimeoutSeconds=5,DelayMs=300,ValidateRowFormat=false,RowDeadlineSeconds=60,DebugMode=true});
+    var watch=System.Diagnostics.Stopwatch.StartNew();
+    string? folder=null;
+    while(watch.ElapsedMilliseconds<25000){
+        var view=lab.Get("self",job.Id);
+        if(view.State!="Running") break;
+        if(watch.ElapsedMilliseconds>14000) break;   // enough for one snapshot
+        await Task.Delay(200);
+    }
+    // The job folder is the one containing job.json.
+    folder=Directory.GetDirectories(Path.Combine(dir,"data","tasks"),"*",SearchOption.AllDirectories)
+        .FirstOrDefault(candidate=>File.Exists(Path.Combine(candidate,"job.json")));
+    Check(folder is not null,"task folder missing");
+    var path=Path.Combine(folder!,"debug-snapshots.jsonl");
+    Check(File.Exists(path),"debug snapshot file missing");
+    var lines=File.ReadAllLines(path).Where(line=>line.Length>0).ToArray();
+    Check(lines.Length>=1,"no snapshot written in 14s");
+    using var document=System.Text.Json.JsonDocument.Parse(lines[0]);
+    var root=document.RootElement;
+    foreach(var key in new[]{"atSec","inFlight","peakInFlight","device","proxy","stages","slowestExits","activeStages","cpuPercent","workingSetMb"})
+        Check(root.TryGetProperty(key,out _),"snapshot missing "+key);
+    Check(root.GetProperty("stages").GetArrayLength()>0,"snapshot has no stage deltas");
+    Console.WriteLine("{\"snapshots\":"+lines.Length+",\"keys\":\""+string.Join(',',root.EnumerateObject().Select(p=>p.Name))+"\"}");
+});
 await Test("evicting_a_dead_exit_is_idempotent_and_keeps_peers_alive", async () =>
 {
     // EC:-1 retires the exit immediately; another worker already holding it must keep working,
