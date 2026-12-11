@@ -122,6 +122,7 @@ await Test("owner_supplied_transport_is_reused_for_refresh_and_replay", HeaderTr
 await Test("registration_and_route_rotation_use_the_worker_owned_clients", HeaderRegistrationTransportChecks.Run);
 await Test("device_slots_survive_finish_and_stop_so_the_next_task_reuses_them", DeviceReuseAcrossTasksChecks.Run);
 await Test("abandoned_device_pool_returns_its_slots_before_the_next_task", DeviceReuseAcrossTasksChecks.RunAbandonedPool);
+await Test("device_identities_survive_a_process_restart", DeviceReuseAcrossTasksChecks.RunAcrossRestart);
 await Test("dead_pooled_connection_replays_get_headers_once_on_a_fresh_connection", HeaderRetryChecks.Run);
 await Test("ephemeral_history_cleanup_preserves_persistent_history_and_dispose_is_idempotent", HistoryCleanupChecks.Run);
 Console.WriteLine(JsonSerializer.Serialize(new { allPassed = true, cases = passed.Count, network = "none" }));

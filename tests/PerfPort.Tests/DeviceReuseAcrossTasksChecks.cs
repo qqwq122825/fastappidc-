@@ -117,6 +117,62 @@ internal static class DeviceReuseAcrossTasksChecks
         finally{Directory.Delete(directory,true);}
     }
 
+    /// <summary>Closing the process and reopening it must reuse the identities on disk
+    /// (apple-devices/slot-N plus device-lifetimes.sqlite), not provision new ones.</summary>
+    internal static async Task RunAcrossRestart()
+    {
+        var folder=Path.Combine(Path.GetTempPath(),"device-restart-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+        await using var server=await HeaderFixtureServer.StartAsync().ConfigureAwait(false);
+        try
+        {
+            var dataRoot=Path.Combine(folder,"data");
+            var settings=new AppleVerificationSettings{AnisetteOrigins=[server.Origin],DeviceDirectory=Path.Combine(dataRoot,"apple-devices"),ExtraCaPem=null};
+            var input=Path.Combine(folder,"synthetic.txt");
+            await File.WriteAllLinesAsync(input,Enumerable.Range(1,12).Select(i=>$"fixture{i}@example.invalid----synthetic-only"));
+            string firstDeviceId;
+
+            // Phase 1: fresh process, one short task.
+            {
+                Directory.CreateDirectory(dataRoot);
+                var store=new AppleDeviceStateStore(settings.DeviceDirectory);
+                var identity=store.LoadOrCreate(AppleDeviceStateStore.SlotName(0));
+                identity.AdiPb="AQID";store.Save(AppleDeviceStateStore.SlotName(0),identity);
+                var anisette=new AppleAnisetteClient(settings,store);
+                var lab=new DataFileWorkspace(dataRoot,new AppleDeviceRegistrar(anisette),new CountingAccountVerifier(1),true);
+                try
+                {
+                    var source=lab.StartLocal("self",input,true);
+                    var task=lab.StartSimulation("self",source.Id,new FileSimulationRequest{Concurrency=1,UseDevicePool=true,DeviceMaxUses=1000,PublicHeaderReuse=5,PublicHeadersThroughProxy=false,DelayMs=1});
+                    var done=await Finish(lab,task.Id);
+                    if(done.State!="Completed")throw new Exception("First run did not complete: "+done.State+" "+done.Error);
+                }
+                finally{await lab.DisposeAsync();}
+                if(store.ExistingSlots().Length!=1)throw new Exception("First run produced "+store.ExistingSlots().Length+" slots");
+                if(!File.Exists(store.LifecycleDatabasePath))throw new Exception("device lifetime database was never created");
+                firstDeviceId=store.ExistingSlots().Single();
+            }
+
+            // Phase 2: brand-new objects over the same directory == EXE restart.
+            {
+                var store=new AppleDeviceStateStore(settings.DeviceDirectory);
+                var anisette=new AppleAnisetteClient(settings,store);
+                var lab=new DataFileWorkspace(dataRoot,new AppleDeviceRegistrar(anisette),new CountingAccountVerifier(1),true);
+                try
+                {
+                    var source=lab.StartLocal("self",input,true);
+                    var task=lab.StartSimulation("self",source.Id,new FileSimulationRequest{Concurrency=1,UseDevicePool=true,DeviceMaxUses=1000,PublicHeaderReuse=5,PublicHeadersThroughProxy=false,DelayMs=1});
+                    var done=await Finish(lab,task.Id);
+                    if(done.State!="Completed")throw new Exception("Second run did not complete: "+done.State+" "+done.Error);
+                }
+                finally{await lab.DisposeAsync();}
+                var slots=store.ExistingSlots();
+                if(slots.Length!=1)throw new Exception("Restart after a finish provisioned a new slot: "+string.Join(",",slots));
+                Console.WriteLine($"{{\"restart_slots\":{slots.Length},\"lifetime_used\":\"{firstDeviceId}\",\"reused_after_restart\":true}}");
+            }
+        }
+        finally{Directory.Delete(folder,true);}
+    }
+
     private static async Task<DataFileView> Finish(DataFileWorkspace lab,string id,int seconds=60)
     {
         var view=lab.Get("self",id);var deadline=DateTime.UtcNow.AddSeconds(seconds);
