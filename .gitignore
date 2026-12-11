@@ -32,3 +32,4 @@ Thumbs.db
 
 # Local consolidation/rollback archives (not source inputs).
 /docs/history/consolidation-20261210/*.zip
+.codex-artifacts/

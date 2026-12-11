@@ -71,7 +71,7 @@ public sealed class AppleAnisetteClient
         var origins = Origins();
         // Evidence for the next run: the crash this guards against happened because the configured
         // array arrived empty/null, and nothing recorded it at the time.
-        if (stages is not null && settings.UsableAnisetteOrigins() != settings.AnisetteOrigins)
+        if (stages is not null && (settings.AnisetteOrigins is not { Length: > 0 } || settings.AnisetteOrigins.All(string.IsNullOrWhiteSpace)))
             await stages.TraceAsync("公共头/端点列表回退",
                 $"configured={settings.AnisetteOrigins?.Length ?? -1} 个（含 null/空白）；使用内置端点").ConfigureAwait(false);
         Exception? last = null;
@@ -134,7 +134,7 @@ public sealed class AppleAnisetteClient
 
     private IEnumerable<string> Origins()
     {
-        var list = settings.AnisetteOrigins.ToList();
+        var list = settings.UsableAnisetteOrigins().ToList();
         if (workingOrigin is not null)
         {
             list.RemoveAll(item => string.Equals(item, workingOrigin, StringComparison.OrdinalIgnoreCase));
