@@ -491,7 +491,7 @@ public sealed partial class DataFileWorkspace
                     // ~10 s with jitter so thousands of workers do not line up on one instant.
                     await Task.Delay(9000+Random.Shared.Next(0,2000),rateStop.Token).ConfigureAwait(false);
                     var view=job.View;var pool=job.Devices?.Snapshot();var committedNow=Interlocked.Read(ref committed);
-                    var stages=new List<object>();
+                    var stages=new List<StageDelta>();
                     foreach(var item in stageMetrics)
                     {
                         var key=item.Key;var now=item.Value;
@@ -501,7 +501,7 @@ public sealed partial class DataFileWorkspace
                         var deltaCount=count-hadCount;var deltaTicks=ticks-hadTicks;
                         previousStages[key]=new[]{count,ticks,maxTicks};
                         if(deltaCount<=0)continue;
-                        stages.Add(new{stage=key,count=deltaCount,averageMs=Math.Round(deltaTicks*1000d/Stopwatch.Frequency/deltaCount,1),maxMs=Math.Round(maxTicks*1000d/Stopwatch.Frequency,1)});
+                        stages.Add(new StageDelta(key,(int)deltaCount,Math.Round(deltaTicks*1000d/Stopwatch.Frequency/deltaCount,1),Math.Round(maxTicks*1000d/Stopwatch.Frequency,1)));
                     }
                     // Milliseconds in, milliseconds out: the helper owns the arithmetic.
                     var slowest=RouteTiming.Collapse(previousRoutes,routeStats,5);
@@ -519,7 +519,8 @@ public sealed partial class DataFileWorkspace
                         device=pool is null?null:new{identities=IdentityCount(),idle=pool.Idle,leased=pool.Leased,registering=pool.Registering,registered=view.DevicesRegistered,reused=view.DevicesReused,retired=view.DevicesRetired,preparationFailures=view.DevicePreparationFailures,usesStarted=view.DeviceUsesStarted},
                         proxy=new{available=view.ProxyPoolAvailable,usable=view.ProxyPoolUsable,expired=view.ProxyPoolExpired,evicted=view.ProxyPoolEvicted,cooling=view.ProxyPoolCooling,refills=view.ProxyPoolRefills,nodes=view.ProxyNodeCount,activeNodes=view.ProxyActiveNodeCount,entryFailures=view.ProxyEntryFailures,handshakeAttempts=View_ProxyHandshakeAttempts(job),handshakeSucceeded=View_ProxyHandshakeSucceeded(job),slotsMin=view.ProxySlotsPerNodeMin,slotsMax=view.ProxySlotsPerNodeMax},
                         activeStages=activeStages.ToArray(),
-                        stages=stages.OrderByDescending(item=>(double)item.GetType().GetProperty("averageMs")!.GetValue(item)!).ToArray(),
+                        // Typed records: reflection on anonymous types was a null-deref waiting to happen.
+                        stages=stages.OrderByDescending(item=>item.AverageMs).ToArray(),
                         slowestExits=slowest
                     });
                     await writer.WriteLineAsync(line).ConfigureAwait(false);

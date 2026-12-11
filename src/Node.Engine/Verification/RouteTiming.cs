@@ -1,5 +1,8 @@
 namespace Node.Engine.Verification;
 
+/// <summary>One stage's delta inside a sampling window (typed, so no reflection is needed).</summary>
+public sealed record StageDelta(string Stage,int Count,double AverageMs,double MaxMs);
+
 /// <summary>One exit's measured request time inside a sampling window.</summary>
 public sealed record RouteSample(string Stage,string Exit,int Count,double AverageMs,double MaxMs,long Failures);
 
