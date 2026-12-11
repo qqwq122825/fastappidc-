@@ -1603,7 +1603,11 @@ public sealed partial class DataFileWorkspace
             // while this task was draining its asynchronous cleanup.
             Interlocked.CompareExchange(ref sidebandCapture,null,liveSidebandCapture);
             // 任务结束：清空设备池空闲句柄，释放内存；保留复用能力（下次按需重建）。
-            if (job.Devices is not null) { try { await job.Devices.ClearIdleAsync().ConfigureAwait(false); } catch { } }
+            if (job.Devices is not null)
+            {
+                try { await job.Devices.ClearIdleAsync().ConfigureAwait(false); }
+                catch { try { await job.Devices.AbandonAsync().ConfigureAwait(false); } catch { } }
+            }
         }
     }
 }

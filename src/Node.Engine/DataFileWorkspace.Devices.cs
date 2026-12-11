@@ -33,9 +33,12 @@ public sealed partial class DataFileWorkspace
             try{pool.Configure(concurrency,TimeSpan.FromSeconds(cooldownSeconds));}
             catch(InvalidOperationException)
             {
-                // 上一次任务可能留下未归零的 leased/registering；丢弃旧池并重建，避免第二次启动卡住。
+                // 上一次任务可能留下未归零的 leased/registering。先把旧池的句柄全部还给注册器
+                // （否则那些 slot 永远处于 owned 状态，下次只能注册新设备），再重建池。
+                var stale=pool;
                 pool=new(registrar);devicePools[owner]=pool;
                 pool.Configure(concurrency,TimeSpan.FromSeconds(cooldownSeconds));
+                _=Task.Run(async()=>{try{await stale.AbandonAsync().ConfigureAwait(false);}catch{}});
             }
             return pool;
         }

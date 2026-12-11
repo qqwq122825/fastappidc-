@@ -16,7 +16,7 @@ public sealed class DevicePool
         if(cooldown<TimeSpan.Zero||cooldown>TimeSpan.FromHours(1))throw new ArgumentOutOfRangeException(nameof(reuseCooldown));
     }
     internal sealed class Entry(RegisteredDevice device,int limit){public RegisteredDevice Device=device;public int Used=device.Lifetime?.Used??0,Limit=limit;public bool Invalid,Delete,InUse,HasCompletedUse;public long CompletedAt;}
-    private readonly object sync=new();private readonly Queue<Entry> idle=[];private readonly HashSet<string> ids=[];
+    private readonly object sync=new();private readonly Queue<Entry> idle=[];private readonly HashSet<string> ids=[];private readonly HashSet<Entry> live=[];
     private SemaphoreSlim permits=new(1,1);private int capacity=1,leased,registering;private long registered,reused,retired,failed,cleanupFailed;
     private TimeSpan RemainingCooldown(Entry node)=>node.HasCompletedUse?cooldown-System.Diagnostics.Stopwatch.GetElapsedTime(node.CompletedAt):TimeSpan.Zero;
     public void Configure(int slots,TimeSpan? reuseCooldown=null)
@@ -41,7 +41,7 @@ public sealed class DevicePool
                         var compatible=candidate.Device.State is IProxyBoundDevice bound
                             ?bound.PublicHeadersThroughProxy==request.PublicHeadersThroughProxy&&bound.ReuseLimit==request.PublicHeaderReuse
                             :!request.PublicHeadersThroughProxy;
-                        if(!candidate.Invalid&&candidate.Used<useLimit&&compatible){leased++;reused++;transferring=true;return new(this,candidate);}
+                        if(!candidate.Invalid&&candidate.Used<useLimit&&compatible){leased++;reused++;transferring=true;live.Add(candidate);return new(this,candidate);}
                         ids.Remove(candidate.Device.Id);retired++;old=candidate;
                     }
                 }
@@ -57,7 +57,8 @@ public sealed class DevicePool
                 lock(sync)
                 {
                     if(!ids.Add(created.Id)){created=null;throw new InvalidOperationException("Registrar returned an already-live device ID.");}
-                    registered++;leased++;accepted=true;transferring=true;return new(this,new Entry(created,useLimit));
+                    var fresh=new Entry(created,useLimit);
+                    registered++;leased++;accepted=true;transferring=true;live.Add(fresh);return new(this,fresh);
                 }
             }
             catch
@@ -92,6 +93,20 @@ public sealed class DevicePool
             }
         }
         catch{lock(sync)cleanupFailed++;}
+    }
+    /// <summary>A pool left with outstanding leases is abandoned instead of dropped: every
+    /// idle and live device is retired back to the registrar, so the next task reuses the
+    /// same identities instead of provisioning new slots.</summary>
+    public async Task AbandonAsync()
+    {
+        List<RegisteredDevice> removed=[];
+        lock(sync)
+        {
+            while(idle.TryDequeue(out var idled)){ids.Remove(idled.Device.Id);retired++;removed.Add(idled.Device);}
+            foreach(var node in live.ToArray()){node.InUse=false;node.Invalid=true;ids.Remove(node.Device.Id);retired++;removed.Add(node.Device);}
+            live.Clear();leased=0;registering=0;
+        }
+        foreach(var device in removed)await RetireQuietlyAsync(device);
     }
     public async Task ClearIdleAsync()
     {
@@ -150,7 +165,7 @@ public sealed class DevicePool
             lock(owner.sync)
             {
                 if(pool is null)return;if(node.InUse)throw new InvalidOperationException("Verifier must finish before device return.");
-                pool=null;discard=node.Invalid||node.Used>=node.Limit;
+                pool=null;discard=node.Invalid||node.Used>=node.Limit;owner.live.Remove(node);
             }
             if(!discard&&node.Device.Lifetime is {} lifetime)
             {
