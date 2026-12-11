@@ -275,7 +275,14 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
     public DataFilePage PageRowsEx(Guid owner, Guid id, ResultCategory category, int page, int size)
     {
         var engineCategory = category == ResultCategory.All ? "all" : CategoryToEngine[category];
-        return workspace.PageCommitted(Key(owner), id.ToString("N"), engineCategory, page + 1, size);
+        var committed = workspace.PageCommitted(Key(owner), id.ToString("N"), engineCategory, page + 1, size);
+        if (committed.Rows.Count > 0 || engineCategory == "all") return committed;
+        // 计数器统计的是"已产生"，结果表只暴露有序提交前缀；任务运行中两者会出现缺口
+        // （一个慢行卡住提交头时，后面的行就查不到）。此时回退到实时队列，把待提交行也显示出来。
+        var view = workspace.Get(Key(owner), id.ToString("N"));
+        if (view.State != "Running") return committed;
+        var live = workspace.Page(Key(owner), id.ToString("N"), engineCategory, 1, size);
+        return live.Rows.Count > 0 ? live : committed;
     }
 
     /// <summary>总行数是否已确定（扫描中返回 false，UI 显示“统计中”）。</summary>

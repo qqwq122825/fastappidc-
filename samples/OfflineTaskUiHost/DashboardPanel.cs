@@ -57,6 +57,14 @@ internal sealed class DashboardPanel : UserControl
     private readonly Button doQuery = new() { Text = "查询", Width = 62 };
     private readonly Button export = new() { Text = "导出", Width = 62 };
     private readonly DataGridView grid = new();
+    /// <summary>DataGridView has no public DoubleBuffered switch; without it every per-second
+    /// refresh repaints the whole grid and the window visibly stutters.</summary>
+    private static void EnableDoubleBuffering(DataGridView view)
+    {
+        typeof(DataGridView).InvokeMember("DoubleBuffered",
+            System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.SetProperty,
+            null,view,new object[]{true});
+    }
     private readonly Label pager = new() { AutoSize = true };
     private readonly Button previous = new() { Text = "上一页", Width = 76 };
     private readonly Button next = new() { Text = "下一页", Width = 76 };
@@ -230,6 +238,7 @@ internal sealed class DashboardPanel : UserControl
         grid.AllowUserToAddRows = false;
         grid.AllowUserToDeleteRows = false;
         grid.RowHeadersVisible = false;
+        EnableDoubleBuffering(grid);
         grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
         grid.BackgroundColor = Color.White;
@@ -509,17 +518,30 @@ internal sealed class DashboardPanel : UserControl
             if (snapshot.IsClosed) { start.Enabled = true; pause.Enabled = false; cancel.Enabled = false; pause.Text = "暂停"; }
 
             var rows = facade.PageRowsEx(owner, id, SelectedCategory(), 0, 100);
+            // 差异更新：每秒 Clear/Add 100×14 个单元格会触发整表布局与重绘，高并发下表现为"卡卡的"。
+            var cells = rows.Rows.Select(row => new object[]
+            {
+                row.LineNumber.ToString(), row.Account ?? "", row.Password ?? "", FileStatus(row.Status),
+                row.VerificationElapsedMs > 0 ? $"{row.VerificationElapsedMs} ms" : "—",
+                row.SrpComputeMicroseconds > 0 ? $"{row.SrpComputeMicroseconds} μs" : "—",
+                row.TimeoutCount,
+                row.DeviceId ?? "", row.DeviceModel ?? "", row.DeviceOsVersion ?? "",
+                row.DeviceMaxUses > 0 ? $"{row.DeviceUsed}/{row.DeviceMaxUses}" : "—",
+                row.HttpStatus is > 0 ? row.HttpStatus.Value.ToString() : "",
+                row.BusinessCode ?? "", StageText(row.Stage)
+            }).ToArray();
             grid.SuspendLayout();
-            grid.Rows.Clear();
-            foreach (var row in rows.Rows)
-                grid.Rows.Add(row.LineNumber.ToString(), row.Account ?? "", row.Password ?? "", FileStatus(row.Status),
-                    row.VerificationElapsedMs > 0 ? $"{row.VerificationElapsedMs} ms" : "—",
-                    row.SrpComputeMicroseconds > 0 ? $"{row.SrpComputeMicroseconds} μs" : "—",
-                    row.TimeoutCount,
-                    row.DeviceId ?? "", row.DeviceModel ?? "", row.DeviceOsVersion ?? "",
-                    row.DeviceMaxUses > 0 ? $"{row.DeviceUsed}/{row.DeviceMaxUses}" : "—",
-                    row.HttpStatus is > 0 ? row.HttpStatus.Value.ToString() : "",
-                    row.BusinessCode ?? "", StageText(row.Stage));
+            if (grid.Rows.Count != cells.Length)
+            {
+                grid.Rows.Clear();
+                foreach (var row in cells) grid.Rows.Add(row);
+            }
+            else
+            {
+                for (var i = 0; i < cells.Length; i++)
+                for (var j = 0; j < cells[i].Length && j < grid.Columns.Count; j++)
+                    if (!Equals(grid.Rows[i].Cells[j].Value, cells[i][j])) grid.Rows[i].Cells[j].Value = cells[i][j];
+            }
             grid.ResumeLayout();
             pager.Text = $"第1页 · 每页100行 · 共 {rows.Total:N0} 行";
             previous.Visible = false;

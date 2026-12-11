@@ -115,6 +115,8 @@ internal sealed partial class LauncherForm : Form
         {
             var routed = await InProcessRoute(path, method ?? HttpMethod.Get, body, token).ConfigureAwait(true);
             if (routed is null) return default;
+            // 同类型直接返回：每秒一次的轮询不该在 UI 线程上多做一次 JSON 往返。
+            if (routed is T direct) return direct;
             var jsonText = JsonSerializer.Serialize(routed, json);
             return JsonSerializer.Deserialize<T>(jsonText, json);
         }
