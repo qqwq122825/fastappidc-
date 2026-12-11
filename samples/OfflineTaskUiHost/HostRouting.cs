@@ -137,7 +137,7 @@ internal static class HostRouting
                     listenPort = s.ListenPort, startRow = (long)s.StartRow,
                     publicHeadersThroughProxy = s.PublicHeadersThroughProxy, publicHeaderReuse = s.PublicHeaderReuse,
                     proxyMaxUses = 0, deviceMaxUses = s.DeviceMaxUses, deviceCooldownSeconds = s.DeviceCooldownSeconds,
-                    skipAfterAccountSuccess = s.SkipAfterAccountSuccess, lowIpMode = s.LowIpMode, lowIpPoolTarget = s.LowIpPoolTarget, anisetteOrigins = s.AnisetteOrigins, debugMode = s.DebugMode,
+                    skipAfterAccountSuccess = s.SkipAfterAccountSuccess, lowIpMode = s.LowIpMode, lowIpPoolTarget = s.LowIpPoolTarget, debugMode = s.DebugMode,
                     sourceUrl = s.SourceUrl, proxyKind = 2, concurrency = s.Concurrency,
                     retryCount = s.RetryCount, timeoutSeconds = s.TimeoutSeconds
                 };
@@ -154,7 +154,6 @@ internal static class HostRouting
             current.DeviceCooldownSeconds = posted.DeviceCooldownSeconds;
             current.LowIpMode = posted.LowIpMode;
             current.LowIpPoolTarget = posted.LowIpPoolTarget;
-            current.AnisetteOrigins = posted.AnisetteOrigins?.Trim()??"";
             current.PublicHeadersThroughProxy = posted.PublicHeadersThroughProxy;
             current.SkipAfterAccountSuccess = posted.SkipAfterAccountSuccess;
             current.DebugMode = posted.DebugMode;

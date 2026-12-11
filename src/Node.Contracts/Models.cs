@@ -152,8 +152,6 @@ public sealed record ProxyApiSettings
     public int ListenPort {get;init;}=8776;
     public long StartRow {get;init;}
     public bool PublicHeadersThroughProxy {get;init;}=true;
-    // 公共头（anisette v3）服务地址，逗号分隔；空 = 内置公共列表。
-    public string AnisetteOrigins {get;init;}="";
     public int PublicHeaderReuse {get;init;}=15;
     // Hidden compatibility setting; the main UI always uses0 (TTL/quality rotation only).
     public int ProxyMaxUses {get;init;}

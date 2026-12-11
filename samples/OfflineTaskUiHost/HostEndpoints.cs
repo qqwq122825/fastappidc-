@@ -307,7 +307,6 @@ internal static class HostEndpoints
                 skipAfterAccountSuccess = s.SkipAfterAccountSuccess,
                 lowIpMode = s.LowIpMode,
                 lowIpPoolTarget = s.LowIpPoolTarget,
-                anisetteOrigins = s.AnisetteOrigins,
                 debugMode = s.DebugMode,
                 sourceUrl = s.SourceUrl,
                 proxyKind = 2,
@@ -376,7 +375,6 @@ internal static class HostEndpoints
             s.DeviceCooldownSeconds = Int("deviceCooldownSeconds", s.DeviceCooldownSeconds);
             s.LowIpMode = Bool("lowIpMode", s.LowIpMode);
             s.LowIpPoolTarget = Int("lowIpPoolTarget", s.LowIpPoolTarget);
-            s.AnisetteOrigins = Str("anisetteOrigins", s.AnisetteOrigins).Trim();
             s.PublicHeadersThroughProxy = Bool("publicHeadersThroughProxy", s.PublicHeadersThroughProxy);
             s.SkipAfterAccountSuccess = Bool("skipAfterAccountSuccess", s.SkipAfterAccountSuccess);
             s.DebugMode = Bool("debugMode", s.DebugMode);
