@@ -168,7 +168,7 @@ internal static class DevicePersistenceTests
         using(var db=new SqliteConnection("Data Source="+f.Store.LifecycleDatabasePath+";Pooling=False")){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT used||':'||reserved_through FROM device_lifetimes WHERE deleted=0";Check((string?)cmd.ExecuteScalar()=="2:2","first task did not checkpoint exact remaining uses");}
         var second=await Done(lab.StartSimulation("self",ready.Id,options).Id);
         var one=lab.Page("self",first.Id,"all",1,100).Rows;var two=lab.Page("self",second.Id,"all",1,100).Rows;
-        Check(first.DeviceIdle==1&&second.DevicesReused==0&&second.DevicesRegistered==1,"second task must recreate RAM from the preserved persistent identity");
+        Check(first.DeviceIdle==1&&second.DevicesReused==1&&second.DevicesRegistered==0,"second task must rent the preserved persistent identity from the kept pool");
         Check(one[0].DeviceId==two[0].DeviceId&&two.Select(row=>row.DeviceUsed).SequenceEqual(new[]{3,4}),"cross-task identity/count continuity lost");
     }
     static async Task MemoryHotPath()

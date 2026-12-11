@@ -1602,12 +1602,10 @@ public sealed partial class DataFileWorkspace
             // Do not clear a newer task's sideband callback if a new task started
             // while this task was draining its asynchronous cleanup.
             Interlocked.CompareExchange(ref sidebandCapture,null,liveSidebandCapture);
-            // 任务结束：清空设备池空闲句柄，释放内存；保留复用能力（下次按需重建）。
-            if (job.Devices is not null)
-            {
-                try { await job.Devices.ClearIdleAsync().ConfigureAwait(false); }
-                catch { try { await job.Devices.AbandonAsync().ConfigureAwait(false); } catch { } }
-            }
+            // 任务结束：没用尽的设备留在池里，下一次任务的线程直接从池里取，不再走注册流程。
+            // 次数用尽/失效的句柄在归还时就已经被淘汰；清理数据与历史清理仍会调用
+            // ClearIdleAsync/AbandonAsync 把槽位还给注册器。
+            // 若上一次留下了未归还的句柄，下一次 Configure 会失败，那里会重建池并 AbandonAsync。
         }
     }
 }

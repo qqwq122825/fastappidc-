@@ -81,8 +81,8 @@ internal static class DeviceLifecycleTests
     }
     static async Task UnderLimit()
     {
-        using var f=new Fixture();var first=await f.Run(Options(max:2));var before=f.Reg.Deleted;var second=await f.Run(Options(max:2));Console.WriteLine($"OBS under-limit first-deleted={before} "+Stats(f,second));
-        Check(before==0&&first.DeviceIdle==1&&second.DevicesReused==0&&second.DevicesRegistered==1&&f.Reg.Registered==2&&f.Reg.Deleted==0,"task-local RAM must be recreated without deleting under-limit identities");
+        using var f=new Fixture();var first=await f.Run(Options(max:3));var before=f.Reg.Deleted;var second=await f.Run(Options(max:3));Console.WriteLine($"OBS under-limit first-deleted={before} "+Stats(f,second));
+        Check(before==0&&first.DeviceIdle==1&&second.DevicesReused==1&&second.DevicesRegistered==0&&f.Reg.Registered==1&&f.Reg.Deleted==0,"kept pool must serve the next task without deleting under-limit identities");
     }
     static async Task StopDuringRetry()
     {

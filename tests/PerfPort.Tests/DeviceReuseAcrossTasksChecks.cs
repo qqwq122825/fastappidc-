@@ -47,6 +47,7 @@ internal static class DeviceReuseAcrossTasksChecks
                 if(finished.State!="Completed")throw new Exception("First task did not complete: "+finished.State+" "+finished.Error);
                 var slotsAfterFirst=store.ExistingSlots();
                 if(slotsAfterFirst.Length!=1)throw new Exception("First task created extra device slots: "+string.Join(",",slotsAfterFirst));
+                if(finished.DevicesRegistered!=1)throw new Exception("First task should register exactly one device, got "+finished.DevicesRegistered);
 
                 // Run 2: the user stops it early.
                 var second=lab.StartLocal("self",input,true);
@@ -61,6 +62,9 @@ internal static class DeviceReuseAcrossTasksChecks
                 var third=lab.StartLocal("self",input,true);
                 var thirdTask=lab.StartSimulation("self",third.Id,new FileSimulationRequest{Concurrency=1,UseDevicePool=true,DeviceMaxUses=1000,PublicHeaderReuse=5,PublicHeadersThroughProxy=false,DelayMs=1});
                 var final=await Finish(lab,thirdTask.Id);
+                // The third task must rent the device that stayed in the pool: no registration at all.
+                if(final.DevicesRegistered!=0)throw new Exception("Task after a stop registered "+final.DevicesRegistered+" device(s) instead of renting from the pool");
+                if(final.DevicesReused<1)throw new Exception("Task after a stop did not reuse a pooled device");
                 var slotsAfterThird=store.ExistingSlots();
                 if(slotsAfterThird.Length!=1)throw new Exception("Task after a stop provisioned a new device slot: "+string.Join(",",slotsAfterThird));
                 if(final.State!="Completed")throw new Exception("Third task did not complete: "+final.State+" "+final.Error);
