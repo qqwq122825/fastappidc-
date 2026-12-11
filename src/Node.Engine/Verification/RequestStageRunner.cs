@@ -122,8 +122,11 @@ public sealed class RequestStageRunner(TimeSpan timeout)
         IOException io=>"IO: "+io.Message+(io.InnerException is null?"":" -> "+SafeReason(io.InnerException)),
         _=>error.GetType().Name+": "+error.Message
     };
-    public async Task<T> RunAsync<T>(string stage,Func<CancellationToken,Task<T>> request,CancellationToken token)
+    public async Task<T> RunAsync<T>(string stage,Func<CancellationToken,Task<T>> request,CancellationToken token,string tokenKind="stage_budget")
     {
+        // tokenKind labels a cancellation that came from the caller's own token: "user_cancel" for the
+        // task token, "endpoint_slice" when a caller handed us a short per-endpoint budget. Without it
+        // such a cancel was reported as a user stop, which misleads every later analysis.
         token.ThrowIfCancellationRequested();using var budget=CancellationTokenSource.CreateLinkedTokenSource(token);budget.CancelAfter(Timeout);
         var timer=Stopwatch.StartNew();var outcome="Success";var detail="请求完成";var failureKind="";Exception? failure=null;
         var requestId=Interlocked.Increment(ref nextRequest);
@@ -138,7 +141,7 @@ public sealed class RequestStageRunner(TimeSpan timeout)
         {
             failure=error;
             outcome=token.IsCancellationRequested?"Cancelled":"Failed";
-            failureKind=token.IsCancellationRequested?"user_cancel":Classify(error);
+            failureKind=token.IsCancellationRequested?tokenKind:Classify(error);
             detail=SafeReason(error);
             throw;
         }
@@ -155,6 +158,6 @@ public sealed class RequestStageRunner(TimeSpan timeout)
             catch when(failure is not null){ } // Preserve the request's original failure; trace writer failure is drained separately.
         }
     }
-    public Task RunAsync(string stage,Func<CancellationToken,Task> request,CancellationToken token)
-        =>RunAsync(stage,async ct=>{await request(ct);return true;},token);
+    public Task RunAsync(string stage,Func<CancellationToken,Task> request,CancellationToken token,string tokenKind="stage_budget")
+        =>RunAsync(stage,async ct=>{await request(ct);return true;},token,tokenKind);
 }

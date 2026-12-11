@@ -84,7 +84,7 @@ public sealed class AppleAnisetteClient
                 try
                 {
                     if(stages is not null)await stages.TraceAsync("公共头/任务线程请求","由当前任务线程直接发送独立限时请求");
-                    var headers = await Stage(stages,"公共头/get_headers",ct=>RequestHeadersAsync(origin,identity,route,ct,transport),originToken).ConfigureAwait(false);
+                    var headers = await Stage(stages,"公共头/get_headers",ct=>RequestHeadersAsync(origin,identity,route,ct,transport),originToken,"endpoint_slice").ConfigureAwait(false);
                     workingOrigin = origin;return headers;
                 }
                 finally{Interlocked.Decrement(ref headerActive);}
@@ -143,8 +143,8 @@ public sealed class AppleAnisetteClient
         }
     }
 
-    private static Task<T> Stage<T>(RequestStageRunner? stages,string name,Func<CancellationToken,Task<T>> request,CancellationToken token)
-        =>stages is null?request(token):stages.RunAsync(name,request,token);
+    private static Task<T> Stage<T>(RequestStageRunner? stages,string name,Func<CancellationToken,Task<T>> request,CancellationToken token,string tokenKind="stage_budget")
+        =>stages is null?request(token):stages.RunAsync(name,request,token,tokenKind);
     private static Task Stage(RequestStageRunner? stages,string name,Func<CancellationToken,Task> request,CancellationToken token)
         =>stages is null?request(token):stages.RunAsync(name,request,token);
 

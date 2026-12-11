@@ -41,6 +41,16 @@ await Test("long_failure_details_keep_a_summary_and_a_full_sidecar_copy", () =>
     // Timeout classes are distinguished instead of being lumped together.
     Check(Node.Engine.Verification.RequestStageRunner.Classify(new Node.Engine.Verification.RequestStageTimeoutException("x",TimeSpan.FromSeconds(1),null))=="stage_budget","stage budget not classified");
     Check(Node.Engine.Verification.RequestStageRunner.Classify(new OperationCanceledException())=="user_cancel","cancel not classified");
+    // A caller-supplied short budget must not be reported as a user stop.
+    var sliceRunner=new Node.Engine.Verification.RequestStageRunner(TimeSpan.FromSeconds(10));
+    Node.Engine.Verification.RequestStageObservation? sliceObservation=null;
+    sliceRunner.Observer=o=>{sliceObservation=o;return ValueTask.CompletedTask;};
+    using(var slice=new CancellationTokenSource(150))
+    {
+        try{sliceRunner.RunAsync("公共头/get_headers",async ct=>{await Task.Delay(5000,ct);return true;},slice.Token,"endpoint_slice").GetAwaiter().GetResult();}
+        catch(OperationCanceledException){}
+    }
+    Check(sliceObservation is not null&&sliceObservation.FailureKind=="endpoint_slice",$"slice cancel mislabelled: {sliceObservation?.FailureKind}");
     Check(Node.Engine.Verification.RequestStageRunner.Classify(new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut))=="connect_timeout","connect timeout not classified");
     Console.WriteLine($"{{\"truncated_marker\":\"{observation.Detail[^24..]}\",\"detail_len\":{details[observation.ErrorId].Length}}}");
     return Task.CompletedTask;
