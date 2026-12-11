@@ -69,6 +69,11 @@ public sealed class AppleAnisetteClient
         if (identity.AdiPb is null) await EnsureProvisionedAsync(slot, identity, route, token,stages,provisioningTransport);
         provisioningCompleted?.Invoke();
         var origins = Origins();
+        // Evidence for the next run: the crash this guards against happened because the configured
+        // array arrived empty/null, and nothing recorded it at the time.
+        if (stages is not null && settings.UsableAnisetteOrigins() != settings.AnisetteOrigins)
+            await stages.TraceAsync("公共头/端点列表回退",
+                $"configured={settings.AnisetteOrigins?.Length ?? -1} 个（含 null/空白）；使用内置端点").ConfigureAwait(false);
         Exception? last = null;
         foreach (var origin in origins)
         {
