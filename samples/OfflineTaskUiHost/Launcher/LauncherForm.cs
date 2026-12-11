@@ -72,7 +72,7 @@ internal sealed partial class LauncherForm : Form
     private Label? poolTargetHint;
     private int PoolTargetValue() => lowIpMode.Checked ? (int)Math.Clamp(lowIpPoolTarget.Value, 1, 8192) : (int)mockConcurrency.Value;
     private string PoolTargetHintText() => lowIpMode.Checked
-        ? $"低IP模式：IP池目标 {PoolTargetValue():N0} 个入口（默认200，可改到400等）。"
+        ? $"低IP模式：IP池目标 {PoolTargetValue():N0} 个入口（默认200，可改到400等）。点“开始验证”即生效，不必先保存。"
         : $"多IP模式：IP池目标 = 并发数 {mockConcurrency.Value:N0}，此输入框不生效。";
     private void RefreshPoolTargetHint(){if(poolTargetHint is null||poolTargetHint.IsDisposed)return;poolTargetHint.Text=PoolTargetHintText();}
     private ProxyApiSettings CurrentSettings() => new()

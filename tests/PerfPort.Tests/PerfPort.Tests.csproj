@@ -8,6 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Node.Contracts/Node.Contracts.csproj" />
     <ProjectReference Include="../../src/Node.Engine/Node.Engine.csproj" />
+    <ProjectReference Include="../../src/Node.Real.Facade/Node.Real.Facade.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/*.cs" Link="OfflineFixtures/%(Filename)%(Extension)" />

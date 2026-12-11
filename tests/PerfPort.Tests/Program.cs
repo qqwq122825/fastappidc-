@@ -18,6 +18,24 @@ async Task<DataFileView> Finish(DataFileWorkspace lab, string id, int seconds = 
     return view;
 }
 
+await Test("start_options_override_the_saved_pool_target_without_a_save", () =>
+{
+    // The desktop sends the typed value with the start request; saved settings are only the
+    // fallback, so editing the box must take effect on the next start without pressing save.
+    var facadeType=typeof(Node.Real.Facade.RealTaskFacade);
+    var map=facadeType.GetMethod("ToFileRequest",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!;
+    var saved=new Node.Real.Facade.ProviderSettings{LowIpMode=true,LowIpPoolTarget=200,DeviceMaxUses=29,PublicHeaderReuse=5};
+    FileSimulationRequest Map(Node.Contracts.Ui.SimulationOptions options)
+        =>(FileSimulationRequest)map.Invoke(null,new object?[]{options,saved})!;
+    var typed=Map(new Node.Contracts.Ui.SimulationOptions(Concurrency:4){LowIpMode=true,LowIpPoolTarget=400});
+    Check(typed.LowIpPoolTarget==400,"typed pool target did not reach the engine: "+typed.LowIpPoolTarget);
+    var untouched=Map(new Node.Contracts.Ui.SimulationOptions(Concurrency:4));
+    Check(untouched.LowIpPoolTarget==200,"missing start override must fall back to the saved 200, got "+untouched.LowIpPoolTarget);
+    var multi=Map(new Node.Contracts.Ui.SimulationOptions(Concurrency:6){LowIpMode=false,LowIpPoolTarget=400});
+    Check(!multi.LowIpMode&&multi.LowIpPoolTarget==400,"multi-IP mode must still carry the value for display");
+    Console.WriteLine("{\"typed_target\":400,\"saved_fallback\":200,\"start_override\":true}");
+    return Task.CompletedTask;
+});
 await Test("low_ip_pool_target_is_configurable_and_defaults_to_200", async () =>
 {
     // Only the pool target projection is asserted here: proxy flow needs real SOCKS5

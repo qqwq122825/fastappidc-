@@ -8,6 +8,10 @@ public sealed record SimulationOptions(int Concurrency = 3, int TimeoutSeconds =
 {
     // Null keeps the host's existing policy; one claimed but unfinished row also occupies one slot.
     public int? MaxUnacknowledged { get; init; }
+    // Per-start overrides. Null keeps the saved settings, so a UI that edits the pool target
+    // does not have to save first.
+    public bool? LowIpMode { get; init; }
+    public int? LowIpPoolTarget { get; init; }
     public const int MaximumWindow = 65_536;
     public static bool IsValidWindow(int? value) => value is null or (>= 1 and <= MaximumWindow);
 }

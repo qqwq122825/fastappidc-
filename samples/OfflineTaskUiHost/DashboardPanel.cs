@@ -366,7 +366,11 @@ internal sealed class DashboardPanel : UserControl
                 TimeoutSeconds: (int)timeoutSeconds.Value,
                 Retries: (int)retryCount.Value,
                 HeaderUses: (int)headerUses.Value,
-                DeviceUses: (int)deviceUses.Value);
+                DeviceUses: (int)deviceUses.Value)
+            {
+                LowIpMode = lowIpMode.Checked,
+                LowIpPoolTarget = lowIpMode.Checked ? (int)Math.Clamp(lowIpPoolTarget.Value, 1, 8192) : null
+            };
             var handle = facade.StartSimulation(owner, preparedHandle.Value, options);
             runHandle = handle.Id;
             page = 0;
