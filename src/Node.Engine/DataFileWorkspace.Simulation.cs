@@ -974,7 +974,15 @@ public sealed partial class DataFileWorkspace
                                     {
                                         var measuredTimeout=verification.Evidence?.IsTimeout==true||verification.Evidence?.BusinessCode is "NET_TIMEOUT" or "STAGE_TIMEOUT"||verification.Outcome==AccountOutcome.Timeout&&verification.Evidence is null;
                                         var retry=attempt<options.ProxyRetryCount;
-                                        if(lease is not null&&verification.Evidence?.BusinessCode is not("NET_PROXY" or "NET_PROXY_AUTH")&&verification.Evidence?.HttpStatus!=503)
+                                        // EC:-1 means Apple refused to process the request for this exit:
+                                        // retire the entry at once instead of only cooling it. Eviction is
+                                        // idempotent and never revokes a peer's healthy lease, so a second
+                                        // worker hitting the same dead entry just re-reports nothing.
+                                        if(lease is not null&&verification.Evidence?.BusinessCode is AppleVerdict.CannotProcessRetryCode)
+                                        {
+                                            job.LivePool!.Evict(lease);Interlocked.Increment(ref proxyEntryFailures);
+                                        }
+                                        else if(lease is not null&&verification.Evidence?.BusinessCode is not("NET_PROXY" or "NET_PROXY_AUTH")&&verification.Evidence?.HttpStatus!=503)
                                             job.LivePool!.ReportQualityFailure(lease);
                                         // Even with zero extra attempts, the NEXT account must not reuse
                                         // this failed route.503 also rotates, but is not penalized as a bad IP.

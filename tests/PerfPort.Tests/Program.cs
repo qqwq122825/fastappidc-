@@ -18,6 +18,28 @@ async Task<DataFileView> Finish(DataFileWorkspace lab, string id, int seconds = 
     return view;
 }
 
+await Test("evicting_a_dead_exit_is_idempotent_and_keeps_peers_alive", async () =>
+{
+    // EC:-1 retires the exit immediately; another worker already holding it must keep working,
+    // and a second report on the same (already removed) entry must not double count.
+    var pool=new ExpiringProxyPool(2,600);
+    pool.Merge([new LiveProxyEntry("198.51.100.201:9001",1),new LiveProxyEntry("198.51.100.202:9002",2)],pool.Timestamp);
+    var first=await pool.AcquireAsync(waitForRefill:false);
+    var peer=await pool.AcquireAsync(waitForRefill:false);
+    Check(first.Valid&&peer.Valid,"fixture leases invalid");
+    var evictedAddress=first.Value.Address;
+    pool.Evict(first);
+    Check(pool.Snapshot().Evicted==1,"first eviction not counted: "+pool.Snapshot().Evicted);
+    pool.Evict(first);
+    Check(pool.Snapshot().Evicted==1,"repeated eviction double counted: "+pool.Snapshot().Evicted);
+    Check(peer.Valid,"eviction revoked a healthy peer lease");
+    var next=await pool.AcquireAsync(waitForRefill:false);
+    Check(next.Valid,"pool has no healthy exit left after one eviction");
+    Check(!string.Equals(next.Value.Address,evictedAddress,StringComparison.OrdinalIgnoreCase),"acquire returned the evicted exit again");
+    Check(pool.Snapshot().Available==1,"available exits after eviction: "+pool.Snapshot().Available);
+    Console.WriteLine($"{{\"evicted_once\":true,\"peer_lease_valid\":true,\"remaining_available\":{pool.Snapshot().Available}}}");
+    peer.Dispose();next.Dispose();
+});
 await Test("provider_settings_survive_a_process_restart_on_disk", async () =>
 {
     // Same store the host writes on save/close: a brand-new instance must read it back.
