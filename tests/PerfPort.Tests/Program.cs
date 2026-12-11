@@ -33,6 +33,11 @@ await Test("gateway_mode_parses_the_endpoint_and_never_drops_its_only_entry", ()
     Check(s1!=s3,"a new session did not change the route");
     Check(s1.EndsWith("-session-W7-sessTime-5-switch-0"),"session name not embedded: "+s1);
     Check(a.RouteForConnection().Credential!.UserName==a.UserPerConnection,"per-connection route carries the bare account");
+    // 强制换出口：从账号里取出 custom，拼出供应商的 /update 地址（实测调用后同会话立即换 IP）。
+    Check(a.CustomId=="29776","custom id not extracted: "+a.CustomId);
+    var update=a.UpdateUri("W7");
+    Check(update is not null&&update.ToString().Contains("custom=29776")&&update.ToString().Contains("session=W7"),"update uri wrong: "+update);
+    Check(Node.Engine.Apple.AppleGatewaySettings.Parse("h:1:u:p")!.UpdateUri("W7") is null,"update uri invented without a custom id");
     var b=Node.Engine.Apple.AppleGatewaySettings.Parse("u:p@host.example:1080");
     Check(b is not null&&b.HostPort=="host.example:1080"&&b.User=="u","at-form not parsed");
     Check(Node.Engine.Apple.AppleGatewaySettings.Parse("garbage") is null,"garbage accepted");

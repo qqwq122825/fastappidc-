@@ -316,8 +316,21 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         public HttpClient Apple(string proxyAddress)=>Client(RouteFor(proxyAddress),proxyAddress);
         /// <summary>网关模式下的会话标识：换代次即换 IP（同一代次内保持同一出口）。</summary>
         private int routeGeneration;
-        /// <summary>失败需要换出口时调用：代次 +1 → 新连接（网关按会话分配新 IP）。</summary>
-        public void RotateRoute() => Interlocked.Increment(ref routeGeneration);
+        /// <summary>失败需要换出口时调用：对该会话请求网关强制换 IP，并丢弃现有连接。</summary>
+        public void RotateRoute()
+        {
+            Interlocked.Increment(ref routeGeneration);
+            var gateway=owner.settings.Gateway;
+            if(gateway is null)return;
+            var session=SessionId();
+            if(gateway.UpdateUri(session) is { } update)
+            {
+                // 一次普通 HTTP 调用；失败也无所谓，下一条连接仍可能拿到新出口。
+                _=Task.Run(async () => { try{ using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(10)}; await http.GetAsync(update).ConfigureAwait(false); }catch{ } });
+            }
+            // 让下次请求重新建连：旧连接还挂在旧 IP 上。
+            gatewayA?.Dispose();gatewayA=null;gatewayB?.Dispose();gatewayB=null;
+        }
         public AppleProxyRoute RouteFor(string address)
         {
             var gateway=owner.settings.Gateway;
@@ -330,8 +343,8 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         // 每个 worker 一个 Session：种子在构造时分配，保证不同 worker 的会话不同（=不同出口 IP）。
         private readonly string sessionSeed = Interlocked.Increment(ref sessionCounter).ToString("x");
         private static int sessionCounter;
-        private string SessionId()
-            => (sessionSeed + Interlocked.CompareExchange(ref routeGeneration,0,0).ToString("x2")).ToUpperInvariant();
+        // 会话名固定：换 IP 由网关的 /update 完成，会话本身不变（同一个 worker 始终一个会话）。
+        private string SessionId() => sessionSeed.ToUpperInvariant();
         public HttpClient HeaderClient(string? address)
         {
             var key=string.IsNullOrWhiteSpace(address)?"direct":address.Trim();
