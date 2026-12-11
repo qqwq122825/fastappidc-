@@ -103,7 +103,7 @@ await Test("long_failure_details_keep_a_summary_and_a_full_sidecar_copy", () =>
     runner.TraceAsync("公共头/账号绑定","ok").AsTask().GetAwaiter().GetResult();
     Check(!seen[^1].Truncated&&seen[^1].ErrorId.Length==0,"short detail wrongly marked truncated");
     // Timeout classes are distinguished instead of being lumped together.
-    Check(Node.Engine.Verification.RequestStageRunner.Classify(new Node.Engine.Verification.RequestStageTimeoutException("x",TimeSpan.FromSeconds(1),null))=="stage_budget","stage budget not classified");
+    Check(Node.Engine.Verification.RequestStageRunner.Classify(new Node.Engine.Verification.RequestStageTimeoutException("x",TimeSpan.FromSeconds(1),null!))=="stage_budget","stage budget not classified");
     Check(Node.Engine.Verification.RequestStageRunner.Classify(new OperationCanceledException())=="user_cancel","cancel not classified");
     // A caller-supplied short budget must not be reported as a user stop.
     var sliceRunner=new Node.Engine.Verification.RequestStageRunner(TimeSpan.FromSeconds(10));

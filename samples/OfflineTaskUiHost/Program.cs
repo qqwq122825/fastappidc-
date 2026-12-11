@@ -81,41 +81,6 @@ internal static class Program
         return 0;
     }
 
-    private static Panel BuildStatusBar(ProviderSettingsStore store, Action openWeb, Action openSettings, Action clearData, Action showHistory)
-    {
-        var assembly = typeof(Program).Assembly;
-        var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-            ?? assembly.GetName().Version?.ToString() ?? "-";
-        var buildDate = assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-            .FirstOrDefault(item => item.Key == "BuildDateUtc8")?.Value ?? "-";
-        var shortVersion = version.Split('+')[0];
-        var revision = version.Contains('+') ? version[(version.IndexOf('+') + 1)..] : "";
-        if (revision.Length > 7) revision = revision[..7];
-
-        var bar = new Panel { Dock = DockStyle.Top, Height = 38, BackColor = Color.White, Padding = new Padding(14, 0, 14, 0) };
-        var port = Math.Clamp(store.Load().ListenPort, 1024, 65535);
-        var text = new Label
-        {
-            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.FromArgb(74, 96, 114),
-            Text = $"服务运行中 · v{shortVersion}{(revision.Length > 0 ? " · " + revision : "")} · {buildDate} · http://127.0.0.1:{port} · PID {Environment.ProcessId} · 仅本机"
-        };
-        var history = new Button { Text = "历史任务", Dock = DockStyle.Right, Width = 92, FlatStyle = FlatStyle.System };
-        history.Click += (_, _) => showHistory();
-        var clear = new Button { Text = "清理数据", Dock = DockStyle.Right, Width = 92, FlatStyle = FlatStyle.System };
-        clear.ForeColor = Color.FromArgb(180, 35, 24);
-        clear.Click += (_, _) => clearData();
-        var web = new Button { Text = "打开网页", Dock = DockStyle.Right, Width = 96, FlatStyle = FlatStyle.System };
-        web.Click += (_, _) => openWeb();
-        var settings = new Button { Text = "设置", Dock = DockStyle.Right, Width = 72, FlatStyle = FlatStyle.System };
-        settings.Click += (_, _) => openSettings();
-        bar.Controls.Add(text);
-        bar.Controls.Add(history);
-        bar.Controls.Add(clear);
-        bar.Controls.Add(web);
-        bar.Controls.Add(settings);
-        return bar;
-    }
-
     private static ProxyApiSettings TaskView(ProviderSettings settings) => new()
     {
         SourceUrl = settings.SourceUrl, ProxyKind = ProxyKind.Socks5, Concurrency = settings.Concurrency,
@@ -157,86 +122,6 @@ internal static class Program
             store.Save(current);
         }
         catch { /* 迁移是尽力而为，失败时用默认值继续。 */ }
-    }
-
-    private static void ClearData(string dataRoot)
-    {
-        try
-        {
-            foreach (var name in new[] { "tasks", "file-cache" })
-            {
-                var path = Path.Combine(dataRoot, name);
-                if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
-            }
-            var history = Path.Combine(dataRoot, "history.sqlite");
-            if (File.Exists(history)) File.Delete(history);
-            MessageBox.Show($"已清理数据目录：{dataRoot}\n历史任务与缓存已删除，外部 TXT 和代理设置保留。", "清理数据", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        catch (Exception error)
-        {
-            MessageBox.Show(error.Message, "清理失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-    }
-
-    private static void ShowSettings(ProviderSettingsStore store, string dataRoot)
-    {
-        var current = store.Load();
-        using var dialog = new Form
-        {
-            Text = "设置", StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
-            MinimizeBox = false, MaximizeBox = false, ClientSize = new Size(470, 320), ShowInTaskbar = false
-        };
-        var content = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 5 };
-        content.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
-        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        var enableHttp = new CheckBox { Text = "允许外部 HTTP 访问", Checked = current.ExternalHttp, AutoSize = true };
-        var port = new NumericUpDown { Minimum = 1024, Maximum = 65535, Value = Math.Clamp(current.ListenPort, 1024, 65535), Width = 120 };
-        var password = new TextBox { Text = current.AccessPassword, UseSystemPasswordChar = true, Dock = DockStyle.Fill };
-        void Field(int row, string text, Control control)
-        {
-            content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            content.Controls.Add(new Label { Text = text, AutoSize = true, Margin = new Padding(0, 8, 8, 0) }, 0, row);
-            control.Margin = new Padding(0, 8, 0, 0);
-            content.Controls.Add(control, 1, row);
-        }
-        content.Controls.Add(enableHttp, 0, 0);
-        content.SetColumnSpan(enableHttp, 2);
-        content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        Field(1, "服务端口（内外共用）", port);
-        Field(2, "访问密码", password);
-        var note = new Label
-        {
-            AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray, Margin = new Padding(0, 18, 0, 0),
-            Text = "本地和外部共用上述端口；关闭外部仅监听127.0.0.1。外部 HTTP 不加密，仅适合可信网络；本程序不会开放防火墙。应用后重启网页服务，终止当前任务。"
-        };
-        content.Controls.Add(note, 0, 3);
-        content.SetColumnSpan(note, 2);
-        content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var footer = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(18, 0, 18, 14) };
-        var cancel = new Button { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var apply = new Button { Text = "应用并重启服务", AutoSize = true, DialogResult = DialogResult.OK };
-        footer.Controls.Add(apply);
-        footer.Controls.Add(cancel);
-        dialog.Controls.Add(content);
-        dialog.Controls.Add(footer);
-        dialog.AcceptButton = apply;
-        dialog.CancelButton = cancel;
-        if (dialog.ShowDialog() == DialogResult.OK)
-        {
-            try
-            {
-                if (enableHttp.Checked && string.IsNullOrEmpty(password.Text))
-                {
-                    MessageBox.Show(dialog, "允许外部 HTTP 访问时必须设置访问密码。", "设置未保存", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-                current.ListenPort = (int)port.Value;
-                current.AccessPassword = password.Text;
-                current.ExternalHttp = enableHttp.Checked;
-                store.Save(current);
-            }
-            catch (Exception error) { MessageBox.Show(dialog, error.Message, "设置未保存", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-        }
     }
 
     private static void MapWebAssets(WebApplication app)

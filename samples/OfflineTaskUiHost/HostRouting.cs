@@ -213,11 +213,20 @@ internal static class HostRouting
             return await Task.Run(() => facade.DeleteHistory(owner, segments[3]), token).ConfigureAwait(false);
         }
 
-        // 历史窗口：按任务 id 打开只读视图。
+        // 历史窗口：按任务 id 打开只读视图。只查不改，主任务运行中也能看
+        // （SelectHistory 会切换当前任务并在忙碌时拒绝，那是"切换"专用）。
         if (method == HttpMethod.Get && route.StartsWith("/files/") && route.Split('/').Length == 3)
         {
             var segments = route.Split('/');
-            return await Task.Run(() => facade.SelectHistory(owner, segments[2]), token).ConfigureAwait(false);
+            return await Task.Run(() => facade.ViewOf(owner, Guid.Parse(segments[2])), token).ConfigureAwait(false);
+        }
+
+        // 主窗口：从历史切到某个任务查看（会切换 current，忙碌时按设计拒绝）。
+        if (route.StartsWith("/files/history/") && route.EndsWith("/select", StringComparison.Ordinal) && method == HttpMethod.Post)
+        {
+            var segments = route.Split('/');
+            if (segments.Length != 5) throw new InvalidOperationException("历史切换路径无效：" + path);
+            return await Task.Run(() => facade.SelectHistory(owner, segments[3]), token).ConfigureAwait(false);
         }
 
         if (route == "/activity")

@@ -211,7 +211,8 @@ internal sealed partial class LauncherForm
         fileRowsPolling=true;
         try
         {
-            var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)]; var stamp = $"{view.Id}/{view.State}/{view.RowsCommitted}/{view.DeferredRetriesCompleted}/{view.PreviewContentVersion}/{dataPage}/{category}/{resultQuery}";
+            var category = FileCategories[Math.Max(0, fileCategory.SelectedIndex)]; // RowsFinished 必须进标记：提交头被慢行卡住时 RowsCommitted 不动，而实时队列仍在增长。
+            var stamp = $"{view.Id}/{view.State}/{view.RowsCommitted}/{view.RowsFinished}/{view.DeferredRetriesCompleted}/{view.PreviewContentVersion}/{dataPage}/{category}/{resultQuery}";
             if (stamp != fileRowsStamp)
             {
                 var requestedPage = dataPage;var askedQuery=resultQuery;

@@ -180,15 +180,6 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         return totalRows;
     }
 
-    /// <summary>导出文件名（带 UTC+8 时间与行数），对齐主界面命名。</summary>
-    public static string ExportFileName(ResultCategory category, long rows)
-    {
-        var time = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd_HH-mm-ss", System.Globalization.CultureInfo.InvariantCulture);
-        var name = category == ResultCategory.All ? "全部结果" : ResultCategories.Label(category);
-        var ext = category == ResultCategory.All ? "zip" : "txt";
-        return $"{time}_{name}({rows.ToString(System.Globalization.CultureInfo.InvariantCulture)})_账号密码.{ext}";
-    }
-
     private long CategoryCount(string owner, string id, string category)
         => workspace.PageCommitted(owner, id, category, 1, 1).Total;
 
@@ -269,24 +260,6 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         return workspace.StartSimulation(key, sourceId.ToString("N"),
             ToFileRequest(options, settings), first,
             (requested, token) => RefillAsync(pool, settings, requested, token));
-    }
-
-    /// <summary>契约外：返回引擎原生分页。</summary>
-    public DataFilePage PageRows(Guid owner, Guid id, string category, int page, int size, string query = "")
-        => workspace.PageCommitted(Key(owner), id.ToString("N"), category, page + 1, size, query);
-
-    /// <summary>契约外：完整行投影（含 SRP/设备/HTTP/业务码/阶段），供 14 列网格显示。</summary>
-    public DataFilePage PageRowsEx(Guid owner, Guid id, ResultCategory category, int page, int size)
-    {
-        var engineCategory = category == ResultCategory.All ? "all" : CategoryToEngine[category];
-        var committed = workspace.PageCommitted(Key(owner), id.ToString("N"), engineCategory, page + 1, size);
-        if (committed.Rows.Count > 0 || engineCategory == "all") return committed;
-        // 计数器统计的是"已产生"，结果表只暴露有序提交前缀；任务运行中两者会出现缺口
-        // （一个慢行卡住提交头时，后面的行就查不到）。此时回退到实时队列，把待提交行也显示出来。
-        var view = workspace.Get(Key(owner), id.ToString("N"));
-        if (view.State != "Running") return committed;
-        var live = workspace.Page(Key(owner), id.ToString("N"), engineCategory, 1, size);
-        return live.Rows.Count > 0 ? live : committed;
     }
 
     /// <summary>总行数是否已确定（扫描中返回 false，UI 显示“统计中”）。</summary>
