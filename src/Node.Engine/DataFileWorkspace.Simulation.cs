@@ -1134,11 +1134,16 @@ public sealed partial class DataFileWorkspace
                                         // retire the entry at once instead of only cooling it. Eviction is
                                         // idempotent and never revokes a peer's healthy lease, so a second
                                         // worker hitting the same dead entry just re-reports nothing.
-                                        if(lease is not null&&verification.Evidence?.BusinessCode is AppleVerdict.CannotProcessRetryCode)
+                                        // Exit-level faults retire the entry at once. The pre-lease probe only
+                                        // proves the SOCKS5 greeting answers; a proxy that then refuses the
+                                        // CONNECT to the target (or resets it) surfaces here as NET_PROXY /
+                                        // NET_NETWORK, and keeping it only repeats the failure.
+                                        var code=verification.Evidence?.BusinessCode;
+                                        if(lease is not null&&code is AppleVerdict.CannotProcessRetryCode or "NET_PROXY" or "NET_PROXY_AUTH" or "NET_NETWORK")
                                         {
                                             job.LivePool!.Evict(lease);Interlocked.Increment(ref proxyEntryFailures);
                                         }
-                                        else if(lease is not null&&verification.Evidence?.BusinessCode is not("NET_PROXY" or "NET_PROXY_AUTH")&&verification.Evidence?.HttpStatus!=503)
+                                        else if(lease is not null&&code is not("NET_PROXY" or "NET_PROXY_AUTH")&&verification.Evidence?.HttpStatus!=503)
                                             job.LivePool!.ReportQualityFailure(lease);
                                         // Even with zero extra attempts, the NEXT account must not reuse
                                         // this failed route.503 also rotates, but is not penalized as a bad IP.

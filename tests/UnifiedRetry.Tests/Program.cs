@@ -11,6 +11,8 @@ using Node.Engine.Verification;
 var cases=new List<object>();var specs=new List<Spec>();
 foreach(var ec in new long[]{-332000,-22404,-22405,-1}){var value=ec;specs.Add(new("EC:"+ec,()=>FromEc(value,""),"Timeout"));}
 specs.Add(new("EC:-1_screenshot",()=>FromEc(-1,"We cannot process your request, please try again later."),"Timeout"));
+specs.Add(new("NET_PROXY",()=>new(AccountOutcome.Timeout,Evidence:new(null,"NET_PROXY"),Retryable:true),"Timeout"));
+specs.Add(new("NET_NETWORK",()=>new(AccountOutcome.Timeout,Evidence:new(null,"NET_NETWORK"),Retryable:true),"Timeout"));
 foreach(var text in new[]{"This action could not be completed. Try again.","This action cannot be completed at this time."}){var value=text;specs.Add(new(AppleVerdict.Classify(null,text).Code,()=>FromEc(null,value),"Timeout"));}
 foreach(var status in new[]{407,429,500,502,503,504,404,501}){var value=status;specs.Add(new("HTTP:"+status,()=>HttpFailure(value),"Timeout"));}
 foreach(var code in new[]{"NET_TIMEOUT","STAGE_TIMEOUT","NET_PROXY","NET_TLS","NET_NETWORK"}){var value=code;specs.Add(new(code,()=>new(AccountOutcome.Timeout,Evidence:new(null,value){IsTimeout=value is "NET_TIMEOUT" or "STAGE_TIMEOUT"},Retryable:true),"Timeout"));}
@@ -49,7 +51,7 @@ async Task Run(Spec spec,int retries,bool single)
  // EC:-1 retires the exit that refused the request: one per attempt, and only once when the
 // same entry is retried (a repeated Evict on an already-removed node is a no-op). Apple-side
 // transient codes must not remove anything.
- if(spec.Name.StartsWith("EC:-1"))Check(final.ProxyPoolEvicted==(single?1:retries+1),spec.Name+" evicted:"+final.ProxyPoolEvicted);
+ if(spec.Name.StartsWith("EC:-1")||spec.Name is "NET_PROXY" or "NET_NETWORK")Check(final.ProxyPoolEvicted==(single?1:retries+1),spec.Name+" evicted:"+final.ProxyPoolEvicted);
  else if(spec.Name is "EC:-332000" or "EC:-22404" or "EC:-22405" or "Other_explicit_retry")Check(final.ProxyPoolEvicted==0,spec.Name+" evicted:"+final.ProxyPoolEvicted);
  Check(final.State=="Completed"&&final.RowsCommitted==2&&final.RowsRecovered==0,spec.Name+" lost/placeholder row");Check(row.Status==spec.Expected,spec.Name+" category:"+row.Status);Check(verifier.FirstCalls==expectedCalls,spec.Name+" calls:"+verifier.FirstCalls);Check(reg.Registered==1&&reg.Rebind==0&&verifier.Devices.Distinct().Count()==1,spec.Name+" forced header/device replacement");Check(final.DeferredTimeoutsQueued==0&&final.DeferredRetriesCompleted==0,spec.Name+" extra end queue");Check(final.DeviceUsesStarted==2,spec.Name+" logical account use overcharged");Check(reg.Move==(spec.Expected=="Timeout"&&!single?retries+1:0),spec.Name+" route count:"+reg.Move);cases.Add(new{scenario=spec.Name,retries,singleRoute=single,calls=verifier.FirstCalls,row.Status,row.BusinessCode,row.HttpStatus,row.TimeoutCount,reg.Registered,reg.Rebind,reg.Move,final.DeferredTimeoutsQueued,final.RowsRecovered,final.DeviceUsesStarted});
 }
