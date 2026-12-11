@@ -777,7 +777,8 @@ public sealed partial class DataFileWorkspace
             var started=Stopwatch.GetTimestamp();
             try
             {
-                return await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,proxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse),options.DeviceMaxUses,prepareToken);
+                return await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,proxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse,
+                    ProvisionThroughProxy:options.GatewayMode),options.DeviceMaxUses,prepareToken);
             }
             finally{RecordStage("DevicePrepare",started);RecordStage("DevicePoolWarmup",started);PublishPool();}
         }
@@ -857,7 +858,8 @@ public sealed partial class DataFileWorkspace
             {
                 if(job.Devices is null)return;
                 using var traceScope=requestStages.BeginScope(row,attempt,workerProxyAddress);
-                held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,workerProxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse,FreshPreparationProxy),options.DeviceMaxUses,token);
+                held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,workerProxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse,FreshPreparationProxy,
+                    ProvisionThroughProxy:options.GatewayMode),options.DeviceMaxUses,token);
                 await AlignDeviceRoute(row,attempt,token);
                 deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,token);
             }
@@ -877,7 +879,8 @@ public sealed partial class DataFileWorkspace
                         }
                         await ReleaseDevice();
                         using var traceScope=requestStages.BeginScope(row,attempt+1,workerProxyAddress);
-                        held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,workerProxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse,FreshPreparationProxy,Transport:verifierSession as IAccountVerifierTransport),options.DeviceMaxUses,preparingToken);
+                        held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,workerProxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse,FreshPreparationProxy,Transport:verifierSession as IAccountVerifierTransport,
+                            ProvisionThroughProxy:options.GatewayMode),options.DeviceMaxUses,preparingToken);
                         await AlignDeviceRoute(row,attempt+1,preparingToken);
                         deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,preparingToken);
                         if(workerProxy is not null)job.LivePool!.ReportPreparationSuccess(workerProxy);

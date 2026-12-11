@@ -1,3 +1,4 @@
+using Node.Engine.Apple;
 using System.Text;
 
 namespace Node.Engine.Verification;
@@ -7,7 +8,9 @@ public sealed record DeviceRegistrationRequest(string Owner, string TaskId, int 
     bool ForceNewIdentity=false,object? FreshPreparationScope=null,
     // Optional worker-owned transports. Registration then reuses the clients the worker
     // already holds instead of building one per HTTP call.
-    IAccountVerifierTransport? Transport=null);
+    IAccountVerifierTransport? Transport=null,
+    // 网关模式：注册链路也要走代理（此时凭据由 RouteFactory 提供，地址里不带账号）。
+    bool ProvisionThroughProxy=false, Func<string,object?>? RouteFactory=null);
 /// <summary>Two long-lived clients per worker. They differ only in TLS policy: <see cref="Apple"/>
 /// may add the configured extra root for Apple hosts, <see cref="Anisette"/> must not.</summary>
 public interface IAccountVerifierTransport
@@ -120,4 +123,10 @@ public interface IAccountVerifierSessionFactory
 public interface IRouteRotator
 {
     void RotateRoute();
+}
+
+/// <summary>网关模式：把池里的地址换成"带凭据与会话"的路由，供注册链路使用。</summary>
+public interface IGatewayRouteProvider
+{
+    AppleProxyRoute RouteFor(string address);
 }

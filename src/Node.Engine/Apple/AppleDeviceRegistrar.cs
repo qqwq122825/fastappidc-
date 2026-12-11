@@ -113,12 +113,22 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
             {
                 lock(sync){known[slot]=true;if(phase==1){registering--;preparingHeaders++;phase=2;}}
             }
-            var route=request.PublicHeadersThroughProxy?AppleProxyRoute.Parse(address):null;
+            // 网关模式：注册链路走代理（RouteFactory 带凭据与会话）；公共头仍按开关，默认直连。
+            AppleProxyRoute? ProvisionRoute()
+            {
+                if(!request.ProvisionThroughProxy&&!request.PublicHeadersThroughProxy)return null;
+                var gateway=anisette.Settings.Gateway;
+                // 网关模式：设备注册用独立的一条粘性会话（d<slot>），与账号验证互不影响。
+                if(gateway is not null&&gateway.Matches(address))return gateway.RouteForSession("d"+request.WorkerSlot.ToString("x"));
+                return AppleProxyRoute.Parse(address);
+            }
+            var route=ProvisionRoute();
+            var headerRoute=request.PublicHeadersThroughProxy?ProvisionRoute():null;
             // The switch is all-or-nothing: checked means provisioning AND public headers travel on
             // the exit; unchecked (default) means both go direct and only verification uses the exit.
-            var headersTransport=route is null?null:request.Transport?.Anisette(address);
+            var headersTransport=headerRoute is null?null:request.Transport?.Anisette(address);
             var provisioningTransport=route is null||identity.AdiPb is not null?null:request.Transport?.Apple(address);
-            var headers=await anisette.GetHeadersAsync(slot,identity,route,token,request.Stages,Provisioned,headersTransport,provisioningTransport).ConfigureAwait(false);
+            var headers=await anisette.GetHeadersAsync(slot,identity,headerRoute,token,request.Stages,Provisioned,headersTransport,provisioningTransport).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             var lifetime=await anisette.Store.Lifetimes.ForAsync(slot,identity.DeviceId,token).ConfigureAwait(false);accepted=true;
             if(request.ForceNewIdentity)lock(sync)freshPreparations.GetValue(FreshKey(request),_=>new FreshPreparation()).Accepted=true;

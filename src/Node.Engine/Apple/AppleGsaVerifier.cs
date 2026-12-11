@@ -295,7 +295,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         return Timed(Result(AccountOutcome.PasswordCorrect, "EC:0", "", status));
     }
 
-    private sealed class Session(AppleGsaVerifier owner) : IAccountVerifierSession,IAccountVerifierPreparation,IAccountVerifierTransport,Node.Engine.Verification.IRouteRotator
+    private sealed class Session(AppleGsaVerifier owner) : IAccountVerifierSession,IAccountVerifierPreparation,IAccountVerifierTransport,Node.Engine.Verification.IRouteRotator,IGatewayRouteProvider
     {
         private HttpClient? http;
         private string routeKey="";
@@ -318,14 +318,14 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         private int routeGeneration;
         /// <summary>失败需要换出口时调用：代次 +1 → 新连接（网关按会话分配新 IP）。</summary>
         public void RotateRoute() => Interlocked.Increment(ref routeGeneration);
-        public AppleProxyRoute RouteFor(string? address)
+        public AppleProxyRoute RouteFor(string address)
         {
             var gateway=owner.settings.Gateway;
             if(gateway is not null&&gateway.Matches(address))
                 // 每个 worker 一个粘性会话：同一账号的 init/complete 及其重试都在同一出口 IP 上；
                 // 只有"这个 IP 被判坏"（换代次）时才换会话 → 换 IP。
                 return gateway.RouteForSession(SessionId());
-            return AppleProxyRoute.Parse(address!)!;
+            return AppleProxyRoute.Parse(address)!;
         }
         // 每个 worker 一个 Session：种子在构造时分配，保证不同 worker 的会话不同（=不同出口 IP）。
         private readonly string sessionSeed = Interlocked.Increment(ref sessionCounter).ToString("x");

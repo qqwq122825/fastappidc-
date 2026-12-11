@@ -57,6 +57,7 @@ public sealed class AppleAnisetteClient
     }
 
     public AppleDeviceStateStore Store => store;
+    public AppleVerificationSettings Settings => settings;
 
     /// <summary>Returns fresh public headers, provisioning the slot identity on first use.</summary>
     public Task<ApplePublicHeaders> GetHeadersAsync(string slot, AppleDeviceIdentity identity, CancellationToken token)
