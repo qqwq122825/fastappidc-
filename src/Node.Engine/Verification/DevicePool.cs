@@ -41,7 +41,7 @@ public sealed class DevicePool
                         var compatible=candidate.Device.State is IProxyBoundDevice bound
                             ?bound.PublicHeadersThroughProxy==request.PublicHeadersThroughProxy&&bound.ReuseLimit==request.PublicHeaderReuse
                             :!request.PublicHeadersThroughProxy;
-                        if(!candidate.Invalid&&candidate.Used<useLimit&&compatible){leased++;reused++;transferring=true;live.Add(candidate);return new(this,candidate);}
+                        if(!candidate.Invalid&&candidate.Used<useLimit&&compatible){leased++;reused++;transferring=true;live.Add(candidate);return new(this,candidate,reused:true);}
                         ids.Remove(candidate.Device.Id);retired++;old=candidate;
                     }
                 }
@@ -121,7 +121,9 @@ public sealed class DevicePool
     public sealed class Lease : IAsyncDisposable
     {
         private DevicePool? pool;private readonly Entry node;
-        internal Lease(DevicePool pool,Entry node){this.pool=pool;this.node=node;}
+        internal Lease(DevicePool pool,Entry node,bool reused=false){this.pool=pool;this.node=node;Reused=reused;}
+        /// <summary>True when the pool handed back an idle device instead of registering one.</summary>
+        public bool Reused{get;}
         public RegisteredDevice Device=>node.Device;
         public int Used{get{var owner=pool??throw new ObjectDisposedException(nameof(Lease));lock(owner.sync)return node.Used;}}
         public bool CanUse{get{var owner=pool;if(owner is null)return false;lock(owner.sync)return !node.Invalid&&node.Used<node.Limit;}}

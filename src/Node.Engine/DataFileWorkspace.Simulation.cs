@@ -307,8 +307,23 @@ public sealed partial class DataFileWorkspace
             }
         }
         long accountsSkipped=job.View.AccountsSkipped;
+        // One bounded sample per second; flushed into the terminal diagnostics so a slow
+        // "设备准备" can be located in time instead of guessed from the final counters.
+        var poolTimeline=new System.Collections.Concurrent.ConcurrentQueue<(int AtSec,int Leased,int Idle,int Registering,long PreparationFailures)>();
+        var poolSampleTick=-1;
+        void SamplePool()
+        {
+            if(job.Devices is null)return;
+            var at=(int)(job.View.ElapsedMs/1000);
+            if(at<=poolSampleTick)return;
+            poolSampleTick=at;
+            var snap=job.Devices.Snapshot();
+            poolTimeline.Enqueue((at,snap.Leased,snap.Idle,snap.Registering,job.View.DevicePreparationFailures));
+            while(poolTimeline.Count>3600)poolTimeline.TryDequeue(out _);
+        }
         void PublishPool()
         {
+            SamplePool();
             PublishPreflightProgress();PublishDevices(job);using(workspaceLock.Observe(sync,"PublishPool.Counters"))job.View=job.View with{AccountsSkipped=Interlocked.Read(ref accountsSkipped),ActiveStages=ActiveStageSnapshot(),DebugAttemptsWritten=Interlocked.Read(ref tracesWritten),BusinessTimeouts=Interlocked.Read(ref businessTimeouts),DeferredTimeoutsQueued=Interlocked.Read(ref deferredQueued),DeferredRetriesCompleted=Interlocked.Read(ref deferredCompleted),DeferredRetriesResolved=Interlocked.Read(ref deferredResolved),DeferredRetryPhase=deferredPhase};if(accountSuccess is not null)using(workspaceLock.Observe(sync,"PublishPool.AccountIndex"))job.View=job.View with{AccountsSucceeded=accountSuccess.SucceededAccounts,AccountSuccessWriteMs=accountSuccess.WriteMilliseconds,AccountSuccessWritten=accountSuccess.WrittenAccounts,AccountSuccessPendingPeak=accountSuccess.PendingPeak};
             if(job.LivePool is null)return;var pool=job.LivePool.Snapshot();using(workspaceLock.Observe(sync,"PublishPool.Proxy"))job.View=job.View with{ProxyNodeCount=pool.Available,ProxyPoolAvailable=pool.Available,ProxyPoolUsable=pool.Usable,ProxyPoolTarget=pool.Target,ProxyPoolRefillFloor=pool.RefillFloor,ProxyPoolExpired=pool.Expired,ProxyPoolEvicted=pool.Evicted,ProxyPoolCooling=pool.Cooling,ProxyPoolRefills=pool.Refills,ProxyPoolDraining=pool.Draining,ProxyPoolRetained=pool.Retained,ProxyPoolRotations=pool.Rotations,ProxyPoolState=pool.State,ProxyPoolError=pool.Error,ProxyEntryFailures=Interlocked.Read(ref proxyEntryFailures),BusinessTimeouts=Interlocked.Read(ref businessTimeouts),DeferredTimeoutsQueued=Interlocked.Read(ref deferredQueued),DeferredRetriesCompleted=Interlocked.Read(ref deferredCompleted),DeferredRetriesResolved=Interlocked.Read(ref deferredResolved),DeferredRetryPhase=deferredPhase,DebugAttemptsWritten=Interlocked.Read(ref tracesWritten)};
         }
@@ -418,6 +433,24 @@ public sealed partial class DataFileWorkspace
             lock(sync)if(job.View.State=="Running")job.View=job.View with{RowsRead=Math.Max(job.View.RowsRead??0,Math.Max(job.View.RowsCommitted,Math.Min(Interlocked.Read(ref producedRows),job.View.RowsCommitted+capacity)))};
             PublishPreflightProgress();
         }
+        // Collapse the per-second pool samples into five-second buckets: max leased and max
+        // "preparing" plus the preparation-failure delta of that window.
+        static object[] Bucketize((int AtSec,int Leased,int Idle,int Registering,long PreparationFailures)[] samples)
+        {
+            var buckets=new List<object>();
+            foreach(var bucket in samples.GroupBy(x=>x.AtSec/5)){
+                var items=bucket.ToArray();
+                buckets.Add(new{
+                    atSec=bucket.Key*5,
+                    leasedMax=items.Max(x=>x.Leased),
+                    idleMax=items.Max(x=>x.Idle),
+                    preparingMax=items.Max(x=>x.Registering),
+                    preparingSeconds=items.Count(x=>x.Registering>0),
+                    failures=items[^1].PreparationFailures-items[0].PreparationFailures
+                });
+            }
+            return buckets.ToArray();
+        }
         void WriteTerminalDiagnostics(string state, string error,Exception? terminalError)
         {
             var path = Path.Combine(job.Folder, "task-diagnostics.json");
@@ -465,7 +498,12 @@ public sealed partial class DataFileWorkspace
                     devicePreparationFailures = Interlocked.Read(ref devicePreparationFailures),
                     deviceCleanupFailures = Math.Max(0,(job.Devices?.Snapshot().CleanupFailures??0)-(job.DeviceBaseline?.CleanupFailures??0)),
                     deviceUsesStarted = Interlocked.Read(ref job.DeviceUses),
-                    stages
+                    stages,
+                    devicePool = job.Devices is null ? null : new
+                    {
+                        identities = IdentityCount(),
+                        samples = Bucketize(poolTimeline.Select(x => x).ToArray())
+                    }
                 };
                 var json = System.Text.Json.JsonSerializer.Serialize(payload, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(temporary, json, new UTF8Encoding(false));
@@ -720,6 +758,16 @@ public sealed partial class DataFileWorkspace
                         await AlignDeviceRoute(row,attempt+1,preparingToken);
                         deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,preparingToken);
                         if(workerProxy is not null)job.LivePool!.ReportPreparationSuccess(workerProxy);
+                        if(trace is not null)
+                        {
+                            // Successful rentals are traced too: without them the debug log only shows
+                            // failures, and "设备准备" time cannot be attributed per device.
+                            // Pooled = handed back from the idle queue (no registrar call, no header
+                            // fetch); Registered = went through the registrar (identity may still be reused).
+                            var source=held.Reused?"Pooled":"Registered";
+                            await trace.Writer.WriteAsync(new(row,attempt+1,DateTimeOffset.UtcNow,"设备领取",workerProxyAddress,source,false,Stopwatch.GetElapsedTime(deviceStarted).TotalMilliseconds)
+                                {DeviceId=held.Device.Id,DeviceModel=held.Device.Model,DeviceOsVersion=held.Device.OsVersion,TimeoutSeconds=options.ProxyTimeoutSeconds},CancellationToken.None);
+                        }
                         return (null,timeoutCount);
                     }
                     catch(RequestStageTimeoutException error)when(!preparingToken.IsCancellationRequested)

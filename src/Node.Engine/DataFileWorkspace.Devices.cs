@@ -43,10 +43,20 @@ public sealed partial class DataFileWorkspace
             return pool;
         }
     }
+    private long identityCountAt;private int identityCount;
+    // Identities on disk change only when a device is provisioned or deleted; refresh
+    // them at most once per five seconds so the per-second publisher stays cheap.
+    private int IdentityCount()
+    {
+        var now=System.Diagnostics.Stopwatch.GetTimestamp();
+        if(identityCountAt!=0&&System.Diagnostics.Stopwatch.GetElapsedTime(identityCountAt,now).TotalSeconds<5)return identityCount;
+        try{if(registrar is IDeviceInventorySource source)identityCount=source.Inventory().Provisioned;}catch{/* diagnostics only */}
+        identityCountAt=now;return identityCount;
+    }
     private void PublishDevices(Job job)
     {
         if(job.Devices is null)return;var pool=job.Devices.Snapshot();var before=job.DeviceBaseline!;
-        lock(sync)job.View=job.View with{DeviceIdle=pool.Idle,DeviceLeased=pool.Leased,DeviceRegistering=pool.Registering,DevicesRegistered=pool.Registered-before.Registered,DevicesReused=pool.Reused-before.Reused,DevicesRetired=pool.Retired-before.Retired,DeviceUsesStarted=Interlocked.Read(ref job.DeviceUses)};
+        lock(sync)job.View=job.View with{DeviceIdle=pool.Idle,DeviceLeased=pool.Leased,DeviceRegistering=pool.Registering,DeviceIdentities=IdentityCount(),DevicesRegistered=pool.Registered-before.Registered,DevicesReused=pool.Reused-before.Reused,DevicesRetired=pool.Retired-before.Retired,DeviceUsesStarted=Interlocked.Read(ref job.DeviceUses)};
         DevicePoolDisplay.Publish(new(){TotalDevices=pool.Idle+pool.Leased,IdleDevices=pool.Idle,LeasedDevices=pool.Leased,RegisteringDevices=pool.Registering,CleanupFailures=pool.CleanupFailures});
     }
     private void AttachDeviceIds(string owner,string id,string folder,bool enabled,List<DataFileRow> rows)

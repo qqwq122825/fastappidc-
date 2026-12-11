@@ -96,6 +96,7 @@ internal static class DeviceReuseAcrossTasksChecks
             // One live lease that is never disposed: this is the "stopped with work in flight" shape.
             var request=new DeviceRegistrationRequest("self","task",0,ProxyAddress:"socks5://198.51.100.91:1080",PublicHeadersThroughProxy:false,PublicHeaderReuse:5);
             var held=await pool.RentAsync(request,100,CancellationToken.None);
+            if(held.Reused)throw new Exception("first rental cannot come from the idle queue");
             if(pool.Snapshot().Leased!=1)throw new Exception("Fixture did not lease the device");
 
             // A dirty pool cannot be reconfigured; the workspace abandons it and rebuilds.
@@ -113,7 +114,13 @@ internal static class DeviceReuseAcrossTasksChecks
             var reused=await rebuilt.RentAsync(request,100,CancellationToken.None);
             if(!string.Equals(reused.Device.Id,held.Device.Id,StringComparison.Ordinal))
                 throw new Exception("Rebuilt pool provisioned a new identity instead of the returned slot");
+            // A registrar-level reuse builds a fresh pool entry, so it is not an idle-queue reuse.
+            if(reused.Reused)throw new Exception("registrar-cached device wrongly reported as an idle-queue reuse");
             await reused.DisposeAsync();
+            var pooled=await rebuilt.RentAsync(request,100,CancellationToken.None);
+            if(!pooled.Reused)throw new Exception("second rental from the same pool must come from the idle queue");
+            if(!string.Equals(pooled.Device.Id,held.Device.Id,StringComparison.Ordinal))throw new Exception("idle reuse changed the identity");
+            await pooled.DisposeAsync();
             await rebuilt.AbandonAsync();
             if(store.ExistingSlots().Length!=1)throw new Exception("Second abandon changed the slot set: "+string.Join(",",store.ExistingSlots()));
             Console.WriteLine("{\"abandoned_pool_returns_slots\":true,\"identities_kept\":1}");

@@ -68,6 +68,8 @@ public sealed record DataFileView
     public int DeviceIdle { get; init; }
     public int DeviceLeased { get; init; }
     public int DeviceRegistering { get; init; }
+    // Identities present on disk and reusable; the pool itself starts empty and rents lazily.
+    public int DeviceIdentities { get; init; }
     public long DevicePreparationFailures { get; init; }
     public long DevicesRegistered { get; init; }
     public long DevicesReused { get; init; }
