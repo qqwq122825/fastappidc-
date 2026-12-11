@@ -35,6 +35,9 @@ internal sealed partial class LauncherForm : Form
     private readonly HttpClient http = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(150) };
     /// <summary>由宿主注入：启动进程内 Kestrel 并返回基地址。</summary>
     internal static Func<Task<string>>? StartLocalService;
+    /// <summary>直连设置文件，不依赖本机服务；宿主注入。</summary>
+    internal static Func<ProxyApiSettings>? LoadTaskSettings;
+    internal static Func<ProxyApiSettings, string>? SaveTaskSettings;
     /// <summary>由宿主注入：停止进程内 Kestrel。</summary>
     internal static Func<Task>? StopLocalService;
     internal static Func<Task>? CloseLocalService;
@@ -137,7 +140,7 @@ internal sealed partial class LauncherForm : Form
 
     private async Task LoadSettingsAsync()
     {
-        var settings = await ApiAsync<ProxyApiSettings>("/proxy-api/settings");
+        var settings = LoadTaskSettings is not null ? LoadTaskSettings() : await ApiAsync<ProxyApiSettings>("/proxy-api/settings");
         if (settings is null || IsDisposed || Disposing) return;
         sourceUrl.Text = settings.SourceUrl; proxyProtocol = settings.ProxyKind;
         mockConcurrency.Value = Math.Clamp(settings.Concurrency, 1, 8192);
@@ -147,10 +150,17 @@ internal sealed partial class LauncherForm : Form
 
     private async Task SaveSettingsAsync(bool showResult = true)
     {
-        if (busy || saving || string.IsNullOrEmpty(baseUrl)) return;
+        if (saving) return;
+        if (SaveTaskSettings is null && (busy || string.IsNullOrEmpty(baseUrl))) return;
         saving = true; UpdateButtons(); var expectedUrl = baseUrl;
         try
         {
+            if (SaveTaskSettings is not null)
+            {
+                var path = SaveTaskSettings(CurrentSettings());
+                if (!IsDisposed && showResult) settingsResult.Text = "配置已保存到 " + path + "；未提取代理、未启动验证。";
+                return;
+            }
             var saved=await ApiAsync<JsonElement>("/proxy-api/settings", HttpMethod.Post, CurrentSettings());
             if (baseUrl == expectedUrl && !IsDisposed && showResult) settingsResult.Text = "配置已保存；未提取代理、未启动验证。"+(saved.TryGetProperty("directory",out var location)?" 目录："+location.GetString():"");
         }
@@ -348,7 +358,7 @@ internal sealed partial class LauncherForm : Form
             var url = StartLocalService is null ? "" : await StartLocalService();
             if (string.IsNullOrEmpty(url) || !Uri.TryCreate(url, UriKind.Absolute, out var endpoint)) throw new InvalidOperationException("服务启动失败。");
             baseUrl = url;
-            status.Text = $"服务运行中 · v1.0.0 · {baseUrl.TrimEnd('/')} · PID {Environment.ProcessId} · {(external ? $"外部 HTTP :{externalPort}" : "仅本机")}";
+            status.Text = $"服务运行中 · v{Node.Contracts.HealthInfo.CurrentVersion} · {baseUrl.TrimEnd('/')} · PID {Environment.ProcessId} · {(external ? $"外部 HTTP :{externalPort}" : "仅本机")}";
             RunLog.Info("service","ready",$"pid={Environment.ProcessId} port={endpoint.Port} mode={(external?"external":"local")}");
             await LoadSettingsAsync(); operationResult.Text = "请选择TXT，点击开始验证。";
         }
@@ -404,6 +414,8 @@ internal sealed partial class LauncherForm : Form
                 await Task.Delay(25);
             }
             busy = true; UpdateButtons();
+            // 关窗口前再落一次配置：即使没点“保存任务配置”，下次打开也不会丢。
+            try { SaveTaskSettings?.Invoke(CurrentSettings()); } catch (Exception error) { RunLog.Error("settings", "close-save-failed", error); }
             var pending = CloseLocalService?.Invoke() ?? StopCoreAsync();
             if (!pending.IsCompleted) status.Text = "正在完成在途工作，完成后自动退出…";
             await pending;

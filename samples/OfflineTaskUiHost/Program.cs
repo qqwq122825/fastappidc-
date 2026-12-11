@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Node.Contracts;
 using Node.Host;
 using Node.Real.Facade;
 
@@ -40,6 +41,16 @@ internal static class Program
         Directory.CreateDirectory(dataRoot);
         var facade = new RealTaskFacade(dataRoot);
         var settingsStore = new ProviderSettingsStore(dataRoot);
+        MigrateLegacySettings(settingsStore);
+        // 设置直接写文件：不再依赖本机服务是否已启动，关掉窗口也不会丢。
+        LauncherForm.LoadTaskSettings = () => TaskView(settingsStore.Load());
+        LauncherForm.SaveTaskSettings = posted =>
+        {
+            var current = settingsStore.Load();
+            ApplyTask(posted, current);
+            settingsStore.Save(current);
+            return settingsStore.FilePath;
+        };
 
         LauncherForm.InProcessRoute = HostRouting.Create(facade, settingsStore, HostOwner);
         LauncherForm.StartLocalService = () => Task.Run(() => EnsureWeb(facade, settingsStore));
@@ -103,6 +114,49 @@ internal static class Program
         bar.Controls.Add(web);
         bar.Controls.Add(settings);
         return bar;
+    }
+
+    private static ProxyApiSettings TaskView(ProviderSettings settings) => new()
+    {
+        SourceUrl = settings.SourceUrl, ProxyKind = ProxyKind.Socks5, Concurrency = settings.Concurrency,
+        RetryCount = settings.RetryCount, TimeoutSeconds = settings.TimeoutSeconds, StartRow = settings.StartRow,
+        PublicHeadersThroughProxy = settings.PublicHeadersThroughProxy, PublicHeaderReuse = settings.PublicHeaderReuse,
+        ProxyMaxUses = 0, DeviceMaxUses = settings.DeviceMaxUses, DeviceCooldownSeconds = settings.DeviceCooldownSeconds,
+        SkipAfterAccountSuccess = settings.SkipAfterAccountSuccess, LowIpMode = settings.LowIpMode,
+        LowIpPoolTarget = settings.LowIpPoolTarget, DebugMode = settings.DebugMode, ListenPort = settings.ListenPort
+    };
+
+    private static void ApplyTask(ProxyApiSettings posted, ProviderSettings target)
+    {
+        target.SourceUrl = posted.SourceUrl;
+        target.Concurrency = posted.Concurrency;
+        target.RetryCount = posted.RetryCount;
+        target.TimeoutSeconds = posted.TimeoutSeconds;
+        target.StartRow = posted.StartRow;
+        target.PublicHeadersThroughProxy = posted.PublicHeadersThroughProxy;
+        target.PublicHeaderReuse = posted.PublicHeaderReuse;
+        target.DeviceMaxUses = posted.DeviceMaxUses;
+        target.DeviceCooldownSeconds = posted.DeviceCooldownSeconds;
+        target.SkipAfterAccountSuccess = posted.SkipAfterAccountSuccess;
+        target.LowIpMode = posted.LowIpMode;
+        if (posted.LowIpPoolTarget > 0) target.LowIpPoolTarget = posted.LowIpPoolTarget;
+        target.DebugMode = posted.DebugMode;
+    }
+
+    /// <summary>老版本把设置写在 C:\NodeController\settings；首次启动时导入，避免升级后配置看起来丢失。</summary>
+    private static void MigrateLegacySettings(ProviderSettingsStore store)
+    {
+        try
+        {
+            if (File.Exists(store.FilePath)) return;
+            var legacy = new ProxyApiSettingsStore().Load("self");
+            if (string.IsNullOrWhiteSpace(legacy.SourceUrl) && legacy.RetryCount == 0 && legacy.PublicHeaderReuse <= 0) return;
+            var current = store.Load();
+            ApplyTask(legacy, current);
+            current.ListenPort = legacy.ListenPort;
+            store.Save(current);
+        }
+        catch { /* 迁移是尽力而为，失败时用默认值继续。 */ }
     }
 
     private static void ClearData(string dataRoot)

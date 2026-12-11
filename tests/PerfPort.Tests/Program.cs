@@ -18,6 +18,30 @@ async Task<DataFileView> Finish(DataFileWorkspace lab, string id, int seconds = 
     return view;
 }
 
+await Test("provider_settings_survive_a_process_restart_on_disk", async () =>
+{
+    // Same store the host writes on save/close: a brand-new instance must read it back.
+    var folder=NewFolder("provider-settings");
+    try
+    {
+        var path=new Node.Real.Facade.ProviderSettingsStore(folder).FilePath;
+        var saved=new Node.Real.Facade.ProviderSettings
+        {
+            SourceUrl="https://provider.example.test/api?num=400",Concurrency=2000,RetryCount=3,TimeoutSeconds=15,
+            PublicHeaderReuse=5,DeviceMaxUses=29,LowIpMode=true,LowIpPoolTarget=400,StartRow=0
+        };
+        new Node.Real.Facade.ProviderSettingsStore(folder).Save(saved);
+        Check(File.Exists(path),"settings file was not written: "+path);
+        var reloaded=new Node.Real.Facade.ProviderSettingsStore(folder).Load();
+        Check(reloaded.SourceUrl==saved.SourceUrl&&reloaded.LowIpPoolTarget==400&&reloaded.PublicHeaderReuse==5,"reloaded settings lost fields");
+        Check(!File.Exists(path+".tmp"),"temporary settings file left behind");
+        await File.WriteAllTextAsync(path,"{ not json");
+        var recovered=new Node.Real.Facade.ProviderSettingsStore(folder).Load();
+        Check(recovered.SourceUrl==""&&recovered.Concurrency>0,"corrupt settings must fall back to defaults, not throw");
+        Console.WriteLine("{\"settings_file\":\""+Path.GetFileName(path)+"\",\"round_trip\":true,\"corrupt_fallback\":true}");
+    }
+    finally{Directory.Delete(folder,true);}
+});
 await Test("start_options_override_the_saved_pool_target_without_a_save", () =>
 {
     // The desktop sends the typed value with the start request; saved settings are only the
