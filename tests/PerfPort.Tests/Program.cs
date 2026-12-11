@@ -18,6 +18,34 @@ async Task<DataFileView> Finish(DataFileWorkspace lab, string id, int seconds = 
     return view;
 }
 
+await Test("blank_or_missing_endpoints_really_fall_back_inside_getheaders", async () =>
+{
+    // The helper being correct is not enough: this drives GetHeadersAsync itself with a blank
+    // configuration and asserts the fallback list is enumerated and attempted.
+    var root=Path.Combine(Path.GetTempPath(),"origins-wiring-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+    var store=new Node.Engine.Apple.AppleDeviceStateStore(root);
+    var identity=store.LoadOrCreate("slot-0");identity.AdiPb="AQID";store.Save("slot-0",identity);
+    foreach(var configured in new[]{new[]{"","  "},Array.Empty<string>()})
+    {
+        var settings=new Node.Engine.Apple.AppleVerificationSettings{DeviceDirectory=root,AnisetteOrigins=configured};
+        var client=new Node.Engine.Apple.AppleAnisetteClient(settings,store);
+        var stages=new Node.Engine.Verification.RequestStageRunner(TimeSpan.FromMilliseconds(250));
+        var seen=new List<Node.Engine.Verification.RequestStageObservation>();
+        stages.Observer=o=>{lock(seen)seen.Add(o);return ValueTask.CompletedTask;};
+        using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var failed=false;
+        try{await client.GetHeadersAsync("slot-0",identity,null,cts.Token,stages);}
+        catch(InvalidOperationException){failed=true;}
+        catch(Node.Engine.Verification.RequestStageTimeoutException){failed=true;}
+        catch(OperationCanceledException){failed=true;}
+        var attempts=seen.Count(o=>o.Stage=="公共头/get_headers");
+        var fallbackLog=seen.Any(o=>o.Stage=="公共头/端点列表回退");
+        Check(failed,"blank origins unexpectedly produced headers");
+        Check(fallbackLog,"fallback was not traced: "+string.Join(",",seen.Select(o=>o.Stage).Distinct()));
+        Check(attempts>=1,"fallback endpoints were never attempted");
+    }
+    Console.WriteLine("{\"blank_and_empty_fall_back\":true}");
+});
 await Test("header_endpoints_survive_null_or_blank_entries", () =>
 {
     // The task-killing NullReferenceException came from this list: treat missing/blank entries as
