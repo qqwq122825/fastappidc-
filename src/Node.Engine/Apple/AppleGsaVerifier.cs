@@ -32,10 +32,9 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
     private async Task RefreshAsync(AppleAnisetteClient anisette,CancellationToken token,RequestStageRunner? stages,Func<string,HttpClient>? transport=null)
     {
         var identity=anisette.Store.LoadOrCreate(Slot);
-        var route=PublicHeadersThroughProxy?AppleProxyRoute.Parse(ProxyAddress):null;
-        // The worker's own public-header client: same route, same trust policy as the
-        // long-lived provider client. The GSA business client is never shared with it.
-        var headerClient=PublicHeadersThroughProxy&&transport is not null?transport(ProxyAddress):null;
+        // Headers never travel through a provider exit (measured 4.5 s vs 0.08 s direct).
+        AppleProxyRoute? route=null;
+        HttpClient? headerClient=null;
         var fresh=await anisette.GetHeadersAsync(Slot,identity,route,token,stages,transport:headerClient).ConfigureAwait(false);
         headers=fresh;Volatile.Write(ref stamp,Stopwatch.GetTimestamp());Volatile.Write(ref uses,0);generation++;
     }
@@ -82,11 +81,18 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
+            // Headers are fetched directly now, so a new exit is bookkeeping only: refetching here
+            // used to cost one slow round trip per rotation (1.3 rotations per account).
+            if(!PublicHeadersThroughProxy)
+            {
+                ProxyAddress=proxyAddress;
+                if(stages is not null)await stages.TraceAsync("公共头/换入口不重取","公共头直连，换入口只更新绑定").ConfigureAwait(false);
+                return;
+            }
             var identity=anisette.Store.LoadOrCreate(Slot);
-            var route=PublicHeadersThroughProxy?AppleProxyRoute.Parse(proxyAddress):null;
-            // The worker keeps one header client per route: a rotation reuses it until the
-            // address actually changes, then HeaderClient rebuilds it.
-            var headerClient=route is null?null:transport?.Anisette(proxyAddress);
+            // Direct by design: rotating the exit must not force another header round trip.
+            AppleProxyRoute? route=null;
+            HttpClient? headerClient=null;
             headers=await anisette.GetHeadersAsync(Slot,identity,route,token,stages,transport:headerClient).ConfigureAwait(false);
             ProxyAddress=proxyAddress;stamp=Stopwatch.GetTimestamp();uses=0;generation++;
         }

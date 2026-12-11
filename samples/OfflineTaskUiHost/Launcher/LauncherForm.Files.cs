@@ -20,7 +20,7 @@ internal sealed partial class LauncherForm
     private readonly NumericUpDown startRow=new(){Minimum=0,Maximum=int.MaxValue,Value=0,Width=120,AccessibleName="从第几个开始（0=第1个）"};
     private readonly CheckBox lowIpMode=new(){Text="低IP模式（默认开启）",AutoSize=true,Checked=true};
     private readonly NumericUpDown lowIpPoolTarget=new(){Minimum=1,Maximum=8192,Value=FileSimulationRequest.DefaultLowIpPoolTarget,Width=90,AccessibleName="低IP模式IP池目标（默认200）"};
-    private readonly CheckBox publicHeadersThroughProxy=new(){Text="全局代理（设备注册/公共头/验证都走代理）",AutoSize=true,Checked=true};
+    private readonly CheckBox publicHeadersThroughProxy=new(){Text="全局代理（设备注册/验证走代理；公共头始终直连）",AutoSize=true,Checked=true};
     private readonly NumericUpDown publicHeaderReuse=new(){Minimum=1,Maximum=1000000,Value=15,Width=120,AccessibleName="公共头使用次数"};
     private readonly NumericUpDown deviceMaxUses=new(){Minimum=1,Maximum=int.MaxValue,Value=100,Width=120,AccessibleName="设备次数"};
     private readonly NumericUpDown deviceCooldownSeconds=new(){Minimum=0,Maximum=3600,Value=0,Width=120,AccessibleName="设备冷却 / 秒（0关闭）"};
