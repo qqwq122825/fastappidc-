@@ -72,21 +72,27 @@ public sealed class AppleAnisetteClient
         Exception? last = null;
         foreach (var origin in origins)
         {
+            // Each endpoint gets its own slice of the budget. Every stage call already builds a
+            // fresh budget, so without this a dead endpoint could spend its whole slice (up to the
+            // 10 s connect ceiling) before the next one is even tried.
+            using var originScope = CancellationTokenSource.CreateLinkedTokenSource(token);
+            originScope.CancelAfter(TimeSpan.FromSeconds(PerOriginBudgetSeconds));
+            var originToken = originScope.Token;
             try
             {
                 Interlocked.Increment(ref headerActive);
                 try
                 {
                     if(stages is not null)await stages.TraceAsync("公共头/任务线程请求","由当前任务线程直接发送独立限时请求");
-                    var headers = await Stage(stages,"公共头/get_headers",ct=>RequestHeadersAsync(origin,identity,route,ct,transport),token).ConfigureAwait(false);
+                    var headers = await Stage(stages,"公共头/get_headers",ct=>RequestHeadersAsync(origin,identity,route,ct,transport),originToken).ConfigureAwait(false);
                     workingOrigin = origin;return headers;
                 }
                 finally{Interlocked.Decrement(ref headerActive);}
             }
             catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
             {
-                last = error is OperationCanceledException
-                    ? new RequestStageTimeoutException("公共头/get_headers",TimeSpan.FromSeconds(PerOriginBudgetSeconds),null)
+                last = error is OperationCanceledException || (originScope.IsCancellationRequested && error is RequestStageTimeoutException)
+                    ? new RequestStageTimeoutException("公共头/get_headers",TimeSpan.FromSeconds(PerOriginBudgetSeconds),error)
                     : error;
                 // A sticky endpoint that just failed must not stay first in line.
                 if (string.Equals(workingOrigin,origin,StringComparison.OrdinalIgnoreCase)) workingOrigin = null;

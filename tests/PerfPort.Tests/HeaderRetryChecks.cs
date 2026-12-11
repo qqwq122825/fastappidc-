@@ -8,6 +8,25 @@ internal static class HeaderRetryChecks
     internal static async Task Run()
     {
         // A dead endpoint must not eat the whole stage budget: every endpoint gets its own slice.
+        // A dead endpoint must be cut loose on its own slice: the whole call must finish far
+        // below two full stage budgets even though the first endpoint never answers.
+        await using(var blackHole=new BlackHoleServer())
+        {
+            var sliceFolder=Path.Combine(Path.GetTempPath(),"per-origin-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(sliceFolder);
+            await using var live=await HeaderFixtureServer.StartAsync().ConfigureAwait(false);
+            var settings=new AppleVerificationSettings{AnisetteOrigins=[blackHole.Origin,live.Origin],DeviceDirectory=sliceFolder,ExtraCaPem=null};
+            var store=new AppleDeviceStateStore(sliceFolder);
+            var identity=store.LoadOrCreate("slot-0");identity.AdiPb="AQID";store.Save("slot-0",identity);
+            var client=new Node.Engine.Apple.AppleAnisetteClient(settings);
+            var stages=new Node.Engine.Verification.RequestStageRunner(TimeSpan.FromSeconds(30));
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            var headers=await client.GetHeadersAsync("slot-0",identity,null,CancellationToken.None,stages);
+            watch.Stop();
+            if(headers.Md.Length==0)throw new Exception("no headers from the live endpoint");
+            if(watch.Elapsed.TotalSeconds>Node.Engine.Apple.AppleAnisetteClient.PerOriginBudgetSeconds+5)
+                throw new Exception("per-endpoint slice not applied: "+watch.Elapsed.TotalSeconds.ToString("0.0")+"s");
+            Console.WriteLine("{\"per_origin_elapsed_s\":"+watch.Elapsed.TotalSeconds.ToString("0.0")+"}");
+        }
         var slice=Node.Engine.Apple.AppleAnisetteClient.PerOriginBudgetSeconds;
         if(slice<4||slice>10)throw new Exception("per-origin budget out of the useful range: "+slice);
         var folder=Path.Combine(Path.GetTempPath(),"header-retry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);

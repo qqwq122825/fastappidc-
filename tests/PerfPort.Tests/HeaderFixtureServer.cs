@@ -89,3 +89,26 @@ internal sealed class HeaderFixtureServer:IAsyncDisposable
         stop.Cancel();listener.Stop();return ValueTask.CompletedTask;
     }
 }
+/// <summary>Accepts connections and never answers, so a caller must cut it loose on its own
+/// per-endpoint budget instead of waiting for the whole stage budget.</summary>
+internal sealed class BlackHoleServer:IAsyncDisposable
+{
+    private readonly TcpListener listener;
+    private readonly CancellationTokenSource stop=new();
+    private readonly List<TcpClient> held=[];
+    public BlackHoleServer(){listener=new TcpListener(IPAddress.Loopback,0);listener.Start();Origin="http://127.0.0.1:"+((IPEndPoint)listener.LocalEndpoint).Port;_=AcceptLoop();}
+    public string Origin {get;}
+    private async Task AcceptLoop()
+    {
+        while(!stop.IsCancellationRequested)
+        {
+            try{var connection=await listener.AcceptTcpClientAsync(stop.Token).ConfigureAwait(false);lock(held)held.Add(connection);}
+            catch{return;}
+        }
+    }
+    public ValueTask DisposeAsync()
+    {
+        stop.Cancel();listener.Stop();lock(held){foreach(var item in held)item.Dispose();held.Clear();}
+        return ValueTask.CompletedTask;
+    }
+}
