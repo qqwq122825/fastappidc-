@@ -35,11 +35,13 @@ public sealed class AppleVerificationSettings
     public int HeaderReuse { get; init; } = 1;
     public Uri GsaEndpoint { get; init; } = new("https://gsa.apple.com/grandslam/GsService2");
     public Uri GsaLookup { get; init; } = new("https://gsa.apple.com/grandslam/GsService2/lookup");
+    /// <summary>轮换网关（固定入口 + 账密）：配置后所有代理请求都走它，出口 IP 按会话分配。</summary>
+    public AppleGatewaySettings? Gateway { get; init; }
     /// <summary>Optional extra PEM root; the host trust store stays authoritative.</summary>
     public string? ExtraCaPem { get; init; }
     public TimeSpan HeaderLifetime { get; init; } = TimeSpan.FromSeconds(240);
 
-    public static AppleVerificationSettings FromEnvironment(string dataRoot, IReadOnlyDictionary<string, string?>? overrides = null)
+    public static AppleVerificationSettings FromEnvironment(string dataRoot, IReadOnlyDictionary<string, string?>? overrides = null, AppleGatewaySettings? gateway = null)
     {
         string? Read(string key) => overrides is not null && overrides.TryGetValue(key, out var value) ? value : Environment.GetEnvironmentVariable(key);
         var origins = (Read("NODE_ANISETTE_ORIGINS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -52,7 +54,8 @@ public sealed class AppleVerificationSettings
             DeviceDirectory = string.IsNullOrWhiteSpace(directory) ? Path.Combine(Path.GetFullPath(dataRoot), "apple-devices") : Path.GetFullPath(directory),
             ProviderDirect = !string.Equals(Read("NODE_ANISETTE_PROXY"), "task", StringComparison.OrdinalIgnoreCase),
             HeaderReuse = Math.Clamp(reuse, 1, 200),
-            ExtraCaPem = string.IsNullOrWhiteSpace(extraCa) ? EmbeddedAppleRoot.Pem : extraCa
+            ExtraCaPem = string.IsNullOrWhiteSpace(extraCa) ? EmbeddedAppleRoot.Pem : extraCa,
+            Gateway = gateway ?? AppleGatewaySettings.Parse(Read("NODE_PROXY_GATEWAY"))
         };
     }
 }

@@ -187,7 +187,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception error) { return Failure(error); }
 
-        var route = AppleProxyRoute.Parse(request.ProxyAddress);
+        var route = session.RouteFor(request.ProxyAddress);
         var http = session.Client(route,request.ProxyAddress);
         var srp = new AppleSrpClient(credentials.Account, credentials.Password, paddedPublicKey: false);
         int? diagnosticStage=null;long? diagnosticEc=null;string? diagnosticHsc=null;string? diagnosticAu=null;string spdDiagnostic="";
@@ -295,7 +295,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         return Timed(Result(AccountOutcome.PasswordCorrect, "EC:0", "", status));
     }
 
-    private sealed class Session(AppleGsaVerifier owner) : IAccountVerifierSession,IAccountVerifierPreparation,IAccountVerifierTransport
+    private sealed class Session(AppleGsaVerifier owner) : IAccountVerifierSession,IAccountVerifierPreparation,IAccountVerifierTransport,Node.Engine.Verification.IRouteRotator
     {
         private HttpClient? http;
         private string routeKey="";
@@ -313,7 +313,23 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         /// may install an extra CA root that the anisette origins must not trust.</summary>
         // Registration reuses these: same client objects, same pools, no per-call handlers.
         public HttpClient Anisette(string proxyAddress)=>HeaderClient(proxyAddress);
-        public HttpClient Apple(string proxyAddress)=>Client(AppleProxyRoute.Parse(proxyAddress),proxyAddress);
+        public HttpClient Apple(string proxyAddress)=>Client(RouteFor(proxyAddress),proxyAddress);
+        /// <summary>网关模式下的会话标识：换代次即换 IP（同一代次内保持同一出口）。</summary>
+        private int routeGeneration;
+        /// <summary>失败需要换出口时调用：代次 +1 → 新连接（网关按会话分配新 IP）。</summary>
+        public void RotateRoute() => Interlocked.Increment(ref routeGeneration);
+        public AppleProxyRoute RouteFor(string? address)
+        {
+            var gateway=owner.settings.Gateway;
+            if(gateway is not null&&gateway.Matches(address))
+                return AppleProxyRoute.Parse($"socks5://{gateway.UserFor(SessionId())}:{gateway.Password}@{gateway.HostPort}")!;
+            return AppleProxyRoute.Parse(address!)!;
+        }
+        // 每个 worker 一个 Session：种子在构造时分配，保证不同 worker 的会话不同（=不同出口 IP）。
+        private readonly string sessionSeed = Interlocked.Increment(ref sessionCounter).ToString("x");
+        private static int sessionCounter;
+        private string SessionId()
+            => (sessionSeed + Interlocked.CompareExchange(ref routeGeneration,0,0).ToString("x2")).ToUpperInvariant();
         public HttpClient HeaderClient(string? address)
         {
             var key=string.IsNullOrWhiteSpace(address)?"direct":address.Trim();
@@ -389,7 +405,8 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         // headers, so one client can serve registration and verification without doubling it.
         public HttpClient Client(AppleProxyRoute? route,string proxyAddress)
         {
-            var key=proxyAddress.Trim();
+            // 网关模式下换出口 = 换代次：键里带上代次，旧客户端被释放、旧连接断开。
+            var key=proxyAddress.Trim()+"#"+Volatile.Read(ref routeGeneration);
             if(http is not null&&StringComparer.Ordinal.Equals(routeKey,key))return http;
             http?.Dispose();
             routeKey=key;

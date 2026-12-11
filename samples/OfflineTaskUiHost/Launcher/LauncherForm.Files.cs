@@ -20,6 +20,7 @@ internal sealed partial class LauncherForm
     private readonly NumericUpDown startRow=new(){Minimum=0,Maximum=int.MaxValue,Value=0,Width=120,AccessibleName="从第几个开始（0=第1个）"};
     private readonly CheckBox lowIpMode=new(){Text="低IP模式（默认开启）",AutoSize=true,Checked=true};
     private readonly NumericUpDown lowIpPoolTarget=new(){Minimum=1,Maximum=8192,Value=FileSimulationRequest.DefaultLowIpPoolTarget,Width=90,AccessibleName="低IP模式IP池目标（默认200）"};
+    private readonly TextBox gatewayEndpoint=new(){Width=278,PlaceholderText="轮换网关 host:端口:账号:密码（填了就不用代理 API）",MaxLength=512,AccessibleName="轮换网关"};
     private readonly CheckBox publicHeadersThroughProxy=new(){Text="全局代理（勾选=注册/公共头/验证都走代理；默认直连）",AutoSize=true,Checked=false};
     private readonly NumericUpDown publicHeaderReuse=new(){Minimum=1,Maximum=1000000,Value=15,Width=120,AccessibleName="公共头使用次数"};
     private readonly NumericUpDown deviceMaxUses=new(){Minimum=1,Maximum=int.MaxValue,Value=100,Width=120,AccessibleName="设备次数"};
@@ -99,6 +100,7 @@ internal sealed partial class LauncherForm
         add(new Label { Text = "从第几个开始（0=第1个）", AutoSize = true }, 10);add(startRow,5);add(new Label{Text="填100即从第100个账号开始。",AutoSize=true,MaximumSize=new Size(285,0),ForeColor=Color.SlateGray},3);
         add(new Label { Text = "并发数", AutoSize = true }, 14); add(mockConcurrency, 5);add(lowIpMode,8);
         add(new Label { Text = "IP池目标", AutoSize = true }, 8); add(lowIpPoolTarget, 5);
+        add(new Label { Text = "轮换网关（留空=用代理 API 的 IP 列表）", AutoSize = true, MaximumSize = new Size(278, 0) }, 6); add(gatewayEndpoint, 4);
         poolTargetHint=new Label{Text=PoolTargetHintText(),AutoSize=true,MaximumSize=new Size(278,0)};
         add(new Label{Text="入口握手失败直接摘除；设备注册/公共头连续失败3次才摘除，活跃线程不受影响；业务503只换IP不删除。",AutoSize=true,MaximumSize=new Size(278,0)},5);add(poolTargetHint,3);add(proxyPoolInfo,5);
         add(new Label { Text = "账号请求重试（额外次数）", AutoSize = true }, 8);add(retryCount,5);

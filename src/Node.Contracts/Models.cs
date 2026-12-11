@@ -149,6 +149,9 @@ public sealed record ProxyPoolImportResult
 
 public sealed record ProxyApiSettings
 {
+    /// <summary>轮换网关：`host:port:账号:密码`。填了就只用它，代理 API 的 IP 列表不再使用。</summary>
+    public string GatewayEndpoint {get;init;}="";
+
     public int ListenPort {get;init;}=8776;
     public long StartRow {get;init;}
     public bool PublicHeadersThroughProxy {get;init;}

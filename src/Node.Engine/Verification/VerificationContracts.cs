@@ -115,3 +115,9 @@ public interface IAccountVerifierSessionFactory
 {
     IAccountVerifierSession CreateSession();
 }
+
+/// <summary>网关模式：失败需要换出口时，由会话换代次（新连接 + 新会话 → 新 IP）。</summary>
+public interface IRouteRotator
+{
+    void RotateRoute();
+}

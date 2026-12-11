@@ -54,7 +54,9 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
         this.dataRoot = Path.GetFullPath(dataRoot);
         Directory.CreateDirectory(this.dataRoot);
         // main 的真实 Apple 工作区：设备注册 + GSA 校验 + Anisette 公共头。
-        var apple = AppleVerificationSettings.FromEnvironment(this.dataRoot);
+        var startupProvider = new ProviderSettingsStore(this.dataRoot).Load();
+        var gateway = AppleGatewaySettings.Parse(startupProvider.GatewayEndpoint);
+        var apple = AppleVerificationSettings.FromEnvironment(this.dataRoot, gateway: gateway);
         var anisette = new AppleAnisetteClient(apple);
         workspace = new DataFileWorkspace(this.dataRoot,
             new AppleDeviceRegistrar(anisette),
@@ -254,8 +256,17 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
     {
         var key = Key(owner);
         var settings = store.Load();
-        if (string.IsNullOrWhiteSpace(settings.SourceUrl)) throw new InvalidOperationException("请先保存代理 API。");
+        var gateway = Node.Engine.Apple.AppleGatewaySettings.Parse(settings.GatewayEndpoint);
+        if (gateway is null && string.IsNullOrWhiteSpace(settings.SourceUrl)) throw new InvalidOperationException("请先保存代理 API 或填写轮换网关。");
         var pool = GetPool(key);
+        if (gateway is not null)
+        {
+            // 网关模式：只有一条入口，出口由网关按会话分配；不探测、不补池、不淘汰。
+            return workspace.StartSimulation(key, sourceId.ToString("N"),
+                ToFileRequest(options, settings) with { GatewayMode = true },
+                [new ProxyPoolNode { Address = gateway.HostPort, ProxyKind = ProxyKind.Socks5 }],
+                null);
+        }
         var first = Extract(pool, settings, 1);
         return workspace.StartSimulation(key, sourceId.ToString("N"),
             ToFileRequest(options, settings), first,

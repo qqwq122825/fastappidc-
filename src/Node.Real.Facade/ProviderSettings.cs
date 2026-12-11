@@ -15,6 +15,8 @@ public sealed class ProviderSettings
     public int RetryCount { get; set; } = 3;
     public int TimeoutSeconds { get; set; } = 15;
     public bool PublicHeadersThroughProxy { get; set; } = false;
+    /// <summary>轮换网关：`host:port:user:pass`（空 = 关闭，使用代理 API 的 IP 列表）。</summary>
+    public string GatewayEndpoint { get; set; } = "";
     public int PublicHeaderReuse { get; set; } = 5;
     public int DeviceMaxUses { get; set; } = 29;
     public int DeviceCooldownSeconds { get; set; }
@@ -43,6 +45,12 @@ public sealed class ProviderSettings
         if (StartRow < 0) throw new InvalidOperationException("起始行不能为负。");
         if (MaxBufferedRows != 0 && MaxBufferedRows is < 100000 or > 100000000) throw new InvalidOperationException("预读窗口超出范围。");
         if (LowIpPoolTarget is < 0 or > 8192) throw new InvalidOperationException("低IP模式IP池目标超出范围（0..8192）。");
+        if (!string.IsNullOrWhiteSpace(GatewayEndpoint))
+        {
+            if (GatewayEndpoint.Length > 512) throw new InvalidOperationException("网关地址过长。");
+            if (Node.Engine.Apple.AppleGatewaySettings.Parse(GatewayEndpoint) is null)
+                throw new InvalidOperationException("网关格式应为 host:port:账号:密码。");
+        }
     }
 }
 

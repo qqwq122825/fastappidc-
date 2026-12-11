@@ -18,6 +18,28 @@ async Task<DataFileView> Finish(DataFileWorkspace lab, string id, int seconds = 
     return view;
 }
 
+await Test("gateway_mode_parses_the_endpoint_and_never_drops_its_only_entry", () =>
+{
+    // host:port:user:pass 与 user:pass@host:port 两种写法都要认
+    var a=Node.Engine.Apple.AppleGatewaySettings.Parse("us.udealproxy.com:6666:userId-10244-custom-29776-region-any:CbXSOw");
+    Check(a is not null,"colon form not parsed");
+    Check(a!.HostPort=="us.udealproxy.com:6666","hostPort wrong: "+a.HostPort);
+    Check(a.User=="userId-10244-custom-29776-region-any","user wrong: "+a.User);
+    Check(a.UserFor("Ab12").EndsWith("-session-Ab12-sessTime-5-switch-0"),"session suffix wrong: "+a.UserFor("Ab12"));
+    var b=Node.Engine.Apple.AppleGatewaySettings.Parse("u:p@host.example:1080");
+    Check(b is not null&&b.HostPort=="host.example:1080"&&b.User=="u","at-form not parsed");
+    Check(Node.Engine.Apple.AppleGatewaySettings.Parse("garbage") is null,"garbage accepted");
+
+    // 唯一入口：淘汰/退役/准备失败都不得把它摘掉（否则网关模式会永久空池）
+    var pool=new Node.Engine.ExpiringProxyPool(2,60,refillFloor:2,rotateBatches:false,keepSoleEntry:true);
+    pool.Merge([new Node.Engine.LiveProxyEntry("us.udealproxy.com:6666",1)],pool.Timestamp);
+    var lease=pool.AcquireAsync(CancellationToken.None,waitForRefill:false).AsTask().GetAwaiter().GetResult();
+    pool.Evict(lease); pool.ReportPreparationFailure(lease); pool.RetireLowestQuality();
+    Check(pool.Snapshot().Available==1,"sole entry dropped: "+pool.Snapshot().Available);
+    lease.Dispose();
+    Console.WriteLine("{\"gateway_parse\":true,\"sole_entry_kept\":true}");
+    return Task.CompletedTask;
+});
 await Test("category_page_falls_back_to_live_rows_when_the_commit_head_stalls", async () =>
 {
     // 计数报"已产生"，结果表只暴露有序提交前缀；一行慢行卡住提交头时，分类页必须回退到实时队列。

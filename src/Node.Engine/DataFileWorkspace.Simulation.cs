@@ -72,7 +72,7 @@ public sealed partial class DataFileWorkspace
                 // Low-IP mode targets200. Multi-IP mode targets the task concurrency.
                 // Returned entries start work immediately; the one-second refiller fills the deficit.
                 var ids=history.RegisterProxies(owner,id,selectedProxyNodes);
-                livePool=new(proxyPoolTarget,options.ProxyTtlSeconds,refillFloor:options.LowIpMode?null:proxyPoolTarget,rotateBatches:refill is not null);livePool.Merge(selectedProxyNodes.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),livePool.Timestamp-(long)(Math.Max(0,options.InitialProxyAgeMs)/1000d*TimeProvider.System.TimestampFrequency));
+                livePool=new(proxyPoolTarget,options.ProxyTtlSeconds,refillFloor:options.LowIpMode?null:proxyPoolTarget,rotateBatches:refill is not null,keepSoleEntry:options.GatewayMode);livePool.Merge(selectedProxyNodes.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),livePool.Timestamp-(long)(Math.Max(0,options.InitialProxyAgeMs)/1000d*TimeProvider.System.TimestampFrequency));
             }
             var initialPool=livePool?.Snapshot();
             var stopGraceSeconds=options.RowDeadlineSeconds>0?Math.Clamp(options.RowDeadlineSeconds+5,5,300):Math.Clamp(options.ProxyTimeoutSeconds*(options.ProxyRetryCount+2)*2+options.DeviceCooldownSeconds+65,30,300);
@@ -255,6 +255,13 @@ public sealed partial class DataFileWorkspace
         long tracesWritten=0,proxyEntryFailures=0,businessTimeouts=0,deferredQueued=0,deferredCompleted=0,deferredResolved=0;
         bool ReportPreparationRouteFailure(ExpiringProxyPool.Lease lease,Exception error)
         {
+            if(options.GatewayMode)
+            {
+                // 网关模式只有一条入口：这里只记一次故障计数，不摘除、不降分；
+                // 换 IP 由 worker 侧 RotateProxyAsync（换代次）负责。
+                if(IsExplicitProxyFailure(error))Interlocked.Increment(ref proxyEntryFailures);
+                return false;
+            }
             if(IsExplicitProxyFailure(error)){job.LivePool!.Evict(lease);Interlocked.Increment(ref proxyEntryFailures);return true;}
             if(IsServiceUnavailable(error))return false;
             job.LivePool!.ReportQualityFailure(lease);
@@ -270,6 +277,7 @@ public sealed partial class DataFileWorkspace
         async Task RefillAsync()
         {
             if(job.LivePool is null)return;
+            if(options.GatewayMode)return;   // 网关模式没有补池，也没有可退役的第二条入口
             try{while(true){await Task.Delay(1000,refillStop.Token);job.LivePool.RetireLowestQuality();if(job.Refill is null)continue;await WaitForResumeAsync(job,refillStop.Token);if(!job.LivePool.TryBeginRefill(out var requested))continue;var stamp=job.LivePool.Timestamp;providerAttempt++;
                 try{var batch=await job.Refill(requested,refillStop.Token);refillStop.Token.ThrowIfCancellationRequested();var selected=batch.Take(requested).ToArray();var ids=history.RegisterProxies(job.Owner,job.View.Id,selected);await job.LivePool.MergeAsync(selected.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),stamp,refillStop.Token);if(trace is not null)await trace.Writer.WriteAsync(new(0,providerAttempt,DateTimeOffset.UtcNow,"ProxyExtraction","",$"Requested:{requested};ImportedEntries:{selected.Length}",false,0),refillStop.Token);}
                 catch(OperationCanceledException)when(refillStop.IsCancellationRequested){break;}
@@ -792,7 +800,9 @@ public sealed partial class DataFileWorkspace
                     using var acquireBudget=CancellationTokenSource.CreateLinkedTokenSource(routeToken);acquireBudget.CancelAfter(TimeSpan.FromSeconds(Math.Max(options.ProxyTimeoutSeconds,17)));
                     do{route=await job.LivePool!.AcquireAsync(acquireBudget.Token,job.Refill is not null,excludeAddress,excludeAddresses);if(route.Valid)break;route.Dispose();route=null;}while(true);
                     stage="TCPConnect";
-                    probe=await OpenMockProxyAsync(route.Value.Address,options.ProxyTimeoutSeconds,0,routeToken,()=>Interlocked.Increment(ref handshakeAttempts),()=>Interlocked.Increment(ref handshakes),value=>stage=value);
+                    // 网关模式没有"死条目"：省掉 TCP+SOCKS5 问候探测（每账号 0.45–0.8 秒）。
+                    if(!options.GatewayMode)
+                        probe=await OpenMockProxyAsync(route.Value.Address,options.ProxyTimeoutSeconds,0,routeToken,()=>Interlocked.Increment(ref handshakeAttempts),()=>Interlocked.Increment(ref handshakes),value=>stage=value);
                     if(trace is not null)await trace.Writer.WriteAsync(new(row,attempt,DateTimeOffset.UtcNow,"ProxyBound",route.Value.Address,reason,false,Stopwatch.GetElapsedTime(started).TotalMilliseconds),CancellationToken.None);
                     return route;
                 }
@@ -800,7 +810,12 @@ public sealed partial class DataFileWorkspace
                 {
                     last=error;Interlocked.Increment(ref proxyEntryFailures);
                     if(trace is not null)await trace.Writer.WriteAsync(new(row,attempt,DateTimeOffset.UtcNow,stage,route?.Value.Address??"",RequestStageRunner.SafeReason(error),transportAttempt<options.ProxyRetryCount,Stopwatch.GetElapsedTime(started).TotalMilliseconds){FailureKind=error is OperationCanceledException?"Timeout":error.GetType().Name,TimeoutSeconds=stage=="AcquireProxy"?Math.Max(options.ProxyTimeoutSeconds,17):options.ProxyTimeoutSeconds},CancellationToken.None);
-                    if(route is not null){job.LivePool!.Evict(route);route.Dispose();}
+                    if(route is not null)
+                    {
+                        if(!options.GatewayMode)job.LivePool!.Evict(route);
+                        try{if(verifier is IAccountVerifierSessionFactory f&&f.CreateSession() is Node.Engine.Verification.IRouteRotator r)r.RotateRoute();}catch{}
+                        route.Dispose();
+                    }
                 }
                 finally{probe?.Dispose();RecordStage("ProxyTransport",started);}
             }
@@ -894,6 +909,13 @@ public sealed partial class DataFileWorkspace
             }
             async Task RotateProxyAsync(long row,int attempt,string reason,bool removePrevious=true,bool refreshHeaders=false,bool deferPrevious=false,CancellationToken? scopedToken=null)
             {
+                // 网关模式只有一条入口：不重新领取（排除自己会导致"没有可用入口"），
+                // 只换代次——新连接 + 新会话 = 网关分配的新 IP，租约继续用。
+                if(options.GatewayMode)
+                {
+                    if(verifierSession is Node.Engine.Verification.IRouteRotator gatewayRotator)gatewayRotator.RotateRoute();
+                    workerProxyUses=0;rotateWorkerProxy=false;return;
+                }
                 var rotateToken=scopedToken??token;var previous=workerProxy;ExpiringProxyPool.Lease? replacement=null;
                 if(previous is not null&&removePrevious){Interlocked.Increment(ref proxyEntryFailures);job.LivePool!.Evict(previous);previous.Dispose();workerProxy=null;}
                 workerProxyUses=0;rotateWorkerProxy=false;
@@ -922,7 +944,12 @@ public sealed partial class DataFileWorkspace
                         // A single worker cannot delete an entry. It reports one health failure;
                         // only the pool's shared consecutive-failure threshold retires it.
                         var failed=workerProxy;workerProxy=null;workerProxyAddress="";
-                        if(failed is not null)
+                        if(failed is not null&&options.GatewayMode)
+                        {
+                            if(verifierSession is Node.Engine.Verification.IRouteRotator gatewayRotator)gatewayRotator.RotateRoute();
+                            failed.Dispose();
+                        }
+                        else if(failed is not null)
                         {
                             if(job.LivePool!.ReportPreparationFailure(failed))Interlocked.Increment(ref proxyEntryFailures);
                             else job.LivePool.Defer(failed);
@@ -948,6 +975,14 @@ public sealed partial class DataFileWorkspace
             async Task<bool> TryRotateRetryEntryAsync(long row,int attempt,string address)
             {
                 if(!options.UseProxyFlow)return true;
+                // 网关模式：只有一条入口，换出口靠"换代次"（新连接 + 新会话 → 网关分配新 IP）。
+                if(options.GatewayMode)
+                {
+                    if(verifierSession is Node.Engine.Verification.IRouteRotator rotator)rotator.RotateRoute();
+                    // 入口本身不变（网关只有一条），不等待、不淘汰。
+                    _=RotateProxyAsync(row,attempt,"AccountRetry",removePrevious:false,refreshHeaders:false,deferPrevious:false);
+                    return true;
+                }
                 try{await RotateProxyAsync(row,attempt,"AccountRetry",removePrevious:false,refreshHeaders:false,deferPrevious:true);return true;}
                 catch(Exception routeError)when(!token.IsCancellationRequested&&PreparationCanRetry(routeError))
                 {
@@ -1139,7 +1174,14 @@ public sealed partial class DataFileWorkspace
                                         // CONNECT to the target (or resets it) surfaces here as NET_PROXY /
                                         // NET_NETWORK, and keeping it only repeats the failure.
                                         var code=verification.Evidence?.BusinessCode;
-                                        if(lease is not null&&code is AppleVerdict.CannotProcessRetryCode or "NET_PROXY" or "NET_PROXY_AUTH" or "NET_NETWORK")
+                                        // 网关模式：出口只有一条，换 IP = 换代次（新连接 + 新会话），绝不淘汰该条目。
+                                        if(options.GatewayMode)
+                                        {
+                                            if(verifierSession is Node.Engine.Verification.IRouteRotator gatewayRotator)gatewayRotator.RotateRoute();
+                                            if(code is AppleVerdict.CannotProcessRetryCode or "NET_PROXY" or "NET_PROXY_AUTH" or "NET_NETWORK")
+                                                Interlocked.Increment(ref proxyEntryFailures);
+                                        }
+                                        else if(lease is not null&&code is AppleVerdict.CannotProcessRetryCode or "NET_PROXY" or "NET_PROXY_AUTH" or "NET_NETWORK")
                                         {
                                             job.LivePool!.Evict(lease);Interlocked.Increment(ref proxyEntryFailures);
                                         }

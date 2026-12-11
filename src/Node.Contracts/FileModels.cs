@@ -264,6 +264,8 @@ public sealed record FileSimulationRequest
     // 0 means the first physical line; a positive value is one-based and inclusive.
     public long StartRow { get; init; }
     public bool PublicHeadersThroughProxy { get; init; }
+    // 网关模式：只有一条固定入口（凭据在设置里），换出口靠换代次；跳过探测与池补/淘汰。
+    public bool GatewayMode { get; init; }
     public int PublicHeaderReuse { get; init; } = 15;
     // Enabled by both UIs; false keeps low-level legacy throughput fixtures compatible.
     public bool SkipAfterAccountSuccess { get; init; }

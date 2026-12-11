@@ -34,8 +34,11 @@ public sealed class ExpiringProxyPool
     private int activeCount,coolingCount,incomingCooling,expired,evicted,refills,rotations,maxEventChunk,maxMergeChunk,maxAcquireChunk;private long eventSteps;
     private bool filledTarget,extracting;private string state="Ready",error="";private TaskCompletionSource changed=Signal();
     public int Target{get;}
-    public ExpiringProxyPool(int target,int ttlSeconds,TimeProvider? timeProvider=null,int? refillFloor=null,bool rotateBatches=false)
+    /// <summary>网关模式：只有一条入口时，任何"淘汰/退役"都不得真的把它摘掉。</summary>
+    private readonly bool keepSoleEntry;
+    public ExpiringProxyPool(int target,int ttlSeconds,TimeProvider? timeProvider=null,int? refillFloor=null,bool rotateBatches=false,bool keepSoleEntry=false)
     {
+        this.keepSoleEntry=keepSoleEntry;
         if(target is <1 or >8192||ttlSeconds is <1 or >3600)throw new ArgumentOutOfRangeException();Target=target;clock=timeProvider??TimeProvider.System;this.rotateBatches=rotateBatches;
         this.refillFloor=Math.Clamp(refillFloor??Math.Min(100,Math.Max(1,(target+1)/2)),1,target);
         ttl=checked((long)(ttlSeconds*(double)clock.TimestampFrequency));lead=checked((long)(Math.Min(10,ttlSeconds/6d)*clock.TimestampFrequency));retryDelay=checked((long)(Math.Min(3,Math.Max(1,ttlSeconds/10d))*clock.TimestampFrequency));refreshDelay=Math.Max(1,Math.Min(30*clock.TimestampFrequency,(ttl-lead)*3/4));
@@ -219,7 +222,7 @@ public sealed class ExpiringProxyPool
     }
     public int RetireLowestQuality()
     {
-        Maintain();lock(sync){var n=scored.Min;if(n is null||n.QualityScore>-QualityFailureThreshold)return 0;RemoveEntry(n);evicted++;if(!extracting)Availability(Timestamp);Pulse();return 1;}
+        Maintain();lock(sync){var n=scored.Min;if(keepSoleEntry&&entries.Count<=1)return 0;if(n is null||n.QualityScore>-QualityFailureThreshold)return 0;RemoveEntry(n);evicted++;if(!extracting)Availability(Timestamp);Pulse();return 1;}
     }
     public void ReportPreparationSuccess(Lease lease)
     {
@@ -227,11 +230,11 @@ public sealed class ExpiringProxyPool
     }
     public bool ReportPreparationFailure(Lease lease)
     {
-        lock(sync){lease.Failed=true;var n=lease.Node;if(!Mapped(n)||Draining(n)||n.Expires<=Timestamp)return true;if(++n.PreparationFailures<PreparationFailureThreshold)return false;RemoveEntry(n);evicted++;if(!extracting)Availability(Timestamp);Pulse();return true;}
+        lock(sync){lease.Failed=true;if(keepSoleEntry&&entries.Count<=1)return true;var n=lease.Node;if(!Mapped(n)||Draining(n)||n.Expires<=Timestamp)return true;if(++n.PreparationFailures<PreparationFailureThreshold)return false;RemoveEntry(n);evicted++;if(!extracting)Availability(Timestamp);Pulse();return true;}
     }
     public void Evict(Lease lease)
     {
-        lock(sync){lease.Failed=true;if(!Mapped(lease.Node))return;RemoveEntry(lease.Node);evicted++;if(!extracting)Availability(Timestamp);Pulse();}
+        lock(sync){lease.Failed=true;if(!Mapped(lease.Node))return;if(keepSoleEntry&&entries.Count<=1)return;RemoveEntry(lease.Node);evicted++;if(!extracting)Availability(Timestamp);Pulse();}
     }
     public int ResetForFreshBatch()
     {
