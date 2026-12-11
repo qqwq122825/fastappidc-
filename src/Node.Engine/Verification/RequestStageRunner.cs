@@ -8,7 +8,14 @@ public sealed class RequestStageTimeoutException(string stage,TimeSpan timeout,E
     public string Stage {get;}=stage;
     public TimeSpan Timeout {get;}=timeout;
 }
-public sealed record RequestStageObservation(long LineNumber,int Attempt,string ProxyAddress,string Stage,string Outcome,string Detail,double DurationMs,double TimeoutSeconds);
+public sealed record RequestStageObservation(long LineNumber,int Attempt,string ProxyAddress,string Stage,string Outcome,string Detail,double DurationMs,double TimeoutSeconds)
+{
+    /// <summary>Short id that keys the untruncated detail in error-details.jsonl ("" when none).</summary>
+    public string ErrorId {get;init;}="";
+    /// <summary>stage_budget / user_cancel / connect_timeout / http / exception / unknown.</summary>
+    public string FailureKind {get;init;}="";
+    public bool Truncated {get;init;}
+}
 
 /// <summary>Fresh budget per request, with execution-context-local route/row attribution.</summary>
 public sealed class RequestStageRunner(TimeSpan timeout)
@@ -18,6 +25,11 @@ public sealed class RequestStageRunner(TimeSpan timeout)
     private sealed record Context(long Line,int Attempt,string Proxy,int WorkerSlot=-1);
     private readonly AsyncLocal<Context?> context=new();
     public Func<RequestStageObservation,ValueTask>? Observer {get;set;}
+    /// <summary>Receives (id, untruncated detail) when a detail no longer fits the trace field.</summary>
+    public Action<string,string>? DetailSink {get;set;}
+    private long nextErrorId;
+    public const int SummaryLimit=480;
+    public const int DetailLimit=8192;
     public Action<string,int>? ActivityChanged {get;set;}
     public Action<long>? Progress {get;set;}
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long,(long Row,int Attempt,string Stage,long Started,int WorkerSlot)> activeRequests=new();
@@ -65,14 +77,40 @@ public sealed class RequestStageRunner(TimeSpan timeout)
         .Select(x=>new Node.Contracts.WorkerStageSample(x.WorkerSlot,DiagnosticStage(x.Stage),x.Row,x.Attempt,Stopwatch.GetElapsedTime(x.Started).TotalMilliseconds,Timeout.TotalMilliseconds)).ToList();
     public IDisposable WithProxy(string proxy)
     {var current=context.Value;return BeginScope(current?.Line??0,current?.Attempt??1,proxy);}
-    private ValueTask Observe(string stage,string outcome,string detail,double duration)
+    private ValueTask Observe(string stage,string outcome,string detail,double duration,string failureKind="")
     {
-        if(Observer is null)return ValueTask.CompletedTask;var current=context.Value;
-        return Observer(new(current?.Line??0,current?.Attempt??1,SoftwareDiagnostics.Redact(current?.Proxy,256),stage,outcome,SoftwareDiagnostics.Redact(detail,512),duration,Timeout.TotalSeconds));
+        if(Observer is null)return ValueTask.CompletedTask;
+        var current=context.Value;
+        var full=SoftwareDiagnostics.Redact(detail,DetailLimit);
+        var summary=SoftwareDiagnostics.Redact(detail,SummaryLimit);
+        var truncated=full.Length>SummaryLimit;
+        var errorId="";
+        if(truncated)
+        {
+            // Two tiers: the trace keeps a short summary plus an id; the full chain goes to the
+            // sidecar file. Never present a truncated value as if it were the whole story.
+            errorId="E"+Interlocked.Increment(ref nextErrorId).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            summary=$"{summary[..Math.Min(summary.Length,SummaryLimit)]} …[{errorId} truncated={full.Length}]";
+            DetailSink?.Invoke(errorId,full);
+        }
+        var observation=new RequestStageObservation(current?.Line??0,current?.Attempt??1,SoftwareDiagnostics.Redact(current?.Proxy,256),stage,outcome,summary,duration,Timeout.TotalSeconds)
+            {ErrorId=errorId,Truncated=truncated,FailureKind=failureKind};
+        return Observer(observation);
     }
     public ValueTask TraceAsync(string stage,string detail)=>Observe(stage,"Info",detail,0);
     /// <summary>Keeps the original message and the whole inner chain: a bare type name cannot
     /// explain why a proxy or an endpoint failed.</summary>
+    /// <summary>The network stack does not expose sub-phases here, so anything not clearly a
+    /// budget cancellation or a connect timeout stays "unknown" instead of being guessed.</summary>
+    public static string Classify(Exception error)=>error switch
+    {
+        RequestStageTimeoutException=>"stage_budget",
+        OperationCanceledException=>"user_cancel",
+        SocketException socket when socket.SocketErrorCode==SocketError.TimedOut=>"connect_timeout",
+        HttpRequestException http when http.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.ProxyTunnelError=>"connect_timeout",
+        HttpRequestException=>"http",
+        _=>"exception"
+    };
     public static string SafeReason(Exception error)=>error switch
     {
         RequestStageTimeoutException stage=>$"阶段超时；预算{stage.Timeout.TotalSeconds:0.###}秒"+(stage.InnerException is null?"":" -> "+SafeReason(stage.InnerException)),
@@ -87,7 +125,7 @@ public sealed class RequestStageRunner(TimeSpan timeout)
     public async Task<T> RunAsync<T>(string stage,Func<CancellationToken,Task<T>> request,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();using var budget=CancellationTokenSource.CreateLinkedTokenSource(token);budget.CancelAfter(Timeout);
-        var timer=Stopwatch.StartNew();var outcome="Success";var detail="请求完成";Exception? failure=null;
+        var timer=Stopwatch.StartNew();var outcome="Success";var detail="请求完成";var failureKind="";Exception? failure=null;
         var requestId=Interlocked.Increment(ref nextRequest);
         var row=context.Value?.Line??0;
         activeRequests[requestId]=(row,context.Value?.Attempt??1,stage,Stopwatch.GetTimestamp(),context.Value?.WorkerSlot??-1);NotifyProgress(row);
@@ -95,8 +133,15 @@ public sealed class RequestStageRunner(TimeSpan timeout)
         try{ActivityChanged?.Invoke(stage,1);}catch{}
         try{var result=await request(budget.Token);budget.Token.ThrowIfCancellationRequested();return result;}
         catch(OperationCanceledException error)when(!token.IsCancellationRequested&&budget.IsCancellationRequested)
-        {outcome="Timeout";detail=$"本请求阶段超过{Timeout.TotalSeconds:0.###}秒；不是整个任务超时";failure=error;throw new RequestStageTimeoutException(stage,Timeout,error);}
-        catch(Exception error){failure=error;outcome=token.IsCancellationRequested?"Cancelled":"Failed";detail=SafeReason(error);throw;}
+        {outcome="Timeout";failureKind="stage_budget";detail=$"本请求阶段超过{Timeout.TotalSeconds:0.###}秒；不是整个任务超时";failure=error;throw new RequestStageTimeoutException(stage,Timeout,error);}
+        catch(Exception error)
+        {
+            failure=error;
+            outcome=token.IsCancellationRequested?"Cancelled":"Failed";
+            failureKind=token.IsCancellationRequested?"user_cancel":Classify(error);
+            detail=SafeReason(error);
+            throw;
+        }
         finally
         {
             NotifyProgress(row); // Close the completion/removal race before releasing the active marker.
@@ -106,7 +151,7 @@ public sealed class RequestStageRunner(TimeSpan timeout)
             else if(outcome=="Failed")Interlocked.Increment(ref requestsFailed);
             Interlocked.Increment(ref requestsEnded);
             try{ActivityChanged?.Invoke(stage,-1);}catch{}
-            try{await Observe(stage,outcome,detail,timer.Elapsed.TotalMilliseconds);}
+            try{await Observe(stage,outcome,detail,timer.Elapsed.TotalMilliseconds,failureKind);}
             catch when(failure is not null){ } // Preserve the request's original failure; trace writer failure is drained separately.
         }
     }

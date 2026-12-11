@@ -18,6 +18,33 @@ async Task<DataFileView> Finish(DataFileWorkspace lab, string id, int seconds = 
     return view;
 }
 
+await Test("long_failure_details_keep_a_summary_and_a_full_sidecar_copy", () =>
+{
+    // Two-tier logging: summary + id in the trace, untouched (bounded) chain in the sidecar.
+    var runner=new Node.Engine.Verification.RequestStageRunner(TimeSpan.FromSeconds(5));
+    var seen=new List<Node.Engine.Verification.RequestStageObservation>();
+    var details=new Dictionary<string,string>(StringComparer.Ordinal);
+    runner.Observer=o=>{lock(seen)seen.Add(o);return ValueTask.CompletedTask;};
+    runner.DetailSink=(id,text)=>{lock(details)details[id]=text;};
+    // Varied text: a long run of one character is collapsed by the redactor's opaque-token rule.
+    var longText=string.Concat(Enumerable.Repeat("step 12 failed: proxy tunnel closed; ",40))+"TAIL-MARKER";
+    using(runner.BeginScope(7,2,"198.51.100.9:1080"))
+        runner.TraceAsync("公共头/get_headers",longText).AsTask().GetAwaiter().GetResult();
+    var observation=seen.Single();
+    Check(observation.Truncated,"long detail not flagged truncated");
+    Check(observation.ErrorId.Length>0&&observation.Detail.Contains(observation.ErrorId),"summary missing the error id");
+    Check(observation.Detail.Contains("truncated="),"summary missing the truncation marker");
+    Check(details.ContainsKey(observation.ErrorId)&&details[observation.ErrorId].EndsWith("TAIL-MARKER"),"full detail not stored");
+    // Short details stay single-tier.
+    runner.TraceAsync("公共头/账号绑定","ok").AsTask().GetAwaiter().GetResult();
+    Check(!seen[^1].Truncated&&seen[^1].ErrorId.Length==0,"short detail wrongly marked truncated");
+    // Timeout classes are distinguished instead of being lumped together.
+    Check(Node.Engine.Verification.RequestStageRunner.Classify(new Node.Engine.Verification.RequestStageTimeoutException("x",TimeSpan.FromSeconds(1),null))=="stage_budget","stage budget not classified");
+    Check(Node.Engine.Verification.RequestStageRunner.Classify(new OperationCanceledException())=="user_cancel","cancel not classified");
+    Check(Node.Engine.Verification.RequestStageRunner.Classify(new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut))=="connect_timeout","connect timeout not classified");
+    Console.WriteLine($"{{\"truncated_marker\":\"{observation.Detail[^24..]}\",\"detail_len\":{details[observation.ErrorId].Length}}}");
+    return Task.CompletedTask;
+});
 await Test("route_timing_reports_milliseconds_not_ticks", () =>
 {
     // The window counters hold milliseconds. Dividing them again by Stopwatch.Frequency made every

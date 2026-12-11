@@ -263,13 +263,28 @@ public sealed partial class DataFileWorkspace
         var deferredTimeouts=new System.Collections.Concurrent.ConcurrentQueue<MockLine>();var deferredPhase="";
         var providerAttempt=0;
         using var refillStop=CancellationTokenSource.CreateLinkedTokenSource(token);
+        // Declared before the refill loop so extraction failures can use the same sink.
+        StreamWriter? errorDetailsWriter=null;
+        object errorDetailsSync=new();
+        long errorDetailsWritten=0;
         async Task RefillAsync()
         {
             if(job.LivePool is null)return;
             try{while(true){await Task.Delay(1000,refillStop.Token);job.LivePool.RetireLowestQuality();if(job.Refill is null)continue;await WaitForResumeAsync(job,refillStop.Token);if(!job.LivePool.TryBeginRefill(out var requested))continue;var stamp=job.LivePool.Timestamp;providerAttempt++;
                 try{var batch=await job.Refill(requested,refillStop.Token);refillStop.Token.ThrowIfCancellationRequested();var selected=batch.Take(requested).ToArray();var ids=history.RegisterProxies(job.Owner,job.View.Id,selected);await job.LivePool.MergeAsync(selected.Select((node,i)=>new LiveProxyEntry(node.Address,ids[i])).ToArray(),stamp,refillStop.Token);if(trace is not null)await trace.Writer.WriteAsync(new(0,providerAttempt,DateTimeOffset.UtcNow,"ProxyExtraction","",$"Requested:{requested};ImportedEntries:{selected.Length}",false,0),refillStop.Token);}
                 catch(OperationCanceledException)when(refillStop.IsCancellationRequested){break;}
-                catch(Exception error){job.LivePool.RefillFailed("补池失败；保留未过期入口，缺口等待下一秒补充。");if(trace is not null)await trace.Writer.WriteAsync(new(0,providerAttempt,DateTimeOffset.UtcNow,"ProxyExtraction","","Failed:"+error.GetType().Name,true,0),refillStop.Token);}
+                catch(Exception error)
+                {
+                    job.LivePool.RefillFailed("补池失败；保留未过期入口，缺口等待下一秒补充。");
+                    // Structured extraction record: exception type alone cannot tell a whitelist
+                    // rejection from a transport failure. Source host only, no URL, no credentials.
+                    var reason=RequestStageRunner.SafeReason(error);
+                    var kind=RequestStageRunner.Classify(error);
+                    WriteErrorDetail("X"+providerAttempt.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        $"{kind}: {reason}");
+                    if(trace is not null)await trace.Writer.WriteAsync(new(0,providerAttempt,DateTimeOffset.UtcNow,"ProxyExtraction","",
+                        $"Failed:{error.GetType().Name}: {reason}",true,0){FailureKind=kind},refillStop.Token);
+                }
             }}catch(OperationCanceledException)when(refillStop.IsCancellationRequested){}
         }
         var refiller=RefillAsync();
@@ -373,6 +388,24 @@ public sealed partial class DataFileWorkspace
                 if(pendingRows.TryUpdate(item.Row,(old.ClaimedAt,-1),old))break;
             await output.Writer.WriteAsync(item,cancellation);
         }
+        void WriteErrorDetail(string id,string detail)
+        {
+            // Two-tier logging: the trace keeps a short summary, the full chain lands here.
+            try
+            {
+                lock(errorDetailsSync)
+                {
+                    errorDetailsWriter??=new StreamWriter(new FileStream(Path.Combine(job.Folder,"error-details.jsonl"),FileMode.Append,FileAccess.Write,FileShare.Read,16384,true));
+                    errorDetailsWriter.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        id,utc=DateTimeOffset.UtcNow.ToString("O"),taskId=job.View.Id,detail=SoftwareDiagnostics.Redact(detail,8192)
+                    }));
+                    errorDetailsWriter.Flush();Interlocked.Increment(ref errorDetailsWritten);
+                }
+            }
+            catch(Exception error){LogTerminalFailure(error,"ErrorDetailWriter");}
+        }
+        requestStages.DetailSink=WriteErrorDetail;
         requestStages.Progress=TouchRow;
         // Per-exit timing, bounded: feeds the ten-second debug snapshots so "which exit is slow"
         // is answered from real requests instead of a separate probe.
@@ -571,7 +604,8 @@ public sealed partial class DataFileWorkspace
                     deviceCleanupFailures = Math.Max(0,(job.Devices?.Snapshot().CleanupFailures??0)-(job.DeviceBaseline?.CleanupFailures??0)),
                     deviceUsesStarted = Interlocked.Read(ref job.DeviceUses),
                     stages,
-                    debug = options.DebugMode ? new{snapshots="debug-snapshots.jsonl",snapshotsWritten=Volatile.Read(ref debugSnapshotsWritten),traces="attempts.jsonl"} : null,
+                    debug = options.DebugMode ? new{snapshots="debug-snapshots.jsonl",snapshotsWritten=Volatile.Read(ref debugSnapshotsWritten),traces="attempts.jsonl",errorDetails="error-details.jsonl",errorDetailsWritten=Interlocked.Read(ref errorDetailsWritten)} : null,
+                    errorDetailsWrittenTotal = Interlocked.Read(ref errorDetailsWritten),
                     devicePool = job.Devices is null ? null : new
                     {
                         identities = IdentityCount(),
