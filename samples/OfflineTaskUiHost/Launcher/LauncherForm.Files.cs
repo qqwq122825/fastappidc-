@@ -74,7 +74,19 @@ internal sealed partial class LauncherForm
     {
         var cells=page.Rows.TakeLast(100).Select(FileCells).ToArray();
         if(fileGrid.Rows.Count==cells.Length && cells.Select((row,i)=>row.Select((cell,j)=>Equals(fileGrid.Rows[i].Cells[j].Value,cell)).All(same=>same)).All(same=>same))return;
-        fileGrid.Rows.Clear();foreach(var row in cells)fileGrid.Rows.Add(row);
+        fileGrid.SuspendLayout();
+        // 只在行数变化时重建；否则按单元格改动，避免每秒 Clear/Add 触发整表布局与重绘。
+        if(fileGrid.Rows.Count!=cells.Length)
+        {
+            fileGrid.Rows.Clear();foreach(var row in cells)fileGrid.Rows.Add(row);
+        }
+        else
+        {
+            for(var i=0;i<cells.Length;i++)
+                for(var j=0;j<cells[i].Length&&j<fileGrid.Columns.Count;j++)
+                    if(!Equals(fileGrid.Rows[i].Cells[j].Value,cells[i][j]))fileGrid.Rows[i].Cells[j].Value=cells[i][j];
+        }
+        fileGrid.ResumeLayout();
     }
     private string nativeSourcePath = "";
     private static readonly string[] FileCategories = ["all", "PasswordCorrect", "PasswordIncorrect", "NotActivated", "Locked", "TwoFactor", "NotExists", "Timeout", "Other"];
@@ -113,9 +125,15 @@ internal sealed partial class LauncherForm
         {
             if(currentDataFile.ValidationStarted)
             {
-                currentDataFile=await ApiAsync<DataFileView>("/files/"+currentDataFile.Id+"/repeat",HttpMethod.Post);
-                if(currentDataFile is null)return;
-                fileCategory.SelectedIndex=0;dataPage=1;fileRowsStamp="";fileGrid.Rows.Clear();
+                // 引擎明确拒绝"已启动任务重新校验"（历史任务只读）。要再跑一遍必须重新登记同一份 TXT。
+                if(viewingHistory||string.IsNullOrWhiteSpace(nativeSourcePath)||!File.Exists(nativeSourcePath))
+                {
+                    operationResult.Text="该文件已跑完或正在查看历史结果：请重新选择 TXT 后再开始。";
+                    return;
+                }
+                var reopened=await ApiAsync<LocalFileOpenView>("/local-file-open",HttpMethod.Post,new{path=nativeSourcePath});
+                if(reopened?.Result is not DataFileView fresh){operationResult.Text="无法重新登记该 TXT；请重新选择文件后再开始。";return;}
+                currentDataFile=fresh;fileCategory.SelectedIndex=0;dataPage=1;fileRowsStamp="";fileGrid.Rows.Clear();
             }
             if (string.IsNullOrWhiteSpace(sourceUrl.Text)) { operationResult.Text = "请填写代理API；SOCKS5默认启用。"; return; }
             await SaveSettingsAsync(false);

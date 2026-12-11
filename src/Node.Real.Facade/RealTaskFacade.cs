@@ -253,6 +253,10 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
 
     /// <summary>契约外：返回引擎原生视图（供主界面样式网页的直接端点使用）。</summary>
     public DataFileView ViewOf(Guid owner, Guid id) => workspace.Get(Key(owner), id.ToString("N"));
+    /// <summary>历史任务的只读视图（历史窗口用 GET /files/{id} 打开）。</summary>
+    public DataFileView SelectHistory(Guid owner, string id) => workspace.SelectHistory(Key(owner), id);
+    /// <summary>删除一条历史记录（历史窗口用 POST /files/history/{id}/delete）。</summary>
+    public object DeleteHistory(Guid owner, string id) => workspace.DeleteHistory(Key(owner), id);
 
     /// <summary>契约外：启动任务并返回引擎原生视图。</summary>
     public DataFileView StartSimulationNative(Guid owner, Guid sourceId, SimulationOptions options)

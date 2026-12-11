@@ -205,6 +205,21 @@ internal static class HostRouting
             return await local.HistoryAsync(owner, token).ConfigureAwait(false);
         }
 
+        // 历史窗口：删除单条历史记录（界面上的"删除"按钮）。
+        if (route.StartsWith("/files/history/") && route.EndsWith("/delete", StringComparison.Ordinal) && method == HttpMethod.Post)
+        {
+            var segments = route.Split('/');
+            if (segments.Length != 5) throw new InvalidOperationException("历史删除路径无效：" + path);
+            return await Task.Run(() => facade.DeleteHistory(owner, segments[3]), token).ConfigureAwait(false);
+        }
+
+        // 历史窗口：按任务 id 打开只读视图。
+        if (method == HttpMethod.Get && route.StartsWith("/files/") && route.Split('/').Length == 3)
+        {
+            var segments = route.Split('/');
+            return await Task.Run(() => facade.SelectHistory(owner, segments[2]), token).ConfigureAwait(false);
+        }
+
         if (route == "/activity")
         {
             Guid? selected;lock(Sync)selected=currentId;

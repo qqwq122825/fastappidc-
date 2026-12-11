@@ -12,8 +12,19 @@ public sealed class LocalTaskService(DataFileWorkspace workspace) : ILocalTaskSe
     // SQLite, filesystem or checkpoint wait runs on the caller's UI context.
     private static Task<T> Background<T>(Func<T> action, CancellationToken token) => Task.Run(action, token);
     public Task<DataFilePage> RowsAsync(Guid owner, Guid id, LocalRowsRequest request, CancellationToken token = default)
-        => Background(() => workspace.PageCommitted(Key(owner), id.ToString("N"), Category(request.Category),
-            Math.Max(1, request.Page), Math.Clamp(request.Size, 1, 100), request.Query, request.Preview), token);
+        => Background(() =>
+        {
+            var key = Key(owner); var raw = id.ToString("N"); var category = Category(request.Category);
+            var page = Math.Max(1, request.Page); var size = Math.Clamp(request.Size, 1, 100);
+            var committed = workspace.PageCommitted(key, raw, category, page, size, request.Query, request.Preview);
+            // 计数器报"已产生"，结果表只暴露有序提交前缀：一个慢行卡住提交头时，后面的分类行查不到。
+            // 运行中且该分类已提交为空、又确实有已产生的行时，回退到实时队列（桌面与网页都走这里）。
+            if (committed.Rows.Count > 0 || category == "all" || request.Query.Length > 0) return committed;
+            var view = workspace.Get(key, raw);
+            if (view.State != "Running") return committed;
+            var live = workspace.Page(key, raw, category, 1, size);
+            return live.Rows.Count > 0 ? live : committed;
+        }, token);
     public Task<FileExportView> StartExportAsync(Guid owner, Guid id, LocalExportRequest request, CancellationToken token = default)
         => Background(() => workspace.StartExport(Key(owner), id.ToString("N"), Category(request.Category),
             string.IsNullOrEmpty(request.Format) ? "accountPasswordBundle" : request.Format), token);

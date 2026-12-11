@@ -7,8 +7,14 @@ namespace Node.Host;
 
 internal sealed partial class LauncherForm
 {
+    /// <summary>DataGridView 没有公开的 DoubleBuffered；不打开时每次刷新都会整表重绘（界面卡顿）。</summary>
+    private static void EnableGridDoubleBuffering(DataGridView view)
+        => typeof(DataGridView).InvokeMember("DoubleBuffered",
+            System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.SetProperty,
+            null,view,new object[]{true});
     private void ConfigureResultColumns(bool file)
     {
+        EnableGridDoubleBuffering(grid);
         grid.CurrentCell = null; grid.Rows.Clear(); grid.Columns.Clear(); nodeRows.Clear();
         var columns = file
             ? new (string,string,int)[] { ("number","#",60),("account","账号",160),("password","密码",160),("state","状态",110),("verificationElapsed","验证耗时",90),("srpCompute","SRP计算耗时",90),("timeoutCount","超时次数",75),("deviceId","设备ID（缩略）",135),("deviceModel","设备型号",135),("deviceOs","OS版本",140),("deviceUsage","使用",70),("http","HTTP",65),("businessCode","业务码",150),("webReview","阶段",90),("reason","原因",180),("appleRawReason","苹果原始原因",220),("timeoutDetail","超时详情",200) }

@@ -18,6 +18,27 @@ async Task<DataFileView> Finish(DataFileWorkspace lab, string id, int seconds = 
     return view;
 }
 
+await Test("category_page_falls_back_to_live_rows_when_the_commit_head_stalls", async () =>
+{
+    // 计数报"已产生"，结果表只暴露有序提交前缀；一行慢行卡住提交头时，分类页必须回退到实时队列。
+    var dir=Path.Combine(Path.GetTempPath(),"headstall-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
+    var input=Path.Combine(dir,"rows.txt");
+    File.WriteAllText(input,string.Join("\n",Enumerable.Range(1,40).Select(i=>$"u{i}@example.com----p{i}")));
+    var workspace=new Node.Engine.DataFileWorkspace(Path.Combine(dir,"data"),new Node.Engine.Verification.MockDeviceRegistrar(),new StallFirstRow());
+    var owner=Guid.NewGuid();
+    var ready=workspace.StartLocal(owner.ToString("N"),input,true);
+    var job=workspace.StartSimulation(owner.ToString("N"),ready.Id,new(){Concurrency=2,DelayMs=1,ValidateRowFormat=false,RowDeadlineSeconds=60,ProxyRetryCount=0,DeferredTimeoutLimit=0});
+    await Task.Delay(700);
+    var committed=workspace.PageCommitted(owner.ToString("N"),job.Id,"Timeout",1,100);
+    var service=new Node.Real.Facade.LocalTaskService(workspace);
+    var live=await service.RowsAsync(owner,Guid.Parse(job.Id),new("Timeout",1,100));
+    Check(committed.Rows.Count==0,"fixture did not stall the commit head: "+committed.Rows.Count);
+    Check(live.Rows.Count>0,"category page did not fall back to the live queue");
+    Check(live.LiveCache,"fallback page should be marked as the live cache");
+    Console.WriteLine($"{{\"committed\":{committed.Rows.Count},\"live\":{live.Rows.Count}}}");
+    workspace.Cancel(owner.ToString("N"),job.Id);
+});
+
 await Test("blank_or_missing_endpoints_really_fall_back_inside_getheaders", async () =>
 {
     // The helper being correct is not enough: this drives GetHeadersAsync itself with a blank
@@ -335,3 +356,14 @@ await Test("device_identities_survive_a_process_restart", DeviceReuseAcrossTasks
 await Test("dead_pooled_connection_replays_get_headers_once_on_a_fresh_connection", HeaderRetryChecks.Run);
 await Test("ephemeral_history_cleanup_preserves_persistent_history_and_dispose_is_idempotent", HistoryCleanupChecks.Run);
 Console.WriteLine(JsonSerializer.Serialize(new { allPassed = true, cases = passed.Count, network = "none" }));
+
+/// <summary>第 1 行故意慢，卡住有序提交头，其余行立刻产生超时结果。</summary>
+sealed class StallFirstRow:Node.Engine.Verification.IAccountVerifier
+{
+    public async Task<Node.Engine.Verification.AccountVerificationResult> VerifyAsync(Node.Engine.Verification.AccountVerificationRequest request,CancellationToken token)
+    {
+        if(request.Record.LineNumber==1)await Task.Delay(6000,token);
+        await Task.Delay(1,token);
+        return new(Node.Engine.Verification.AccountOutcome.Timeout,Evidence:new Node.Engine.Verification.VerificationEvidence(null,"NET_TIMEOUT"){IsTimeout=true});
+    }
+}
