@@ -47,7 +47,7 @@ public sealed partial class DataFileWorkspace
         if(options.DeviceMaxUses<1)throw new ArgumentException("设备使用次数必须为正整数。");
         if(options.PublicHeaderReuse<1)throw new ArgumentException("公共头使用次数必须为正整数。");
         if(options.ProxyMaxUses is <0 or >1000000)throw new ArgumentException("入口轮换次数必须为0..1000000；0表示低IP模式。");
-        if(options.PublicHeadersThroughProxy&&!options.UseProxyFlow)throw new ArgumentException("公共头走代理需要启用SOCKS5代理流程。");
+        if(options.PublicHeadersThroughProxy&&!options.UseProxyFlow)throw new ArgumentException("全局代理需要启用SOCKS5代理流程。");
         if(options.ProxyTtlSeconds is <1 or >3600)throw new ArgumentException("IP TTL无效。");
         if (options.ProxyTimeoutSeconds is < 1 or > 60 || options.ProxyRetryCount is < 0 or > 5) throw new ArgumentException();
         if(options.DeferredTimeoutLimit is <0 or >DeferredBusinessTimeoutLimit)throw new ArgumentException("末尾业务超时上限必须为0..20。");

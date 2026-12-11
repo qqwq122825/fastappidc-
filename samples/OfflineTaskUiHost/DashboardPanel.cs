@@ -33,7 +33,7 @@ internal sealed class DashboardPanel : UserControl
     private readonly NumericUpDown lowIpPoolTarget = new() { Minimum = 1, Maximum = 8192, Value = FileSimulationRequest.DefaultLowIpPoolTarget, Width = 90, AccessibleName = "低IP模式IP池目标（默认200）" };
     private readonly NumericUpDown retryCount = Field(0, 5, 3);
     private readonly NumericUpDown timeoutSeconds = Field(1, 60, 15);
-    private readonly CheckBox throughProxy = new() { Text = "公共头走代理", AutoSize = true, Checked = true };
+    private readonly CheckBox throughProxy = new() { Text = "全局代理（注册/公共头/验证都走代理）", AutoSize = true, Checked = true };
     private readonly NumericUpDown headerUses = Field(1, 1_000_000, 5);
     private readonly NumericUpDown deviceUses = Field(1, 2_147_483_647, 29);
     private readonly NumericUpDown deviceCooldown = Field(0, 3600, 0);
