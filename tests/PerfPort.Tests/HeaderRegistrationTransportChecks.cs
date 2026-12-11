@@ -46,19 +46,18 @@ internal static class HeaderRegistrationTransportChecks
                 var request=new DeviceRegistrationRequest("self","task",0,new RequestStageRunner(TimeSpan.FromSeconds(10)),
                     ProxyAddress:"socks5://198.51.100.71:1080",PublicHeadersThroughProxy:true,PublicHeaderReuse:5,Transport:transport);
                 var device=await registrar.RegisterAsync(request,CancellationToken.None).ConfigureAwait(false);
-                // Headers are direct even with the global-proxy switch on: a proxied fetch measured
-                // 4.5 s against 0.08 s, so registration must not ask for a proxy header client.
-                if(transport.AnisetteCalls!=0)throw new Exception("Registration used a proxy header client: "+transport.AnisetteCalls);
+                // The switch is all-or-nothing: checked means headers ride the exit on the worker's client.
+                if(transport.AnisetteCalls!=1)throw new Exception("Registration did not ask the worker for its header client: "+transport.AnisetteCalls);
                 if(transport.AppleCalls!=0)throw new Exception("Pre-provisioned identity still requested an Apple client: "+transport.AppleCalls);
-                if(server.Requests!=1)throw new Exception("Header request did not reach the fixture: "+server.Requests);
+                if(server.Requests!=1)throw new Exception("Header request did not use the supplied client (fixture saw "+server.Requests+" requests)");
                 if(IsDisposed(headerClient))throw new Exception("Registration disposed a client it does not own");
 
-                // Rotating the exit must not force another header round trip.
+                // Route rotation refreshes headers too; it must keep using the same object.
                 await registrar.RebindProxyAsync(device,"socks5://198.51.100.72:1080",new RequestStageRunner(TimeSpan.FromSeconds(10)),CancellationToken.None,transport).ConfigureAwait(false);
-                if(transport.AnisetteCalls!=0)throw new Exception("Rotation fetched headers through the proxy: "+transport.AnisetteCalls);
-                if(server.Requests!=1)throw new Exception("Rotation refetched the headers: "+server.Requests);
+                if(transport.AnisetteCalls!=2)throw new Exception("Rotation did not reuse the worker transport: "+transport.AnisetteCalls);
+                if(server.Requests!=3)throw new Exception("Rotation header request bypassed the supplied client: "+server.Requests);
                 if(IsDisposed(headerClient))throw new Exception("Rotation disposed a client it does not own");
-                Console.WriteLine($"{{\"headers_direct\":true,\"rotation_refetch\":{(server.Requests>1)},\"anisette_factory_calls\":{transport.AnisetteCalls},\"apple_factory_calls\":{transport.AppleCalls},\"fixture_requests\":{server.Requests}}}");
+                Console.WriteLine($"{{\"registration_used_worker_client\":true,\"rotation_used_worker_client\":true,\"anisette_factory_calls\":{transport.AnisetteCalls},\"apple_factory_calls\":{transport.AppleCalls},\"fixture_requests\":{server.Requests}}}");
                 await registrar.RetireAsync(device,CancellationToken.None).ConfigureAwait(false);
             }
             finally{headerClient.Dispose();appleClient.Dispose();}

@@ -14,7 +14,7 @@ public sealed class ProviderSettings
     public int LowIpPoolTarget { get; set; } = FileSimulationRequest.DefaultLowIpPoolTarget;
     public int RetryCount { get; set; } = 3;
     public int TimeoutSeconds { get; set; } = 15;
-    public bool PublicHeadersThroughProxy { get; set; } = true;
+    public bool PublicHeadersThroughProxy { get; set; } = false;
     public int PublicHeaderReuse { get; set; } = 5;
     public int DeviceMaxUses { get; set; } = 29;
     public int DeviceCooldownSeconds { get; set; }

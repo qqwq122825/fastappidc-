@@ -114,16 +114,16 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
                 lock(sync){known[slot]=true;if(phase==1){registering--;preparingHeaders++;phase=2;}}
             }
             var route=request.PublicHeadersThroughProxy?AppleProxyRoute.Parse(address):null;
-            // Public headers are always fetched directly: through a provider exit the same request
-            // measured 4.5 s instead of 0.08 s (the exit's TLS to the anisette host costs 3–5 s),
-            // and the endpoint list is partly unreachable from those exits. The switch keeps
-            // controlling device provisioning (lookup / WebSocket / start / finish) only.
-            var headers=await anisette.GetHeadersAsync(slot,identity,null,token,request.Stages,Provisioned,null,route is null||identity.AdiPb is not null?null:request.Transport?.Apple(address)).ConfigureAwait(false);
+            // The switch is all-or-nothing: checked means provisioning AND public headers travel on
+            // the exit; unchecked (default) means both go direct and only verification uses the exit.
+            var headersTransport=route is null?null:request.Transport?.Anisette(address);
+            var provisioningTransport=route is null||identity.AdiPb is not null?null:request.Transport?.Apple(address);
+            var headers=await anisette.GetHeadersAsync(slot,identity,route,token,request.Stages,Provisioned,headersTransport,provisioningTransport).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             var lifetime=await anisette.Store.Lifetimes.ForAsync(slot,identity.DeviceId,token).ConfigureAwait(false);accepted=true;
             if(request.ForceNewIdentity)lock(sync)freshPreparations.GetValue(FreshKey(request),_=>new FreshPreparation()).Accepted=true;
             return new RegisteredDevice(identity.DeviceId,DateTimeOffset.UtcNow,
-                new AppleDeviceContext(slot,identity.Profile,headers,Stopwatch.GetTimestamp(),address,false,request.PublicHeaderReuse),
+                new AppleDeviceContext(slot,identity.Profile,headers,Stopwatch.GetTimestamp(),address,request.PublicHeadersThroughProxy,request.PublicHeaderReuse),
                 identity.Profile.Model,AppleDeviceProfile.OperatingSystemVersion){Lifetime=lifetime};
         }
         finally

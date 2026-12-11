@@ -151,7 +151,7 @@ public sealed record ProxyApiSettings
 {
     public int ListenPort {get;init;}=8776;
     public long StartRow {get;init;}
-    public bool PublicHeadersThroughProxy {get;init;}=true;
+    public bool PublicHeadersThroughProxy {get;init;}
     public int PublicHeaderReuse {get;init;}=15;
     // Hidden compatibility setting; the main UI always uses0 (TTL/quality rotation only).
     public int ProxyMaxUses {get;init;}

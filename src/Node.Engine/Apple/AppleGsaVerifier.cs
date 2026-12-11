@@ -32,9 +32,8 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
     private async Task RefreshAsync(AppleAnisetteClient anisette,CancellationToken token,RequestStageRunner? stages,Func<string,HttpClient>? transport=null)
     {
         var identity=anisette.Store.LoadOrCreate(Slot);
-        // Headers never travel through a provider exit (measured 4.5 s vs 0.08 s direct).
-        AppleProxyRoute? route=null;
-        HttpClient? headerClient=null;
+        var route=PublicHeadersThroughProxy?AppleProxyRoute.Parse(ProxyAddress):null;
+        var headerClient=route is null||transport is null?null:transport(ProxyAddress);
         var fresh=await anisette.GetHeadersAsync(Slot,identity,route,token,stages,transport:headerClient).ConfigureAwait(false);
         headers=fresh;Volatile.Write(ref stamp,Stopwatch.GetTimestamp());Volatile.Write(ref uses,0);generation++;
     }
@@ -90,9 +89,8 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
                 return;
             }
             var identity=anisette.Store.LoadOrCreate(Slot);
-            // Direct by design: rotating the exit must not force another header round trip.
-            AppleProxyRoute? route=null;
-            HttpClient? headerClient=null;
+            var route=PublicHeadersThroughProxy?AppleProxyRoute.Parse(proxyAddress):null;
+            var headerClient=route is null?null:transport?.Anisette(proxyAddress);
             headers=await anisette.GetHeadersAsync(Slot,identity,route,token,stages,transport:headerClient).ConfigureAwait(false);
             ProxyAddress=proxyAddress;stamp=Stopwatch.GetTimestamp();uses=0;generation++;
         }
