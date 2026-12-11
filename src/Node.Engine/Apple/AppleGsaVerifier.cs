@@ -322,8 +322,9 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         {
             var gateway=owner.settings.Gateway;
             if(gateway is not null&&gateway.Matches(address))
-                // 不带 session：网关按连接分配出口，换代次即换连接（新 IP）。
-                return gateway.RouteForConnection();
+                // 每个 worker 一个粘性会话：同一账号的 init/complete 及其重试都在同一出口 IP 上；
+                // 只有"这个 IP 被判坏"（换代次）时才换会话 → 换 IP。
+                return gateway.RouteForSession(SessionId());
             return AppleProxyRoute.Parse(address!)!;
         }
         // 每个 worker 一个 Session：种子在构造时分配，保证不同 worker 的会话不同（=不同出口 IP）。

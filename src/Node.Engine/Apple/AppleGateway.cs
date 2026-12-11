@@ -40,6 +40,10 @@ public sealed record AppleGatewaySettings(string HostPort, string User, string P
     public string UserFor(string session) => $"{User}-session-{session}-sessTime-{SessionMinutes}-switch-0";
     /// <summary>不带会话：网关按"每条新连接"轮换出口 IP（受控并发下最省事）。</summary>
     public string UserPerConnection => User;
-    public AppleProxyRoute RouteForConnection(string? session = null)
-        => AppleProxyRoute.Parse($"socks5://{(string.IsNullOrEmpty(session) ? UserPerConnection : UserFor(session))}:{Password}@{HostPort}")!;
+    /// <summary>粘性会话路由：同一会话固定一个出口 IP，换会话才换 IP。</summary>
+    public AppleProxyRoute RouteForSession(string session)
+        => AppleProxyRoute.Parse($"socks5://{UserFor(session)}:{Password}@{HostPort}")!;
+    /// <summary>按连接轮换（不粘性）：每条新连接一个 IP。</summary>
+    public AppleProxyRoute RouteForConnection()
+        => AppleProxyRoute.Parse($"socks5://{UserPerConnection}:{Password}@{HostPort}")!;
 }

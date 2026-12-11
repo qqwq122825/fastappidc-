@@ -26,6 +26,13 @@ await Test("gateway_mode_parses_the_endpoint_and_never_drops_its_only_entry", ()
     Check(a!.HostPort=="us.udealproxy.com:6666","hostPort wrong: "+a.HostPort);
     Check(a.User=="userId-10244-custom-29776-region-any","user wrong: "+a.User);
     Check(a.UserFor("Ab12").EndsWith("-session-Ab12-sessTime-5-switch-0"),"session suffix wrong: "+a.UserFor("Ab12"));
+    // 粘性会话：同一会话名 → 同一路由串（同一出口 IP）；换会话才换 IP。
+    // Parse 会把账号从 Uri 里剥离到 Credential，所以比较用户名本身。
+    var s1=a.RouteForSession("W7").Credential!.UserName;var s2=a.RouteForSession("W7").Credential!.UserName;var s3=a.RouteForSession("W8").Credential!.UserName;
+    Check(s1==s2,"sticky session changed within the same name");
+    Check(s1!=s3,"a new session did not change the route");
+    Check(s1.EndsWith("-session-W7-sessTime-5-switch-0"),"session name not embedded: "+s1);
+    Check(a.RouteForConnection().Credential!.UserName==a.UserPerConnection,"per-connection route carries the bare account");
     var b=Node.Engine.Apple.AppleGatewaySettings.Parse("u:p@host.example:1080");
     Check(b is not null&&b.HostPort=="host.example:1080"&&b.User=="u","at-form not parsed");
     Check(Node.Engine.Apple.AppleGatewaySettings.Parse("garbage") is null,"garbage accepted");
