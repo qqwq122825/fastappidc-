@@ -611,8 +611,8 @@ public sealed partial class DataFileWorkspace : IDisposable, IAsyncDisposable
         {
             if(disposal is not null)return new ValueTask(disposal);
             Interlocked.Exchange(ref shutdownStarted,1);
-            // Idle close is synchronous and immediate. Never wait to acquire a
-            // busy workspace mutex on the calling (window) thread.
+            // Idle detection is synchronous. Never wait to acquire a busy
+            // workspace mutex or delete temporary files on the window thread.
             if(Monitor.TryEnter(maintenanceSync))
             {
                 try
@@ -636,6 +636,10 @@ public sealed partial class DataFileWorkspace : IDisposable, IAsyncDisposable
                 }
                 finally { Monitor.Exit(maintenanceSync); }
             }
+            // Do not do filesystem cleanup under workspace/maintenance locks
+            // or block the window thread, including the already-idle fast path.
+            if(EphemeralHistory&&disposal is {IsCompletedSuccessfully:true})
+                disposal=Task.Run(DeleteEphemeralHistory);
             return new ValueTask(disposal ??= Task.Run(DrainAndCloseAsync));
         }
     }
@@ -659,12 +663,24 @@ public sealed partial class DataFileWorkspace : IDisposable, IAsyncDisposable
         stopping.Cancel();
         var failure=closing.Select(job=>job.PersistenceFailure).FirstOrDefault(error=>error is not null);
         if(failure is not null) throw new IOException("任务检查点保存未完成，不能确认已保存。",failure);
+        DeleteEphemeralHistory();
     }
+    private void DeleteEphemeralHistory()
+    {
+        // Only our own temporary catalogue; never results or persistent history.
+        if(EphemeralHistory)
+            foreach(var suffix in new[]{"-wal","-shm","-journal",""})File.Delete(history.Path+suffix);
+    }
+    // A completed task keeps only a small immutable diagnostic snapshot. This
+    // separate helper's closure must never capture the live pipeline context.
+    private static Func<OrderedCommitSample> FreezeOrderedCounters(OrderedCommitSample snapshot)
+        => () => snapshot;
+
     private sealed class Job
     {
         public readonly Dictionary<string,CommittedPreviewEntry> CommittedPreview=new();public long PreviewReadCount,PreviewRowsLoaded,PreviewCacheHits,CommittedCountFallbacks;
         public int SimulationGateReleased;public bool Finalizing;public double FinalizingSpeed;public Dictionary<string,long>? DurableCounts;public OrderedCheckpointWriter<Persisted>? Checkpoints,MetadataCheckpoints;public long CheckpointVersion,LastCheckpointTimestamp;public Exception? PersistenceFailure;public readonly CheckpointPersistenceObservation CheckpointObservation=new();
-        public FileSimulationRequest? RunOptions;public Task? Runner;public RequestStageRunner? RequestStages;public Func<(long Read,long Finished,int InFlight)>? StallCounters;public Func<OrderedCommitSample>? StallOrderedCounters;public Func<int?>? StallResultQueueCount;public System.Collections.Concurrent.ConcurrentDictionary<string,int>? LiveStages;
+        public FileSimulationRequest? RunOptions;public Task? Runner;public RequestStageRunner? RequestStages;public Func<long>? StallDequeued;public Func<(long Read,long Finished,int InFlight)>? StallCounters;public Func<OrderedCommitSample>? StallOrderedCounters;public Func<int?>? StallResultQueueCount;public System.Collections.Concurrent.ConcurrentDictionary<string,int>? LiveStages;
         public string Owner = "", Folder = "", SourcePath = ""; public long ModifiedTicks;public TaskCompletionSource? PauseSignal;
         public DevicePool? Devices;public DevicePoolSnapshot? DeviceBaseline;public long DeviceUses;
         public ExpiringProxyPool? LivePool;public Func<int,CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? Refill;

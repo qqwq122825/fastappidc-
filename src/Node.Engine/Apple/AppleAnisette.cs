@@ -41,7 +41,6 @@ public sealed class AppleAnisetteClient
     private int headerActive;
     public int HeaderActive=>Volatile.Read(ref headerActive);
 
-
     public AppleAnisetteClient(AppleVerificationSettings settings, AppleDeviceStateStore? stateStore = null, HttpClient? appleClient = null, HttpClient? providerClient = null)
     {
         this.settings = settings;
@@ -61,9 +60,9 @@ public sealed class AppleAnisetteClient
 
     /// <summary>When route is supplied, Apple lookup/provisioning, the Anisette
     /// WebSocket and get_headers all use that exact proxy. No direct fallback.</summary>
-    public async Task<ApplePublicHeaders> GetHeadersAsync(string slot, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token, RequestStageRunner? stages=null, Action? provisioningCompleted=null)
+    public async Task<ApplePublicHeaders> GetHeadersAsync(string slot, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token, RequestStageRunner? stages=null, Action? provisioningCompleted=null, HttpClient? transport=null, HttpClient? provisioningTransport=null)
     {
-        if (identity.AdiPb is null) await EnsureProvisionedAsync(slot, identity, route, token,stages);
+        if (identity.AdiPb is null) await EnsureProvisionedAsync(slot, identity, route, token,stages,provisioningTransport);
         provisioningCompleted?.Invoke();
         var origins = Origins();
         Exception? last = null;
@@ -75,7 +74,7 @@ public sealed class AppleAnisetteClient
                 try
                 {
                     if(stages is not null)await stages.TraceAsync("公共头/任务线程请求","由当前任务线程直接发送独立限时请求");
-                    var headers = await Stage(stages,"公共头/get_headers",ct=>RequestHeadersAsync(origin,identity,route,ct),token).ConfigureAwait(false);
+                    var headers = await Stage(stages,"公共头/get_headers",ct=>RequestHeadersAsync(origin,identity,route,ct,transport),token).ConfigureAwait(false);
                     workingOrigin = origin;return headers;
                 }
                 finally{Interlocked.Decrement(ref headerActive);}
@@ -87,7 +86,7 @@ public sealed class AppleAnisetteClient
         throw new InvalidOperationException("Anisette 公共头获取失败（所有注入服务器均不可用）。", last);
     }
 
-    private async Task EnsureProvisionedAsync(string slot, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token,RequestStageRunner? stages)
+    private async Task EnsureProvisionedAsync(string slot, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token,RequestStageRunner? stages,HttpClient? transport=null)
     {
         using var gate=await slotGates.EnterAsync(slot,token).ConfigureAwait(false);
         {
@@ -99,7 +98,7 @@ public sealed class AppleAnisetteClient
             {
                 try
                 {
-                    await ProvisionAsync(origin, identity, route, token,stages).ConfigureAwait(false);
+                    await ProvisionAsync(origin, identity, route, token,stages,transport).ConfigureAwait(false);
                     store.Save(slot, identity);
                     workingOrigin = origin;
                     return;
@@ -133,9 +132,9 @@ public sealed class AppleAnisetteClient
     private static Task Stage(RequestStageRunner? stages,string name,Func<CancellationToken,Task> request,CancellationToken token)
         =>stages is null?request(token):stages.RunAsync(name,request,token);
 
-    private async Task ProvisionAsync(string origin, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token,RequestStageRunner? stages)
+    private async Task ProvisionAsync(string origin, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token,RequestStageRunner? stages,HttpClient? transport=null)
     {
-        var (start, finish) = await Stage(stages,"设备注册/lookup",ct=>LookupAsync(identity.Profile,identity,route,ct),token).ConfigureAwait(false);
+        var (start, finish) = await Stage(stages,"设备注册/lookup",ct=>LookupAsync(identity.Profile,identity,route,ct,transport),token).ConfigureAwait(false);
         var scheme = origin.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? "wss" : "ws";
         var socketUri = new Uri(scheme + origin[origin.IndexOf("://", StringComparison.Ordinal)..] + "/v3/provisioning_session");
         using var socket = new ClientWebSocket();
@@ -155,7 +154,7 @@ public sealed class AppleAnisetteClient
                     break;
                 case "GiveStartProvisioningData":
                 {
-                    var response = await Stage(stages,"设备注册/startMachineProvisioning",ct=>PostPlistAsync(new Uri(start),new PlDict(),identity,route,ct),token).ConfigureAwait(false);
+                    var response = await Stage(stages,"设备注册/startMachineProvisioning",ct=>PostPlistAsync(new Uri(start),new PlDict(),identity,route,ct,transport),token).ConfigureAwait(false);
                     reply = new() { ["spim"] = JsonValue(response["spim"]) };
                     break;
                 }
@@ -163,7 +162,7 @@ public sealed class AppleAnisetteClient
                 {
                     var cpim = payload.RootElement.TryGetProperty("cpim", out var value) ? JsonValue(value) : null;
                     if (cpim is null) throw new InvalidDataException("Anisette 缺少 cpim。");
-                    var response = await Stage(stages,"设备注册/finishMachineProvisioning",ct=>PostPlistAsync(new Uri(finish),new PlDict().Add("cpim",new PlString(cpim)),identity,route,ct),token).ConfigureAwait(false);
+                    var response = await Stage(stages,"设备注册/finishMachineProvisioning",ct=>PostPlistAsync(new Uri(finish),new PlDict().Add("cpim",new PlString(cpim)),identity,route,ct,transport),token).ConfigureAwait(false);
                     reply = new() { ["ptm"] = JsonValue(response["ptm"]), ["tk"] = JsonValue(response["tk"]) };
                     break;
                 }
@@ -200,10 +199,10 @@ public sealed class AppleAnisetteClient
         return JsonDocument.Parse(message.ToArray());
     }
 
-    private async Task<(string Start, string Finish)> LookupAsync(AppleDeviceProfile profile, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token)
+    private async Task<(string Start, string Finish)> LookupAsync(AppleDeviceProfile profile, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token,HttpClient? transport=null)
     {
-        using var routed = route is null ? null : AppleHttp.Create(route, settings.ExtraCaPem, TimeSpan.FromSeconds(30));
-        var client = routed ?? apple;
+        using var routed = transport is null&&route is not null ? AppleHttp.Create(route, settings.ExtraCaPem, TimeSpan.FromSeconds(30)) : null;
+        var client = transport ?? routed ?? apple;
         using var request = new HttpRequestMessage(HttpMethod.Get, settings.GsaLookup);
         AddProvisioningHeaders(request, profile, identity);
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
@@ -223,10 +222,10 @@ public sealed class AppleAnisetteClient
     private static bool IsAppleHost(Uri uri)
         => uri.Host.EndsWith(".apple.com", StringComparison.OrdinalIgnoreCase) && uri.UserInfo.Length == 0;
 
-    private async Task<PlDict> PostPlistAsync(Uri url, PlDict fields, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token)
+    private async Task<PlDict> PostPlistAsync(Uri url, PlDict fields, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token,HttpClient? transport=null)
     {
-        using var routed = route is null ? null : AppleHttp.Create(route, settings.ExtraCaPem, TimeSpan.FromSeconds(30));
-        var client = routed ?? apple;
+        using var routed = transport is null&&route is not null ? AppleHttp.Create(route, settings.ExtraCaPem, TimeSpan.FromSeconds(30)) : null;
+        var client = transport ?? routed ?? apple;
         var body = Plist.WriteXml(new PlDict().Add("Header", new PlDict()).Add("Request", fields));
         using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new ByteArrayContent(body) };
         request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/x-xml-plist");
@@ -241,21 +240,14 @@ public sealed class AppleAnisetteClient
         return answer;
     }
 
-    private async Task<ApplePublicHeaders> RequestHeadersAsync(string origin, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token)
+    private async Task<ApplePublicHeaders> RequestHeadersAsync(string origin, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token,HttpClient? transport)
     {
-        using var routed = route is null ? null : AppleHttp.Create(route, null, TimeSpan.FromSeconds(30));
-        var client = routed ?? provider;
         var body = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, string?>
         {
             ["identifier"] = identity.Identifier,
             ["adi_pb"] = identity.AdiPb
         });
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin + "/v3/get_headers")) { Content = new ByteArrayContent(body) };
-        request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-        if (response.StatusCode != System.Net.HttpStatusCode.OK)
-            throw new HttpRequestException("get_headers 未返回 200。", null, response.StatusCode);
-        var payload = await AppleHttp.ReadBoundedAsync(response, 65536, token).ConfigureAwait(false);
+        var payload = await RequestHeaderPayloadAsync(origin, body, route, token, transport).ConfigureAwait(false);
         using var document = JsonDocument.Parse(payload);
         var root = document.RootElement;
         string? Field(string name) => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
@@ -271,6 +263,42 @@ public sealed class AppleAnisetteClient
         return new ApplePublicHeaders(md, mdM, rinfo.Trim(), lu, identity.DeviceId,
             identity.Profile.ClientInfo, identity.Profile.UserAgent, locale, country);
     }
+
+    /// <summary>get_headers carries a fixed, read-only device body, so replaying it once
+    /// on a fresh connection is safe when a pooled keep-alive dies before the response.
+    /// A real server answer (any status) never reaches the replay branch.</summary>
+    private async Task<byte[]> RequestHeaderPayloadAsync(string origin,byte[] body,AppleProxyRoute? route,CancellationToken token,HttpClient? transport)
+    {
+        // The owner (a worker session) supplies one long-lived client, so a refresh is
+        // just another POST on the existing tunnel. Only the device-registration path
+        // has no owner yet and still builds one client for its single call.
+        using var owned=transport is null&&route is not null?AppleHttp.Create(route, null, TimeSpan.FromSeconds(30)):null;
+        var client=transport??owned??provider;
+        for(var attempt=0;;attempt++)
+        {
+            try
+            {
+                using var request=new HttpRequestMessage(HttpMethod.Post,new Uri(origin + "/v3/get_headers")) { Content = new ByteArrayContent(body) };
+                request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+                using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false);
+                if(response.StatusCode!=System.Net.HttpStatusCode.OK)
+                    throw new HttpRequestException("get_headers 未返回 200。", null, response.StatusCode);
+                return await AppleHttp.ReadBoundedAsync(response, 65536, token).ConfigureAwait(false);
+            }
+            catch(Exception error) when(attempt==0&&!token.IsCancellationRequested&&IsStalePooledConnection(error))
+            {
+                // The pooled connection died before answering. The handler has already
+                // dropped it, so the same client can open a fresh tunnel and resend once.
+            }
+        }
+    }
+
+    /// <summary>A connection that died before any usable response: the request was
+    /// never answered, so it is safe to replay. Server answers and cancellation are not.</summary>
+    private static bool IsStalePooledConnection(Exception error)
+        =>error is HttpRequestException { HttpRequestError: System.Net.Http.HttpRequestError.ResponseEnded or System.Net.Http.HttpRequestError.ConnectionError }
+          ||error is HttpRequestException { InnerException: IOException }
+          ||error is IOException;
 
     private static void AddProvisioningHeaders(HttpRequestMessage request, AppleDeviceProfile profile, AppleDeviceIdentity identity)
     {

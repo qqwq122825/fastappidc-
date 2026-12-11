@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using Microsoft.Data.Sqlite;
+using SQLitePCL;
 using Node.Contracts;
 using Node.Engine.Verification;
 namespace Node.Engine;
@@ -12,6 +13,7 @@ internal sealed class SqliteResultStore : IDisposable
 {
     internal OrderedCommitObservation? Observation {get;set;}
     private bool pendingWrites;
+    private readonly sqlite3_stmt? nativeInsert;
     public long ContentVersion {get;private set;}
     private readonly SqliteConnection db;private SqliteTransaction transaction;private readonly SqliteCommand insert;
     private readonly Dictionary<VerificationEvidence,VerificationEvidence> compactTemplates=[];
@@ -37,6 +39,14 @@ internal sealed class SqliteResultStore : IDisposable
         insert.CommandText="INSERT INTO results VALUES($line,$account,$password,$result,$stage,$http,$ec,$hsc,$au,$code,$simulated,$elapsed,$srp,$timeouts,$offset,$length,$used,$limit,$error,$reason,$proxy,$device,$debugReason,$debugTimeout,$appleRawReason)";
         foreach(var name in new[]{"line","account","password","result","stage","http","ec","hsc","au","code","simulated","elapsed","srp","timeouts","offset","length","used","limit","error","reason","proxy","device","debugReason","debugTimeout","appleRawReason"})insert.Parameters.AddWithValue("$"+name,DBNull.Value);
         insert.Prepare();
+        // A/B switch keeps the managed path available for comparison. Both paths use
+        // the SAME connection, schema, indexes and FULL-durability transaction.
+        if(!string.Equals(Environment.GetEnvironmentVariable("DATAVERIFIER_SQLITE_APPEND_MODE"),"managed",StringComparison.OrdinalIgnoreCase))
+        {
+            CheckNative(raw.sqlite3_busy_timeout(db.Handle!,30000));
+            CheckNative(raw.sqlite3_prepare_v2(db.Handle!,insert.CommandText,out var statement));
+            nativeInsert=statement;
+        }
     }
     private static SqliteConnection Open(string folder,bool readOnly)
     {var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(folder,"results.sqlite"),Mode=readOnly?SqliteOpenMode.ReadOnly:SqliteOpenMode.ReadWriteCreate,Pooling=false,DefaultTimeout=30}.ToString());db.Open();return db;}
@@ -56,9 +66,80 @@ internal sealed class SqliteResultStore : IDisposable
         if(debug&&evidence.SpdDiagnostic.Length>0)
         {diagnostics??=new(Path.Combine(folder,"diagnostics.txt"),FileMode.CreateNew,FileAccess.Write,FileShare.Read);Write(diagnostics,$"{task}\t{line}\t{Stage(evidence.Stage)}\t{evidence.SpdDiagnostic}\n");}
         var appleRawReason=DataFileWorkspace.AppleRawReason(evidence,result,debug);
-        object?[] values=[line,credentials?.Account,credentials?.Password,result,evidence.Stage,evidence.HttpStatus,evidence.Ec,evidence.Hsc,evidence.Au,evidence.BusinessCode,evidence.IsSimulated?1:0,elapsed,srp,timeouts,offset,length,used,limit,errorOffset,reason,proxy,device,retainReason&&evidence.Reason.Length>0?evidence.Reason:null,debug?evidence.TimeoutDetail:null,appleRawReason.Length>0?appleRawReason:null];
-        for(var i=0;i<values.Length;i++)insert.Parameters[i].Value=values[i]??DBNull.Value;insert.ExecuteNonQuery();
+        if(nativeInsert is { } statement)
+        {
+            try
+            {
+                BindInt(statement,1,line);
+                BindText(statement,2,credentials?.Account);
+                BindText(statement,3,credentials?.Password);
+                BindText(statement,4,result);
+                BindInt(statement,5,evidence.Stage);
+                BindInt(statement,6,evidence.HttpStatus);
+                BindInt(statement,7,evidence.Ec);
+                BindText(statement,8,evidence.Hsc);
+                BindText(statement,9,evidence.Au);
+                BindText(statement,10,evidence.BusinessCode);
+                BindInt(statement,11,evidence.IsSimulated?1:0);
+                BindInt(statement,12,elapsed);
+                BindInt(statement,13,srp);
+                BindInt(statement,14,timeouts);
+                BindInt(statement,15,offset);
+                BindInt(statement,16,length);
+                BindInt(statement,17,used);
+                BindInt(statement,18,limit);
+                BindInt(statement,19,errorOffset);
+                BindInt(statement,20,reason);
+                BindInt(statement,21,proxy);
+                BindInt(statement,22,device);
+                BindText(statement,23,retainReason&&evidence.Reason.Length>0?evidence.Reason:null);
+                BindText(statement,24,debug?evidence.TimeoutDetail:null);
+                BindText(statement,25,appleRawReason.Length>0?appleRawReason:null);
+                var rc=raw.sqlite3_step(statement);
+                if(rc!=raw.SQLITE_DONE)CheckNative(rc);
+            }
+            finally{raw.sqlite3_reset(statement);raw.sqlite3_clear_bindings(statement);}
+            return;
+        }
+        // Bind the prepared statement directly: do not allocate a 25-element
+        // object array for every committed row. Column order is unchanged.
+        var parameters=insert.Parameters;
+        parameters[0].Value=(object?)(line)??DBNull.Value;
+        parameters[1].Value=(object?)(credentials?.Account)??DBNull.Value;
+        parameters[2].Value=(object?)(credentials?.Password)??DBNull.Value;
+        parameters[3].Value=(object?)(result)??DBNull.Value;
+        parameters[4].Value=(object?)(evidence.Stage)??DBNull.Value;
+        parameters[5].Value=(object?)(evidence.HttpStatus)??DBNull.Value;
+        parameters[6].Value=(object?)(evidence.Ec)??DBNull.Value;
+        parameters[7].Value=(object?)(evidence.Hsc)??DBNull.Value;
+        parameters[8].Value=(object?)(evidence.Au)??DBNull.Value;
+        parameters[9].Value=(object?)(evidence.BusinessCode)??DBNull.Value;
+        parameters[10].Value=(object?)(evidence.IsSimulated?1:0)??DBNull.Value;
+        parameters[11].Value=(object?)(elapsed)??DBNull.Value;
+        parameters[12].Value=(object?)(srp)??DBNull.Value;
+        parameters[13].Value=(object?)(timeouts)??DBNull.Value;
+        parameters[14].Value=(object?)(offset)??DBNull.Value;
+        parameters[15].Value=(object?)(length)??DBNull.Value;
+        parameters[16].Value=(object?)(used)??DBNull.Value;
+        parameters[17].Value=(object?)(limit)??DBNull.Value;
+        parameters[18].Value=(object?)(errorOffset)??DBNull.Value;
+        parameters[19].Value=(object?)(reason)??DBNull.Value;
+        parameters[20].Value=(object?)(proxy)??DBNull.Value;
+        parameters[21].Value=(object?)(device)??DBNull.Value;
+        parameters[22].Value=(object?)(retainReason&&evidence.Reason.Length>0?evidence.Reason:null)??DBNull.Value;
+        parameters[23].Value=(object?)(debug?evidence.TimeoutDetail:null)??DBNull.Value;
+        parameters[24].Value=(object?)(appleRawReason.Length>0?appleRawReason:null)??DBNull.Value;
+        insert.ExecuteNonQuery();
     }
+    private void CheckNative(int result)
+    {
+        if(result!=raw.SQLITE_OK)throw new SqliteException(raw.sqlite3_errmsg(db.Handle!).utf8_to_string(),result,raw.sqlite3_extended_errcode(db.Handle!));
+    }
+    private void BindInt(sqlite3_stmt statement,int index,long? value)
+        =>CheckNative(value is { } number?raw.sqlite3_bind_int64(statement,index,number):raw.sqlite3_bind_null(statement,index));
+    private void BindText(sqlite3_stmt statement,int index,string? value)
+        =>CheckNative(value is null?raw.sqlite3_bind_null(statement,index):raw.sqlite3_bind_text(statement,index,value));
+
     public void EnqueueDeferred(long line,string code)
     {
         pendingWrites=true;
@@ -121,7 +202,7 @@ internal sealed class SqliteResultStore : IDisposable
         using(Observation?.Measure(12)){transaction=db.BeginTransaction();insert.Transaction=transaction;}
         pendingWrites=false;
     }
-    public void Dispose(){transaction.Dispose();insert.Dispose();db.Dispose();errors?.Dispose();diagnostics?.Dispose();}
+    public void Dispose(){nativeInsert?.Dispose();transaction.Dispose();insert.Dispose();db.Dispose();errors?.Dispose();diagnostics?.Dispose();}
     public static long CountCategory(string folder,string category,long afterLine,long maximumLine)
     {
         using var db=Open(folder,true);using var cmd=db.CreateCommand();

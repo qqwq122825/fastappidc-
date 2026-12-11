@@ -2,6 +2,7 @@ namespace Node.Contracts;
 
 // Explicit allow-list: never include task names, paths, account rows, endpoints,
 // device identities, exception messages or request/response bodies in this report.
+public sealed record WorkerStageSample(int WorkerSlot,string Stage,long Row,int Attempt,double ElapsedMs,double BudgetMs);
 public sealed record ActiveRequestSample(string Stage,int Count,double OldestMs);
 public sealed record RequestActivityTotals(long Started=0,long Ended=0,long Failed=0,long TimedOut=0,long Cancelled=0);
 public sealed record HeadRequestSample(string Stage,int Attempt,double ElapsedMs,double BudgetMs);
@@ -10,6 +11,9 @@ public sealed record DiagnosticProbeTiming(string RequestId,int ServerPid,DateTi
     double? ServerBeforeHandlerMs=null,double? ServerHandlingMs=null,double? ServerReceiveToResponseStartMs=null,double? ServerReceiveToCompletedMs=null,int? ResponseStatus=null,string ReceivePoint="");
 public sealed record StallWorkSnapshot
 {
+    public List<WorkerStageSample> WorkerRequests {get;init;}=[];
+    public long RowsClaimed {get;init;}
+    public double StageBudgetMs {get;init;}
     public WorkspaceLockSample? WorkspaceLock {get;init;}
     public OrderedCommitSample? OrderedCommit {get;init;}
     public long HeadRequestsRow {get;init;}
@@ -62,7 +66,10 @@ public sealed record StallBackendSnapshot
     public StallWorkSnapshot Work {get;init;}=new();
 }
 
-public sealed record StallPhaseSample(string Phase,long Completed,double LastMs,double MaxMs);
+public sealed record StallPhaseSample(string Phase,long Completed,double LastMs,double MaxMs)
+{
+    public double TotalMs {get;init;}
+}
 public sealed record WorkspaceLockSample
 {
  public string Coverage {get;init;}="";public string CurrentSite {get;init;}="";public string LastSite {get;init;}="";public string MaxHoldSite {get;init;}="";public string MaxWaitSite {get;init;}="";

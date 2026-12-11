@@ -41,7 +41,7 @@ internal sealed class WorkspaceLockObservation
 internal sealed class OrderedCommitObservation
 {
     private static readonly string[] Names=["Idle","ConsumeResult","DrainOrdered","WriteOrderedRow","SqlAppend","EvidenceAppend","Commit","FlushResults","ProcessMetrics","CheckpointSave","FlushDiagnosticFiles","SqliteCommit","SqliteBeginTransaction","FlushEvidence","FlushDeviceIndex","FlushDurationIndex","FlushSrpIndex","FlushRows","FlushCategories"];
-    private readonly long[] counts=new long[Names.Length],lastTicks=new long[Names.Length],maxTicks=new long[Names.Length];
+    private readonly long[] counts=new long[Names.Length],lastTicks=new long[Names.Length],maxTicks=new long[Names.Length],totalTicks=new long[Names.Length];
     private int phase;private long phaseSince=Stopwatch.GetTimestamp();
     internal int Waiting,HeadReturned;internal long HeadRow,ActualRowsWritten,PublishedAt;
     internal Scope Measure(int index)
@@ -55,14 +55,14 @@ internal sealed class OrderedCommitObservation
         // consumer is idle. Always expose the owner and raw consumer phase so a
         // slow history save is never misreported as a blocked result consumer.
         var checkpointActive=current==0&&checkpoint is {Phase:not "Idle"};
-        return new(){CheckpointPersistence=checkpoint,Phase=checkpointActive?"CheckpointSave":Names[current],PhaseOwner=checkpointActive?"CheckpointWriter":"ResultConsumer",ConsumerPhase=Names[current],PhaseAgeMs=checkpointActive?checkpoint!.PhaseAgeMs:current==0?0:Stopwatch.GetElapsedTime(start).TotalMilliseconds,NextPhysicalRow=head,HeadClaimed=claimed.HasValue,HeadClaimAgeMs=claimed is { } at?Stopwatch.GetElapsedTime(at.ClaimedAt).TotalMilliseconds:0,HeadInactiveMs=claimed is { ProgressAt: >0 } active?Stopwatch.GetElapsedTime(active.ProgressAt).TotalMilliseconds:null,HeadResultQueued=claimed is { ProgressAt: <0 },RowDeadlineKind="NoProgress",HeadReturned=Volatile.Read(ref HeadReturned)!=0,WaitingResults=Volatile.Read(ref Waiting),ActualRowsWritten=Interlocked.Read(ref ActualRowsWritten),PublishedRowsCommitted=publishedRows,PublishedAgeMs=published==0?null:Stopwatch.GetElapsedTime(published).TotalMilliseconds,RowDeadlineSeconds=deadlineSeconds,Timings=Enumerable.Range(1,Names.Length-1).Select(i=>new StallPhaseSample(Names[i],Interlocked.Read(ref counts[i]),Ms(Interlocked.Read(ref lastTicks[i])),Ms(Interlocked.Read(ref maxTicks[i])))).ToList()};
+        return new(){CheckpointPersistence=checkpoint,Phase=checkpointActive?"CheckpointSave":Names[current],PhaseOwner=checkpointActive?"CheckpointWriter":"ResultConsumer",ConsumerPhase=Names[current],PhaseAgeMs=checkpointActive?checkpoint!.PhaseAgeMs:current==0?0:Stopwatch.GetElapsedTime(start).TotalMilliseconds,NextPhysicalRow=head,HeadClaimed=claimed.HasValue,HeadClaimAgeMs=claimed is { } at?Stopwatch.GetElapsedTime(at.ClaimedAt).TotalMilliseconds:0,HeadInactiveMs=claimed is { ProgressAt: >0 } active?Stopwatch.GetElapsedTime(active.ProgressAt).TotalMilliseconds:null,HeadResultQueued=claimed is { ProgressAt: <0 },RowDeadlineKind="NoProgress",HeadReturned=Volatile.Read(ref HeadReturned)!=0,WaitingResults=Volatile.Read(ref Waiting),ActualRowsWritten=Interlocked.Read(ref ActualRowsWritten),PublishedRowsCommitted=publishedRows,PublishedAgeMs=published==0?null:Stopwatch.GetElapsedTime(published).TotalMilliseconds,RowDeadlineSeconds=deadlineSeconds,Timings=Enumerable.Range(1,Names.Length-1).Select(i=>new StallPhaseSample(Names[i],Interlocked.Read(ref counts[i]),Ms(Interlocked.Read(ref lastTicks[i])),Ms(Interlocked.Read(ref maxTicks[i]))){TotalMs=Ms(Interlocked.Read(ref totalTicks[i]))}).ToList()};
     }
     private static double Ms(long ticks)=>ticks*1000d/Stopwatch.Frequency;
     internal readonly struct Scope(OrderedCommitObservation owner,int index,long started,int previous,long previousSince):IDisposable
     {
         public void Dispose()
         {
-            var ticks=Stopwatch.GetTimestamp()-started;Interlocked.Increment(ref owner.counts[index]);Interlocked.Exchange(ref owner.lastTicks[index],ticks);long old;do{old=Volatile.Read(ref owner.maxTicks[index]);if(old>=ticks)break;}while(Interlocked.CompareExchange(ref owner.maxTicks[index],ticks,old)!=old);
+            var ticks=Stopwatch.GetTimestamp()-started;Interlocked.Increment(ref owner.counts[index]);Interlocked.Add(ref owner.totalTicks[index],ticks);Interlocked.Exchange(ref owner.lastTicks[index],ticks);long old;do{old=Volatile.Read(ref owner.maxTicks[index]);if(old>=ticks)break;}while(Interlocked.CompareExchange(ref owner.maxTicks[index],ticks,old)!=old);
             Volatile.Write(ref owner.phase,previous);Volatile.Write(ref owner.phaseSince,previousSince);
         }
     }

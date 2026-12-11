@@ -6,6 +6,10 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
 $root = Split-Path $PSScriptRoot -Parent
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $project = Join-Path $root 'samples\OfflineTaskUiHost\OfflineTaskUiHost.csproj'
+# Deliverable name carries the build version: DataVerifier-<version>.exe
+$version = ([xml](Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props'))).Project.PropertyGroup.Version
+if ([string]::IsNullOrWhiteSpace($version)) { throw 'Version is missing from Directory.Build.props.' }
+$deliverable = 'DataVerifier-' + $version + '.exe'
 $sdk = Join-Path $root '.dotnet\dotnet.exe'
 if (-not (Test-Path -LiteralPath $sdk -PathType Leaf)) {
     $sdk = (Get-Command dotnet -ErrorAction Stop).Source
@@ -52,11 +56,11 @@ try {
 
     # Replace the existing deliverable only AFTER publish and local checks succeed.
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-    $destination = Join-Path $OutputDirectory 'DataVerifier.exe'
+    $destination = Join-Path $OutputDirectory $deliverable
     Copy-Item -LiteralPath $exe -Destination $destination -Force
     $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText((Join-Path $OutputDirectory 'SHA256SUMS.txt'),
-        ($hash + '  DataVerifier.exe' + "`n"), [Text.Encoding]::ASCII)
+        ($hash + '  ' + $deliverable + "`n"), [Text.Encoding]::ASCII)
     Write-Output ('EXE=' + $destination)
     Write-Output ('EXE_SHA256=' + $hash)
     Write-Output 'SINGLE_PROCESS_PACKAGE=PASS'

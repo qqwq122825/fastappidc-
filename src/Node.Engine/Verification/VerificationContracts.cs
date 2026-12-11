@@ -4,7 +4,17 @@ namespace Node.Engine.Verification;
 
 public sealed record DeviceRegistrationRequest(string Owner, string TaskId, int WorkerSlot,RequestStageRunner? Stages=null,
     string ProxyAddress="", bool PublicHeadersThroughProxy=false, int PublicHeaderReuse=15,Func<CancellationToken,Task<string>>? FreshProxy=null,
-    bool ForceNewIdentity=false,object? FreshPreparationScope=null);
+    bool ForceNewIdentity=false,object? FreshPreparationScope=null,
+    // Optional worker-owned transports. Registration then reuses the clients the worker
+    // already holds instead of building one per HTTP call.
+    IAccountVerifierTransport? Transport=null);
+/// <summary>Two long-lived clients per worker. They differ only in TLS policy: <see cref="Apple"/>
+/// may add the configured extra root for Apple hosts, <see cref="Anisette"/> must not.</summary>
+public interface IAccountVerifierTransport
+{
+    HttpClient Anisette(string proxyAddress);
+    HttpClient Apple(string proxyAddress);
+}
 public interface IProxyBoundDevice
 {
     string ProxyAddress { get; }
@@ -39,7 +49,7 @@ public interface IDeviceRegistrar
     Task<RegisteredDevice> RegisterAsync(DeviceRegistrationRequest request, CancellationToken token);
     Task RetireAsync(RegisteredDevice device, CancellationToken token);
     Task RebindProxyAsync(RegisteredDevice device,string proxyAddress,CancellationToken token)=>Task.CompletedTask;
-    Task RebindProxyAsync(RegisteredDevice device,string proxyAddress,RequestStageRunner stages,CancellationToken token)
+    Task RebindProxyAsync(RegisteredDevice device,string proxyAddress,RequestStageRunner stages,CancellationToken token,IAccountVerifierTransport? transport=null)
         =>stages.RunAsync("公共头/重新绑定",ct=>RebindProxyAsync(device,proxyAddress,ct),token);
     // Healthy route rotation only changes where the next account/header refresh goes.
     // Implementations may preserve an unexpired public-header generation here.

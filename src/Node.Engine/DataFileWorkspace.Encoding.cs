@@ -209,7 +209,10 @@ internal static class UploadTextEncoding
 
     private static bool TryDecode(ReadOnlySpan<byte> raw,Encoding encoding,out string text)
     {
-        try{text=encoding.GetString(raw);return Score(text)>double.MinValue;}
+        // Invalid UTF-8 is routine in a legacy file, not an exceptional hot path.
+        // Keep partial-probe handling in TryText's streaming decoder unchanged.
+        if(ReferenceEquals(encoding,StrictUtf8)&&!System.Text.Unicode.Utf8.IsValid(raw)){text="";return false;}
+        try{text=encoding.GetString(raw);return IsReadableText(text);}
         catch(DecoderFallbackException){text="";return false;}
     }
 
@@ -272,20 +275,35 @@ internal static class UploadTextEncoding
         {
             var decoder=candidate.Encoding.GetDecoder();var chars=new char[candidate.Encoding.GetMaxCharCount(Math.Max(0,raw.Length-candidate.Skip))];
             decoder.Convert(raw,candidate.Skip,raw.Length-candidate.Skip,chars,0,chars.Length,complete,out _,out var used,out _);text=new string(chars,0,used);
-            return Score(text)>double.MinValue;
+            return IsReadableText(text);
         }
         catch(DecoderFallbackException){return false;}
     }
 
+    private static bool IsReadableText(string text)
+    {
+        if(text.Length==0)return false;
+        var controls=0;var printable=0;
+        foreach(var value in text)
+        {
+            if(value=='\0')return false;
+            var whitespace=value is '\r' or '\n' or '\t';
+            if(value<32&&!whitespace)controls++;
+            if(!char.IsControl(value)||whitespace)printable++;
+        }
+        return controls<=Math.Max(2,text.Length/200)&&printable/(double)text.Length>=.95;
+    }
     private static double Score(string text)
     {
-        if(text.Length==0||text.Contains('\0'))return double.MinValue;
-        var controls=text.Count(value=>value<32&&value is not ('\r' or '\n' or '\t'));
-        if(controls>Math.Max(2,text.Length/200))return double.MinValue;
-        var printable=text.Count(value=>!char.IsControl(value)||value is '\r' or '\n' or '\t');
-        if(printable/(double)Math.Max(1,text.Length)<.95)return double.MinValue;
-        var separators=Count(text,"----");var lines=text.Count(value=>value is '\r' or '\n');var cjk=text.Where(value=>value is >= '\u3400' and <= '\u9fff').ToArray();var common=cjk.Count(CommonCjk.Contains);
-        return separators*1000+Math.Min(lines,1000)*2+Math.Min(cjk.Length,1000)+common*20+printable/(double)text.Length;
+        if(!IsReadableText(text))return double.MinValue;
+        var printable=0;var lines=0;var cjk=0;var common=0;
+        foreach(var value in text)
+        {
+            if(!char.IsControl(value)||value is '\r' or '\n' or '\t')printable++;
+            if(value is '\r' or '\n')lines++;
+            if(value is >= '\u3400' and <= '\u9fff'){cjk++;if(CommonCjk.Contains(value))common++;}
+        }
+        return Count(text,"----")*1000+Math.Min(lines,1000)*2+Math.Min(cjk,1000)+common*20+printable/(double)text.Length;
     }
 
     private static int Count(string text,string value)

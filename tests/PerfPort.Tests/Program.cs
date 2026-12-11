@@ -1,0 +1,86 @@
+using Node.Contracts;
+using Node.Engine;
+using Node.Engine.Verification;
+using OfflineFixtures;
+using System.Text.Json;
+
+// Perf port checks: bounded read-ahead, native SQLite append parity, encoding hot path,
+// terminal diagnostic detachment and ephemeral-history cleanup. Offline fixtures only:
+// no proxy API, no account target, no device registration, no external socket.
+var passed = new List<string>();
+void Check(bool value, string why) { if (!value) throw new Exception(why); }
+async Task Test(string name, Func<Task> body) { await body(); passed.Add(name); Console.WriteLine("PASS " + name); }
+static string NewFolder(string tag) { var path = Path.Combine(Path.GetTempPath(), tag + "-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(path); return path; }
+async Task<DataFileView> Finish(DataFileWorkspace lab, string id, int seconds = 90)
+{
+    var view = lab.Get("self", id); var deadline = DateTime.UtcNow.AddSeconds(seconds);
+    while (view.State == "Running" && DateTime.UtcNow < deadline) { await Task.Delay(20); view = lab.Get("self", id); }
+    return view;
+}
+
+await Test("explicit_read_window_limits_without_changing_legacy_default", () => { ReadAheadWindowChecks.Run(); return Task.CompletedTask; });
+await Test("native_sqlite_all_columns_nulls_unicode_constraints_and_rollback_match_managed", () => { SqliteWriterParityChecks.Run(); return Task.CompletedTask; });
+await Test("encoding_probe_and_legacy_roundtrip_regression", () => { EncodingRegressionChecks.Run(); return Task.CompletedTask; });
+await Test("rows_claimed_worker_slots_and_stage_budget_are_visible_while_running", async () =>
+{
+    var folder = NewFolder("perfport-live");
+    try
+    {
+        var input = Path.Combine(folder, "synthetic.txt");
+        await File.WriteAllLinesAsync(input, Enumerable.Range(1, 4000).Select(i => $"fixture{i}@example.invalid----synthetic-only"));
+        using var lab = OfflineWorkspace.Create(Path.Combine(folder, "data"));
+        var source = lab.StartLocal("self", input, true);
+        var started = lab.StartSimulation("self", source.Id, new() { Concurrency = 8, DelayMs = 10, ValidateRowFormat = false });
+        var live = new StallWorkSnapshot(); var claimed = 0L; var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline)
+        {
+            var view = lab.Get("self", started.Id);
+            var snapshot = lab.CaptureStallSnapshot("self", started.Id);
+            if (snapshot.WorkerRequests.Count > 0 && snapshot.RowsClaimed > 0 && snapshot.StageBudgetMs > 0) { live = snapshot; claimed = snapshot.RowsClaimed; break; }
+            if (view.State != "Running") break;
+            await Task.Delay(5);
+        }
+        Check(claimed > 0, "RowsClaimed never reported a claimed slot while rows were being validated");
+        Check(live.WorkerRequests.Any(x => x.WorkerSlot >= 0), "Worker slot was not attributed to the active request");
+        Check(live.WorkerRequests.All(x => x.BudgetMs > 0 && x.Row > 0), "Worker request sample lost row/budget attribution");
+        Check(live.StageBudgetMs > 0, "Stage budget was not projected into the stall snapshot");
+        var finished = await Finish(lab, started.Id);
+        Check(finished.State == "Completed", "Task did not complete: " + finished.State + " " + finished.Error);
+        Check(finished.RowsClaimed == finished.RowsFinished, "RowsClaimed " + finished.RowsClaimed + " != RowsFinished " + finished.RowsFinished);
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Test("completed_diagnostics_detach_live_pipeline_context", async () =>
+{
+    var folder = NewFolder("perfport-detach");
+    try
+    {
+        var input = Path.Combine(folder, "synthetic.txt");
+        await File.WriteAllLinesAsync(input, Enumerable.Range(1, 2000).Select(i => $"fixture{i}@example.invalid----synthetic-only"));
+        using var lab = OfflineWorkspace.Create(Path.Combine(folder, "data"));
+        var source = lab.StartLocal("self", input, true);
+        var started = lab.StartSimulation("self", source.Id, new() { Concurrency = 16, DelayMs = 1, ValidateRowFormat = false });
+        var finished = await Finish(lab, started.Id);
+        Check(finished.State == "Completed", "Task did not complete: " + finished.State + " " + finished.Error);
+        const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+        var jobs = (System.Collections.IDictionary)typeof(DataFileWorkspace).GetField("jobs", Flags)!.GetValue(lab)!;
+        var job = jobs["self:" + started.Id]!;
+        if (job.GetType().GetField("Runner", Flags)!.GetValue(job) is Task runner) await runner;
+        var projected = (Delegate?)job.GetType().GetField("StallOrderedCounters", Flags)!.GetValue(job);
+        Check(projected?.Target is not null, "Terminal diagnostic projection was dropped instead of frozen");
+        var fields = projected!.Target!.GetType().GetFields(Flags);
+        Check(fields.Length == 1 && fields[0].FieldType == typeof(OrderedCommitSample), "Completed projection still captures the live pipeline");
+        Check(typeof(DataFileWorkspace).GetField("sidebandCapture", Flags)!.GetValue(lab) is null, "Completed sideband still retains the pipeline");
+        Check(job.GetType().GetField("StallDequeued", Flags)!.GetValue(job) is null, "Claimed-row projection still retains the row loop");
+        var terminal = lab.CaptureStallSnapshot("self", started.Id);
+        Check(terminal.OrderedCommit is not null, "Small terminal diagnostic snapshot was lost");
+        Check(terminal.OrderedCommit!.ActualRowsWritten >= finished.RowsCommitted, "Terminal snapshot does not describe the written prefix");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Test("worker_session_owns_one_public_header_client_per_route", () => { HeaderTransportChecks.RunSessionClient(); return Task.CompletedTask; });
+await Test("owner_supplied_transport_is_reused_for_refresh_and_replay", HeaderTransportChecks.RunTransportReuseAsync);
+await Test("registration_and_route_rotation_use_the_worker_owned_clients", HeaderRegistrationTransportChecks.Run);
+await Test("dead_pooled_connection_replays_get_headers_once_on_a_fresh_connection", HeaderRetryChecks.Run);
+await Test("ephemeral_history_cleanup_preserves_persistent_history_and_dispose_is_idempotent", HistoryCleanupChecks.Run);
+Console.WriteLine(JsonSerializer.Serialize(new { allPassed = true, cases = passed.Count, network = "none" }));

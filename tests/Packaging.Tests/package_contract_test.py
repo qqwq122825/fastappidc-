@@ -24,6 +24,13 @@ class PackagingContract(unittest.TestCase):
     def test_expected_name(self):
         self.assertIn("'DataVerifier.exe'",self.ps)
         self.assertNotIn('NodeController.exe',self.ps)
+    def test_versioned_deliverable(self):
+        self.assertIn("Directory.Build.props",self.ps)
+        self.assertIn("$deliverable = 'DataVerifier-' + $version + '.exe'",self.ps)
+        self.assertIn("$destination = Join-Path $OutputDirectory $deliverable",self.ps)
+        sums=self.ps[self.ps.index('SHA256SUMS.txt'):]
+        self.assertIn('$deliverable',sums)
+        self.assertNotIn("-Destination (Join-Path $OutputDirectory 'DataVerifier.exe')",self.ps)
     def test_local_fixture(self):
         self.assertIn("'--local-ui-check'",self.ps)
         for name in ['firstRows','queryRows','resetRows','noPager','displayPollMs','terminalCategoryCacheRetained']:

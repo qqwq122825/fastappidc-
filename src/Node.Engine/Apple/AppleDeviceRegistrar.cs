@@ -114,7 +114,12 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
                 lock(sync){known[slot]=true;if(phase==1){registering--;preparingHeaders++;phase=2;}}
             }
             var route=request.PublicHeadersThroughProxy?AppleProxyRoute.Parse(address):null;
-            var headers=await anisette.GetHeadersAsync(slot,identity,route,token,request.Stages,Provisioned).ConfigureAwait(false);
+            // Reuse the worker's clients when it supplied them: same route, same TLS policy,
+            // so lookup/provisioning/headers all travel on the worker's existing pools.
+            var headersTransport=route is null?null:request.Transport?.Anisette(address);
+            // Only a brand-new identity provisions, so only then ask for the Apple client.
+            var provisioningTransport=route is null||identity.AdiPb is not null?null:request.Transport?.Apple(address);
+            var headers=await anisette.GetHeadersAsync(slot,identity,route,token,request.Stages,Provisioned,headersTransport,provisioningTransport).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             var lifetime=await anisette.Store.Lifetimes.ForAsync(slot,identity.DeviceId,token).ConfigureAwait(false);accepted=true;
             if(request.ForceNewIdentity)lock(sync)freshPreparations.GetValue(FreshKey(request),_=>new FreshPreparation()).Accepted=true;
@@ -146,8 +151,8 @@ public sealed class AppleDeviceRegistrar : IDeviceRegistrar, IDeviceInventorySou
     }
     public Task RebindProxyAsync(RegisteredDevice device,string address,CancellationToken token)
         =>device.State is AppleDeviceContext context?context.RebindProxyAsync(anisette,address,token):Task.CompletedTask;
-    public Task RebindProxyAsync(RegisteredDevice device,string address,RequestStageRunner stages,CancellationToken token)
-        =>device.State is AppleDeviceContext context?context.RebindProxyAsync(anisette,address,token,stages):Task.CompletedTask;
+    public Task RebindProxyAsync(RegisteredDevice device,string address,RequestStageRunner stages,CancellationToken token,IAccountVerifierTransport? transport=null)
+        =>device.State is AppleDeviceContext context?context.RebindProxyAsync(anisette,address,token,stages,transport):Task.CompletedTask;
     public Task MoveProxyAsync(RegisteredDevice device,string address,CancellationToken token)
         =>device.State is AppleDeviceContext context?context.MoveProxyAsync(address,token):Task.CompletedTask;
     public Task MoveProxyAsync(RegisteredDevice device,string address,RequestStageRunner stages,CancellationToken token)

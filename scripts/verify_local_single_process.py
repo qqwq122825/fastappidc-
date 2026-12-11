@@ -6,7 +6,7 @@ dotnet=shutil.which('dotnet') or str(Path.home()/'.dotnet/dotnet')
 commands=[
  [dotnet,'build','NodeController.slnx','-c','Release','-p:EnableWindowsTargeting=true','--nologo'],
  *[[dotnet,'run','--project','tests/'+name,'-c','Release'] for name in
-   ['Node.Tests','RuntimeStorage.Tests','RecoveryPolicy.Tests','LocalApp.Tests','LocalReadCache.Tests']],
+   ['Node.Tests','RuntimeStorage.Tests','RecoveryPolicy.Tests','LocalApp.Tests','LocalReadCache.Tests','PerfPort.Tests']],
  ['node','tests/RefreshPolicy.Tests/polling.test.cjs'],
  ['node','tests/RefreshPolicy.Tests/polling.test.cjs','--observe','--real'],
 ]

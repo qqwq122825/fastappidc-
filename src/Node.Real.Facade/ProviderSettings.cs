@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Node.Contracts;
 
 namespace Node.Real.Facade;
 
@@ -19,6 +20,8 @@ public sealed class ProviderSettings
     public long StartRow { get; set; }
     public bool DebugMode { get; set; }
     public int? MaxUnacknowledged { get; set; }
+    /// <summary>预读窗口行数上限；0 恢复按可用内存自适应的旧策略。</summary>
+    public int MaxBufferedRows { get; set; } = FileSimulationRequest.DefaultMaxBufferedRows;
     /// <summary>网页服务端口（--web 模式）。</summary>
     public int ListenPort { get; set; } = 8776;
     /// <summary>网页访问密码；空表示无需密码（仅回环）。</summary>
@@ -36,6 +39,7 @@ public sealed class ProviderSettings
         if (DeviceMaxUses < 1) throw new InvalidOperationException("设备次数超出范围。");
         if (DeviceCooldownSeconds is < 0 or > 3600) throw new InvalidOperationException("设备冷却超出范围。");
         if (StartRow < 0) throw new InvalidOperationException("起始行不能为负。");
+        if (MaxBufferedRows != 0 && MaxBufferedRows is < 100000 or > 100000000) throw new InvalidOperationException("预读窗口超出范围。");
     }
 }
 

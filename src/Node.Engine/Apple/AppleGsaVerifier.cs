@@ -29,20 +29,23 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
 
     public bool IsReadyForAccount(TimeSpan lifetime)
         =>Volatile.Read(ref uses)<ReuseLimit&&Stopwatch.GetElapsedTime(Volatile.Read(ref stamp))<lifetime;
-    private async Task RefreshAsync(AppleAnisetteClient anisette,CancellationToken token,RequestStageRunner? stages)
+    private async Task RefreshAsync(AppleAnisetteClient anisette,CancellationToken token,RequestStageRunner? stages,Func<string,HttpClient>? transport=null)
     {
         var identity=anisette.Store.LoadOrCreate(Slot);
         var route=PublicHeadersThroughProxy?AppleProxyRoute.Parse(ProxyAddress):null;
-        var fresh=await anisette.GetHeadersAsync(Slot,identity,route,token,stages).ConfigureAwait(false);
+        // The worker's own public-header client: same route, same trust policy as the
+        // long-lived provider client. The GSA business client is never shared with it.
+        var headerClient=PublicHeadersThroughProxy&&transport is not null?transport(ProxyAddress):null;
+        var fresh=await anisette.GetHeadersAsync(Slot,identity,route,token,stages,transport:headerClient).ConfigureAwait(false);
         headers=fresh;Volatile.Write(ref stamp,Stopwatch.GetTimestamp());Volatile.Write(ref uses,0);generation++;
     }
-    public async Task PrepareForAccountAsync(AppleAnisetteClient anisette,TimeSpan lifetime,CancellationToken token,RequestStageRunner? stages=null)
+    public async Task PrepareForAccountAsync(AppleAnisetteClient anisette,TimeSpan lifetime,CancellationToken token,RequestStageRunner? stages=null,Func<string,HttpClient>? transport=null)
     {
         if(IsReadyForAccount(lifetime))return;
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if(!IsReadyForAccount(lifetime))await RefreshAsync(anisette,token,stages).ConfigureAwait(false);
+            if(!IsReadyForAccount(lifetime))await RefreshAsync(anisette,token,stages,transport).ConfigureAwait(false);
             if(stages is not null)await stages.TraceAsync("公共头/领号前就绪",$"use={uses}/{ReuseLimit}; generation={generation}");
         }
         finally{gate.Release();}
@@ -74,14 +77,17 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
         finally{gate.Release();}
     }
 
-    public async Task RebindProxyAsync(AppleAnisetteClient anisette,string proxyAddress,CancellationToken token,RequestStageRunner? stages=null)
+    public async Task RebindProxyAsync(AppleAnisetteClient anisette,string proxyAddress,CancellationToken token,RequestStageRunner? stages=null,IAccountVerifierTransport? transport=null)
     {
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             var identity=anisette.Store.LoadOrCreate(Slot);
             var route=PublicHeadersThroughProxy?AppleProxyRoute.Parse(proxyAddress):null;
-            headers=await anisette.GetHeadersAsync(Slot,identity,route,token,stages).ConfigureAwait(false);
+            // The worker keeps one header client per route: a rotation reuses it until the
+            // address actually changes, then HeaderClient rebuilds it.
+            var headerClient=route is null?null:transport?.Anisette(proxyAddress);
+            headers=await anisette.GetHeadersAsync(Slot,identity,route,token,stages,transport:headerClient).ConfigureAwait(false);
             ProxyAddress=proxyAddress;stamp=Stopwatch.GetTimestamp();uses=0;generation++;
         }
         finally{gate.Release();}
@@ -103,7 +109,7 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
 /// the task runs without a device pool.</summary>
 public interface IAppleHeadersSource
 {
-    Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)=>Task.CompletedTask;
+    Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token,Func<string,HttpClient>? transport=null)=>Task.CompletedTask;
     bool IsReadyForAccount(RegisteredDevice? device)=>true;
     Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device, CancellationToken token);
     Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
@@ -112,8 +118,8 @@ public interface IAppleHeadersSource
 
 public sealed class AppleHeadersSource(AppleAnisetteClient anisette, AppleVerificationSettings settings) : IAppleHeadersSource
 {
-    public Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
-        =>device?.State is AppleDeviceContext context?context.PrepareForAccountAsync(anisette,settings.HeaderLifetime,token,stages):Task.CompletedTask;
+    public Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token,Func<string,HttpClient>? transport=null)
+        =>device?.State is AppleDeviceContext context?context.PrepareForAccountAsync(anisette,settings.HeaderLifetime,token,stages,transport):Task.CompletedTask;
     public bool IsReadyForAccount(RegisteredDevice? device)
         =>device?.State is not AppleDeviceContext context||context.IsReadyForAccount(settings.HeaderLifetime);
     public async Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
@@ -178,7 +184,7 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         catch (Exception error) { return Failure(error); }
 
         var route = AppleProxyRoute.Parse(request.ProxyAddress);
-        var http = session.Client(route,request.ProxyAddress,headers.UserAgent);
+        var http = session.Client(route,request.ProxyAddress);
         var srp = new AppleSrpClient(credentials.Account, credentials.Password, paddedPublicKey: false);
         int? diagnosticStage=null;long? diagnosticEc=null;string? diagnosticHsc=null;string? diagnosticAu=null;string spdDiagnostic="";
         AccountVerificationResult Timed(AccountVerificationResult result)
@@ -285,19 +291,35 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         return Timed(Result(AccountOutcome.PasswordCorrect, "EC:0", "", status));
     }
 
-    private sealed class Session(AppleGsaVerifier owner) : IAccountVerifierSession,IAccountVerifierPreparation
+    private sealed class Session(AppleGsaVerifier owner) : IAccountVerifierSession,IAccountVerifierPreparation,IAccountVerifierTransport
     {
         private HttpClient? http;
         private string routeKey="";
+        private HttpClient? headersHttp;
+        private string headersKey="";
         private AccountRecord? headerRecord;
         private RegisteredDevice? headerDevice;
         private ApplePublicHeaders? accountHeaders;
         private ApplePublicHeaders? preparedHeaders;
         private RegisteredDevice? preparedDevice;
         private long preparedAt;
+        /// <summary>Public-header transport owned by this worker: created once per proxy
+        /// route and reused for every refresh (including the replay), rebuilt only when the
+        /// route actually changes, disposed with the session. Never the GSA client, which
+        /// may install an extra CA root that the anisette origins must not trust.</summary>
+        // Registration reuses these: same client objects, same pools, no per-call handlers.
+        public HttpClient Anisette(string proxyAddress)=>HeaderClient(proxyAddress);
+        public HttpClient Apple(string proxyAddress)=>Client(AppleProxyRoute.Parse(proxyAddress),proxyAddress);
+        public HttpClient HeaderClient(string? address)
+        {
+            var key=string.IsNullOrWhiteSpace(address)?"direct":address.Trim();
+            if(headersHttp is not null&&StringComparer.Ordinal.Equals(headersKey,key))return headersHttp;
+            headersHttp?.Dispose();headersKey=key;
+            return headersHttp=AppleHttp.Create(key=="direct"?null:AppleProxyRoute.Parse(key),null,TimeSpan.FromSeconds(30));
+        }
         public async Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
         {
-            await owner.headersSource.PrepareForAccountAsync(device,stages,token).ConfigureAwait(false);
+            await owner.headersSource.PrepareForAccountAsync(device,stages,token,address=>HeaderClient(address)).ConfigureAwait(false);
             if(device?.State is AppleDeviceContext)return;
             if(IsReadyForAccount(device))return;
             preparedHeaders=await owner.headersSource.GetAsync(device,stages,token).ConfigureAwait(false);
@@ -359,13 +381,15 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
             }
         }
 
-        public HttpClient Client(AppleProxyRoute? route,string proxyAddress,string userAgent)
+        // No default User-Agent: every Apple request sets it per request from the device
+        // headers, so one client can serve registration and verification without doubling it.
+        public HttpClient Client(AppleProxyRoute? route,string proxyAddress)
         {
             var key=proxyAddress.Trim();
             if(http is not null&&StringComparer.Ordinal.Equals(routeKey,key))return http;
             http?.Dispose();
             routeKey=key;
-            return http=AppleHttp.Create(route,owner.settings.ExtraCaPem,TimeSpan.FromSeconds(30),userAgent);
+            return http=AppleHttp.Create(route,owner.settings.ExtraCaPem,TimeSpan.FromSeconds(30));
         }
 
         public Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request,CancellationToken token)
@@ -373,7 +397,8 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
 
         public ValueTask DisposeAsync()
         {
-            http?.Dispose();http=null;routeKey="";accountHeaders=null;headerDevice=null;headerRecord=null;preparedHeaders=null;preparedDevice=null;
+            http?.Dispose();http=null;routeKey="";
+            headersHttp?.Dispose();headersHttp=null;headersKey="";accountHeaders=null;headerDevice=null;headerRecord=null;preparedHeaders=null;preparedDevice=null;
             return ValueTask.CompletedTask;
         }
     }

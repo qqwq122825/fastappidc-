@@ -89,6 +89,8 @@ public sealed record DataFileView
     public string ResultDirectory { get; init; } = "";
     // Mode is the durable fact that validation was started. Effective concurrency can
     // legitimately become zero when stop closes admission before the first row is claimed.
+    // RowsClaimed counts slots actually taken by a worker; RowsRead counts read-ahead.
+    public long RowsClaimed {get;init;}
     public bool ValidationStarted => Mode is "LocalMock_AccountPassword_NoNetwork" or "ProxyGreetingMock_NoConnectTarget_NoGoogle";
     public long TotalBytes { get; init; }
     public long BytesRead { get; init; }
@@ -248,7 +250,11 @@ public sealed record DataFilePage
 // Synthetic outcomes only. Optional proxy flow negotiates SOCKS5, never an account target.
 public sealed record FileSimulationRequest
 {
+    // Bounded read-ahead: live pre-read rows are capped instead of following free memory.
+    public const int DefaultMaxBufferedRows = 524288;
     public bool KeepPreparingDevices {get;init;}=true;
+    // 0 preserves the legacy adaptive policy. Positive values bound live read-ahead.
+    public int MaxBufferedRows {get;init;}
     // 0 means the first physical line; a positive value is one-based and inclusive.
     public long StartRow { get; init; }
     public bool PublicHeadersThroughProxy { get; init; }

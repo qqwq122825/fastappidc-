@@ -31,7 +31,8 @@ public sealed partial class DataFileWorkspace
         // and indexes. Capacity is lazy: 64 GiB reaches the 100m-row safety cap, so a
         // typical ~50m-row / 2 GiB account file can be read through EOF ahead of validation.
         var memoryRows = available > 0 ? available / 2 / EstimatedReadAheadBytesPerRow : BaseReadAheadRows;
-        return (int)Math.Clamp(Math.Max(retryFloor,memoryRows), BaseReadAheadRows, MaximumReadAheadRows);
+        var adaptive=(int)Math.Clamp(Math.Max(retryFloor,memoryRows), BaseReadAheadRows, MaximumReadAheadRows);
+        return options.MaxBufferedRows>0?Math.Min(adaptive,Math.Clamp(options.MaxBufferedRows,BaseReadAheadRows,MaximumReadAheadRows)):adaptive;
     }
 
     public DataFileView StartSimulation(string owner, string sourceId, FileSimulationRequest options, IReadOnlyList<ProxyPoolNode>? proxyNodes = null, Func<int,CancellationToken,Task<IReadOnlyList<ProxyPoolNode>>>? refill = null)
@@ -40,6 +41,7 @@ public sealed partial class DataFileWorkspace
         // This budget applies only to the local simulator, not the proxy concurrency setting.
         if (options.StartRow < 0 || options.Concurrency is < 1 or > 8192 || options.DelayMs is < 0 or > 60000 || options.MinDelayMs is < 1 or > 60000 || options.MaxDelayMs < options.MinDelayMs || options.MaxDelayMs > 60000 || options.SuccessPercent is < 0 or > 100)
             throw new ArgumentException("Mock concurrency 1..8192, delay 1..60000ms, success 0..100%.");
+        if(options.MaxBufferedRows!=0&&options.MaxBufferedRows is <100000 or >100000000)throw new ArgumentException("Read-ahead limit must be 0 or 100000..100000000.");
         if(options.DeviceCooldownSeconds is <0 or >3600)throw new ArgumentException("设备冷却秒数必须为0..3600，0表示关闭。");
         if(options.DeviceMaxUses<1)throw new ArgumentException("设备使用次数必须为正整数。");
         if(options.PublicHeaderReuse<1)throw new ArgumentException("公共头使用次数必须为正整数。");
@@ -372,16 +374,18 @@ public sealed partial class DataFileWorkspace
         // Ordered commit accounting. Every claimed row must return exactly one result: otherwise the
         // ordered prefix stops at that physical row and every later finished row stays unwritten.
         long dequeuedRows=0,recoveredRows=0,commitHead=firstRow;
+        lock(sync)job.StallDequeued=()=>Interlocked.Read(ref dequeuedRows);
         // A claimed row may legitimately spend a full retry budget plus a device cooldown.
         var rowDeadlineSeconds=options.RowDeadlineSeconds>0?Math.Clamp(options.RowDeadlineSeconds,1,3600):Math.Clamp(options.ProxyTimeoutSeconds*(options.ProxyRetryCount+2)*2+options.DeviceCooldownSeconds+60,120,3600);
         var rowDeadlineTicks=(long)(rowDeadlineSeconds*(double)Stopwatch.Frequency);
         var orderedObservation=new OrderedCommitObservation{HeadRow=firstRow};
         using(workspaceLock.Observe(sync,"AttachOrderedObservation"))job.StallOrderedCounters=()=>orderedObservation.Capture(job.View.RowsCommitted,rowDeadlineSeconds,head=>pendingRows.TryGetValue(head,out var at)?at:null,job.CheckpointObservation.Capture());
-        Volatile.Write(ref sidebandCapture,id=>
+        Func<string,StallWorkSnapshot> liveSidebandCapture=id=>
         {
             if(job.Owner!="self"||(id.Length!=0&&id!=job.View.Id))return new(){WorkspaceLock=workspaceLock.Capture()};
             var view=job.View;var ordered=job.StallOrderedCounters?.Invoke();return new StallWorkSnapshot{HeadRequestsRow=ordered?.NextPhysicalRow??0,HeadRequests=requestStages.CaptureHeadRequests(ordered?.NextPhysicalRow??0),OutputChannelCount=job.StallResultQueueCount?.Invoke(),UsesDevices=view.UseDevicePool,UsesProxy=view.ProxyFlow,DeviceIdle=view.DeviceIdle,DeviceLeased=view.DeviceLeased,DeviceRegistering=view.DeviceRegistering,ProxyAvailable=view.ProxyPoolAvailable,ProxyUsable=view.ProxyPoolUsable,ProxyCooling=view.ProxyPoolCooling,Availability="SidebandAggregate",State=job.Finalizing?"Saving":view.State,Paused=view.Paused,Stopping=view.Stopping,RowsRead=Interlocked.Read(ref producedRows),RowsFinished=Interlocked.Read(ref finishedRows),RowsCommitted=view.RowsCommitted,ResultsAwaitingCommit=Math.Max(0,Interlocked.Read(ref finishedRows)-view.RowsCommitted),InFlight=Volatile.Read(ref inFlight),Concurrency=view.Concurrency,WorkspaceLock=workspaceLock.Capture(),OrderedCommit=ordered,Requests=requestStages.CaptureRequestTotals()};
-        });
+        };
+        Volatile.Write(ref sidebandCapture,liveSidebandCapture);
         Task runningCheckpoint=Task.CompletedTask;
         var heapPeak = GC.GetTotalMemory(false); long wsPeak = 0; double cpuPeak = 0, lastCpu = initialCpu; long lastSample = 0;
         var lastCommit = 0L;
@@ -503,7 +507,7 @@ public sealed partial class DataFileWorkspace
                 if(state!="Running"&&!job.Finalizing)job.FinalizingSpeed=job.View.CurrentRowsPerSecond;
                 job.Finalizing=state!="Running";
                 var returned=Math.Max(rows,Interlocked.Read(ref finishedRows));
-                job.View = job.View with { State = state,Paused=state=="Running"&&job.PauseSignal is not null,Stopping=state=="Running"&&job.StopRequested?.IsCancellationRequested==true, Error = error, BytesRead = committed, RowsCommitted = rows,RowsFinished=returned,ResultsAwaitingCommit=Math.Max(0,returned-rows),RowsRecovered=Interlocked.Read(ref recoveredRows),AccountsSkipped=Interlocked.Read(ref accountsSkipped), AccountSuccessRebuildFromRow=rebuildFromRow, RowsRead=Math.Max(rows,Interlocked.Read(ref producedRows)), TotalRows = state == "Completed" ? rows : job.View.TotalRows,
+                job.View = job.View with { State = state,Paused=state=="Running"&&job.PauseSignal is not null,Stopping=state=="Running"&&job.StopRequested?.IsCancellationRequested==true, Error = error, BytesRead = committed, RowsCommitted = rows,RowsFinished=returned,RowsClaimed=Interlocked.Read(ref dequeuedRows),ResultsAwaitingCommit=Math.Max(0,returned-rows),RowsRecovered=Interlocked.Read(ref recoveredRows),AccountsSkipped=Interlocked.Read(ref accountsSkipped), AccountSuccessRebuildFromRow=rebuildFromRow, RowsRead=Math.Max(rows,Interlocked.Read(ref producedRows)), TotalRows = state == "Completed" ? rows : job.View.TotalRows,
                     Counts = Categories.Select((c, i) => (c, i)).ToDictionary(p => p.c, p => state=="Running"?Volatile.Read(ref liveCounts[p.i]):counts[p.i]), Sha256 = state == "Completed" ? sha : "",
                     ElapsedMs = (long)elapsed,ChecksumScope="FullSource", ReadMs = Interlocked.Read(ref readTicks) * 1000d / Stopwatch.Frequency,
                     ScanMs = Interlocked.Read(ref scanTicks) * 1000d / Stopwatch.Frequency, CommitMs = commitTicks * 1000d / Stopwatch.Frequency,
@@ -655,6 +659,7 @@ public sealed partial class DataFileWorkspace
         }
         async Task Worker(int slot,DevicePool.Lease? prepared,ExpiringProxyPool.Lease? workerProxy,RequestStageTimeoutException? preparedTimeout=null)
         {
+            using var workerDiagnosticScope=requestStages.BeginWorkerScope(slot);
             DevicePool.Lease? held=prepared;var deviceCatalogId=0;var workerProxyAddress=workerProxy?.Value.Address??"";var pendingRegistrationTimeout=preparedTimeout;
             var verifierSession=(verifier as IAccountVerifierSessionFactory)?.CreateSession();
             var accountPreparation=verifierSession as IAccountVerifierPreparation??verifier as IAccountVerifierPreparation;
@@ -708,7 +713,7 @@ public sealed partial class DataFileWorkspace
                         }
                         await ReleaseDevice();
                         using var traceScope=requestStages.BeginScope(row,attempt+1,workerProxyAddress);
-                        held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,workerProxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse,FreshPreparationProxy),options.DeviceMaxUses,preparingToken);
+                        held=await job.Devices.RentAsync(new(job.Owner,job.View.Id,slot,requestStages,workerProxyAddress,options.PublicHeadersThroughProxy,options.PublicHeaderReuse,FreshPreparationProxy,Transport:verifierSession as IAccountVerifierTransport),options.DeviceMaxUses,preparingToken);
                         await AlignDeviceRoute(row,attempt+1,preparingToken);
                         deviceCatalogId=await deviceCatalogue!.RegisterAsync(held.Device,held.Used,options.DeviceMaxUses,preparingToken);
                         if(workerProxy is not null)job.LivePool!.ReportPreparationSuccess(workerProxy);
@@ -749,7 +754,7 @@ public sealed partial class DataFileWorkspace
                     try
                     {
                         using var traceScope=requestStages.BeginScope(row,attempt,workerProxyAddress);
-                        if(refreshHeaders)await registrar.RebindProxyAsync(held.Device,workerProxyAddress,requestStages,rotateToken);
+                        if(refreshHeaders)await registrar.RebindProxyAsync(held.Device,workerProxyAddress,requestStages,rotateToken,verifierSession as IAccountVerifierTransport);
                         else await registrar.MoveProxyAsync(held.Device,workerProxyAddress,requestStages,rotateToken);
                         if(refreshHeaders&&workerProxy is not null)job.LivePool!.ReportPreparationSuccess(workerProxy);
                     }
@@ -1549,7 +1554,7 @@ public sealed partial class DataFileWorkspace
             {
                 AbortTask(saveError,"TerminalPersistence");LogTerminalFailure(saveError,"TerminalPersistence");
                 var returned=Math.Max(rows,Interlocked.Read(ref finishedRows));
-                lock(sync)job.View=job.View with{State="Failed",Error=terminal+"；终态保存失败："+SafeTerminalMessage(saveError),RowsCommitted=rows,RowsFinished=returned,ResultsAwaitingCommit=Math.Max(0,returned-rows)};
+                lock(sync)job.View=job.View with{State="Failed",Error=terminal+"；终态保存失败："+SafeTerminalMessage(saveError),RowsCommitted=rows,RowsFinished=returned,RowsClaimed=Interlocked.Read(ref dequeuedRows),ResultsAwaitingCommit=Math.Max(0,returned-rows)};
                 WriteTerminalDiagnostics("Failed",job.View.Error,cause);
             }
         }
@@ -1579,11 +1584,21 @@ public sealed partial class DataFileWorkspace
             if(cleanupFailures.Count>0)
             {
                 var primary=Volatile.Read(ref terminalFailure)!;var returned=Math.Max(rows,Interlocked.Read(ref finishedRows));
-                lock(sync)job.View=job.View with{State="Failed",Error=DescribeSimulationFailure(primary.Error),RowsCommitted=rows,RowsFinished=returned,ResultsAwaitingCommit=Math.Max(0,returned-rows)};
+                lock(sync)job.View=job.View with{State="Failed",Error=DescribeSimulationFailure(primary.Error),RowsCommitted=rows,RowsFinished=returned,RowsClaimed=Interlocked.Read(ref dequeuedRows),ResultsAwaitingCommit=Math.Max(0,returned-rows)};
                 WriteTerminalDiagnostics("Failed",job.View.Error,primary.Error);
                 try{Save(job);}catch(Exception saveError){LogTerminalFailure(saveError,"CleanupTerminalSave");}
             }
-            lock(sync){job.RequestStages=null;job.StallCounters=null;job.StallResultQueueCount=null;job.LiveStages=null;if(!gateReleased)ReleaseSimulationGate(job);job.Finalizing=false;}
+            OrderedCommitSample? finalOrderedSnapshot=null;
+            try{finalOrderedSnapshot=job.StallOrderedCounters?.Invoke();}catch{/* Diagnostic projection must not fail task cleanup. */}
+            lock(sync)
+            {
+                job.StallOrderedCounters=finalOrderedSnapshot is null?null:FreezeOrderedCounters(finalOrderedSnapshot);
+                job.RequestStages=null;job.StallDequeued=null;job.StallCounters=null;job.StallResultQueueCount=null;job.LiveStages=null;
+                if(!gateReleased)ReleaseSimulationGate(job);job.Finalizing=false;
+            }
+            // Do not clear a newer task's sideband callback if a new task started
+            // while this task was draining its asynchronous cleanup.
+            Interlocked.CompareExchange(ref sidebandCapture,null,liveSidebandCapture);
             // 任务结束：清空设备池空闲句柄，释放内存；保留复用能力（下次按需重建）。
             if (job.Devices is not null) { try { await job.Devices.ClearIdleAsync().ConfigureAwait(false); } catch { } }
         }

@@ -13,13 +13,14 @@ public sealed record RequestStageObservation(long LineNumber,int Attempt,string 
 /// <summary>Fresh budget per request, with execution-context-local route/row attribution.</summary>
 public sealed class RequestStageRunner(TimeSpan timeout)
 {
+    public int CurrentAttempt=>context.Value?.Attempt??1;
     public TimeSpan Timeout {get;}=timeout>TimeSpan.Zero?timeout:throw new ArgumentOutOfRangeException(nameof(timeout));
-    private sealed record Context(long Line,int Attempt,string Proxy);
+    private sealed record Context(long Line,int Attempt,string Proxy,int WorkerSlot=-1);
     private readonly AsyncLocal<Context?> context=new();
     public Func<RequestStageObservation,ValueTask>? Observer {get;set;}
     public Action<string,int>? ActivityChanged {get;set;}
     public Action<long>? Progress {get;set;}
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<long,(long Row,int Attempt,string Stage,long Started)> activeRequests=new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long,(long Row,int Attempt,string Stage,long Started,int WorkerSlot)> activeRequests=new();
     private long nextRequest,requestsStarted,requestsEnded,requestsFailed,requestsTimedOut,requestsCancelled;
     public Node.Contracts.RequestActivityTotals CaptureRequestTotals()=>new(
         Interlocked.Read(ref requestsStarted),Interlocked.Read(ref requestsEnded),
@@ -57,7 +58,11 @@ public sealed class RequestStageRunner(TimeSpan timeout)
     private sealed class Scope(RequestStageRunner owner,Context? previous):IDisposable
     {public void Dispose()=>owner.context.Value=previous;}
     public IDisposable BeginScope(long line,int attempt,string proxy)
-    {var previous=context.Value;context.Value=new(line,attempt,proxy);return new Scope(this,previous);}
+    {var previous=context.Value;context.Value=new(line,attempt,proxy,previous?.WorkerSlot??-1);return new Scope(this,previous);}
+    public IDisposable BeginWorkerScope(int slot)
+    {var previous=context.Value;context.Value=new(previous?.Line??0,previous?.Attempt??1,previous?.Proxy??"",slot);return new Scope(this,previous);}
+    public List<Node.Contracts.WorkerStageSample> CaptureWorkerRequests()=>activeRequests.Values.OrderBy(x=>x.Started).Take(32)
+        .Select(x=>new Node.Contracts.WorkerStageSample(x.WorkerSlot,DiagnosticStage(x.Stage),x.Row,x.Attempt,Stopwatch.GetElapsedTime(x.Started).TotalMilliseconds,Timeout.TotalMilliseconds)).ToList();
     public IDisposable WithProxy(string proxy)
     {var current=context.Value;return BeginScope(current?.Line??0,current?.Attempt??1,proxy);}
     private ValueTask Observe(string stage,string outcome,string detail,double duration)
@@ -83,7 +88,7 @@ public sealed class RequestStageRunner(TimeSpan timeout)
         var timer=Stopwatch.StartNew();var outcome="Success";var detail="请求完成";Exception? failure=null;
         var requestId=Interlocked.Increment(ref nextRequest);
         var row=context.Value?.Line??0;
-        activeRequests[requestId]=(row,context.Value?.Attempt??1,stage,Stopwatch.GetTimestamp());NotifyProgress(row);
+        activeRequests[requestId]=(row,context.Value?.Attempt??1,stage,Stopwatch.GetTimestamp(),context.Value?.WorkerSlot??-1);NotifyProgress(row);
         Interlocked.Increment(ref requestsStarted);
         try{ActivityChanged?.Invoke(stage,1);}catch{}
         try{var result=await request(budget.Token);budget.Token.ThrowIfCancellationRequested();return result;}

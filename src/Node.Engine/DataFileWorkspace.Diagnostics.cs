@@ -24,7 +24,7 @@ public sealed partial class DataFileWorkspace
             {
                 WorkspaceLock=workspaceLock.Capture(),OrderedCommit=job.StallOrderedCounters?.Invoke(),
                 Availability="Available",State=job.Finalizing?"Saving":v.State,Paused=v.Paused,Stopping=v.Stopping,
-                RowsRead=counters?.Read??v.RowsRead??0,RowsFinished=counters?.Finished??v.RowsFinished,RowsCommitted=v.RowsCommitted,
+                RowsRead=counters?.Read??v.RowsRead??0,RowsClaimed=job.StallDequeued?.Invoke()??v.RowsClaimed,RowsFinished=counters?.Finished??v.RowsFinished,RowsCommitted=v.RowsCommitted,
                 ResultsAwaitingCommit=Math.Max(0,(counters?.Finished??v.RowsFinished)-v.RowsCommitted),InFlight=counters?.InFlight??v.InFlight,Concurrency=v.Concurrency,
                 DeviceIdle=v.DeviceIdle,DeviceLeased=v.DeviceLeased,DeviceRegistering=v.DeviceRegistering,
                 DevicePreparationFailures=v.DevicePreparationFailures,UsesDevices=v.UseDevicePool,
@@ -36,6 +36,6 @@ public sealed partial class DataFileWorkspace
         }
         finally{observed.Dispose();}
         // Aggregation is diagnostic-only; it must not hold the business monitor.
-        return snapshot with{HeadRequestsRow=snapshot.OrderedCommit?.NextPhysicalRow??0,HeadRequests=stages?.CaptureHeadRequests(snapshot.OrderedCommit?.NextPhysicalRow??0)??[],OutputChannelCount=resultQueue?.Invoke(),ActiveRequests=stages?.CaptureActiveRequests()??[],Requests=stages?.CaptureRequestTotals()??new()};
+        return snapshot with{WorkerRequests=stages?.CaptureWorkerRequests()??[],StageBudgetMs=stages?.Timeout.TotalMilliseconds??0,HeadRequestsRow=snapshot.OrderedCommit?.NextPhysicalRow??0,HeadRequests=stages?.CaptureHeadRequests(snapshot.OrderedCommit?.NextPhysicalRow??0)??[],OutputChannelCount=resultQueue?.Invoke(),ActiveRequests=stages?.CaptureActiveRequests()??[],Requests=stages?.CaptureRequestTotals()??new()};
     }
 }

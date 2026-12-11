@@ -366,6 +366,7 @@ public sealed class RealTaskFacade : ITaskFacade, IAsyncDisposable
 
     private static FileSimulationRequest ToFileRequest(SimulationOptions options, ProviderSettings settings) => new()
     {
+        MaxBufferedRows = settings.MaxBufferedRows,
         StartRow = settings.StartRow,
         Concurrency = options.Concurrency,
         UseProxyFlow = true,
