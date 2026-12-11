@@ -137,6 +137,7 @@ public sealed class AppleAnisetteClient
         }
         foreach (var item in list)
         {
+            if (string.IsNullOrWhiteSpace(item)) continue;
             if (!Uri.TryCreate(item.Trim().TrimEnd('/'), UriKind.Absolute, out var uri)) continue;
             if (uri.Scheme is not ("https" or "http")) continue;
             yield return uri.GetLeftPart(UriPartial.Authority);

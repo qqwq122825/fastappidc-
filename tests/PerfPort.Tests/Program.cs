@@ -18,6 +18,21 @@ async Task<DataFileView> Finish(DataFileWorkspace lab, string id, int seconds = 
     return view;
 }
 
+await Test("header_endpoints_survive_null_or_blank_entries", () =>
+{
+    // The task-killing NullReferenceException came from this list: treat missing/blank entries as
+    // "use the built-in endpoints" instead of dereferencing them.
+    var none=new Node.Engine.Apple.AppleVerificationSettings{DeviceDirectory=Path.GetTempPath(),AnisetteOrigins=null!};
+    var usable=none.UsableAnisetteOrigins();
+    Check(usable.Length==Node.Engine.Apple.AppleVerificationSettings.DefaultAnisetteOrigins.Length,"null array did not fall back");
+    var blank=new Node.Engine.Apple.AppleVerificationSettings{DeviceDirectory=Path.GetTempPath(),AnisetteOrigins=["","  ",null!]};
+    Check(blank.UsableAnisetteOrigins().Length==Node.Engine.Apple.AppleVerificationSettings.DefaultAnisetteOrigins.Length,"blank entries did not fall back");
+    var mixed=new Node.Engine.Apple.AppleVerificationSettings{DeviceDirectory=Path.GetTempPath(),AnisetteOrigins=[null!,"http://example.invalid"]};
+    var kept=mixed.UsableAnisetteOrigins();
+    Check(kept.Length==1&&kept[0]=="http://example.invalid","blank entry not dropped: "+string.Join(",",kept));
+    Console.WriteLine($"{{\"fallback\":{usable.Length},\"kept\":\"{kept[0]}\"}}");
+    return Task.CompletedTask;
+});
 await Test("long_failure_details_keep_a_summary_and_a_full_sidecar_copy", () =>
 {
     // Two-tier logging: summary + id in the trace, untouched (bounded) chain in the sidecar.

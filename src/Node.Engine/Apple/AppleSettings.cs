@@ -18,7 +18,18 @@ public sealed class AppleVerificationSettings
         "https://win.ani.sidestore.io"
     ];
 
-    public required string[] AnisetteOrigins { get; init; }
+    /// <summary>Never null and never contains blanks: the header path falls back to the built-in
+    /// endpoints instead of dereferencing whatever a caller left behind.</summary>
+    public string[] AnisetteOrigins { get; init; } = DefaultAnisetteOrigins;
+    /// <summary>Endpoints after dropping null/blank entries; empty means "use the built-in list".</summary>
+    public string[] UsableAnisetteOrigins()
+    {
+        var configured = AnisetteOrigins;
+        if (configured is null || configured.Length == 0) return DefaultAnisetteOrigins;
+        var usable = new List<string>(configured.Length);
+        foreach (var item in configured) if (!string.IsNullOrWhiteSpace(item)) usable.Add(item);
+        return usable.Count > 0 ? usable.ToArray() : DefaultAnisetteOrigins;
+    }
     public required string DeviceDirectory { get; init; }
     public bool ProviderDirect { get; init; } = true;
     public int HeaderReuse { get; init; } = 1;
