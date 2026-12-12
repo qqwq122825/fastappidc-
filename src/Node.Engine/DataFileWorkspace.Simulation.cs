@@ -826,7 +826,8 @@ public sealed partial class DataFileWorkspace
         {
             using var workerDiagnosticScope=requestStages.BeginWorkerScope(slot);
             DevicePool.Lease? held=prepared;var deviceCatalogId=0;var workerProxyAddress=workerProxy?.Value.Address??"";var pendingRegistrationTimeout=preparedTimeout;
-            var verifierSession=(verifier as IAccountVerifierSessionFactory)?.CreateSession();
+            // 会话按 worker 槽位命名：3000 个 worker = 3000 个固定粘性会话（各自的出口 IP）。
+            var verifierSession=(verifier as IAccountVerifierSessionFactory)?.CreateSession(slot);
             var accountPreparation=verifierSession as IAccountVerifierPreparation??verifier as IAccountVerifierPreparation;
             var workerProxyUses=0;var rotateWorkerProxy=false;
             MockLine? claimed=null;

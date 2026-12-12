@@ -164,7 +164,9 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
     public Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
         =>headersSource.PrepareForAccountAsync(device,stages,token);
     public bool IsReadyForAccount(RegisteredDevice? device)=>headersSource.IsReadyForAccount(device);
-    public IAccountVerifierSession CreateSession() => new Session(this);
+    public IAccountVerifierSession CreateSession() => new Session(this,-1);
+    /// <summary>按 worker 槽位建会话：会话名（=出口 IP）在槽位上保持固定。</summary>
+    public IAccountVerifierSession CreateSession(int workerSlot) => new Session(this,workerSlot);
 
     public async Task<AccountVerificationResult> VerifyAsync(AccountVerificationRequest request, CancellationToken token)
     {
@@ -295,8 +297,12 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         return Timed(Result(AccountOutcome.PasswordCorrect, "EC:0", "", status));
     }
 
-    private sealed class Session(AppleGsaVerifier owner) : IAccountVerifierSession,IAccountVerifierPreparation,IAccountVerifierTransport,Node.Engine.Verification.IRouteRotator,IGatewayRouteProvider
+    private sealed class Session : IAccountVerifierSession,IAccountVerifierPreparation,IAccountVerifierTransport,Node.Engine.Verification.IRouteRotator,IGatewayRouteProvider
     {
+        private readonly AppleGsaVerifier owner;
+        public Session(AppleGsaVerifier owner,int workerSlot) : this(owner)
+            => sessionSeed = workerSlot>=0 ? "w"+workerSlot.ToString("x") : "c"+Interlocked.Increment(ref sessionCounter).ToString("x");
+        private Session(AppleGsaVerifier owner){ this.owner=owner; }
         private HttpClient? http;
         private string routeKey="";
         private HttpClient? headersHttp;
@@ -350,8 +356,9 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
                 return gateway.RouteForSession(SessionId());
             return AppleProxyRoute.Parse(address)!;
         }
-        // 每个 worker 一个 Session：种子在构造时分配，保证不同 worker 的会话不同（=不同出口 IP）。
-        private readonly string sessionSeed = Interlocked.Increment(ref sessionCounter).ToString("x");
+        // 会话名按 worker 槽位固定：同一槽位在主任务期间、甚至跨任务都复用同一个粘性会话
+        // （= 同一个出口 IP）。只有槽位未知时才退回进程内计数。
+        private readonly string sessionSeed;
         private static int sessionCounter;
         // 会话名：正常情况固定（换 IP 由 /update 完成）；只有 /update 失败时才加代次后缀。
         private string SessionId()

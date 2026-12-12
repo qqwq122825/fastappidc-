@@ -117,6 +117,8 @@ public interface IAccountVerifierSession : IAsyncDisposable
 public interface IAccountVerifierSessionFactory
 {
     IAccountVerifierSession CreateSession();
+    /// <summary>按 worker 槽位建会话：网关模式下会话名（=出口 IP）随槽位固定。</summary>
+    IAccountVerifierSession CreateSession(int workerSlot) => CreateSession();
 }
 
 /// <summary>网关模式：失败需要换出口时，由会话换代次（新连接 + 新会话 → 新 IP）。</summary>

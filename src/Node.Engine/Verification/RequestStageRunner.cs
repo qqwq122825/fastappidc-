@@ -21,6 +21,8 @@ public sealed record RequestStageObservation(long LineNumber,int Attempt,string 
 public sealed class RequestStageRunner(TimeSpan timeout)
 {
     public int CurrentAttempt=>context.Value?.Attempt??1;
+    /// <summary>当前作用域绑定的 worker 槽位（-1 表示未绑定）；会话命名、诊断都用它。</summary>
+    public int CurrentWorkerSlot=>context.Value?.WorkerSlot??-1;
     public TimeSpan Timeout {get;}=timeout>TimeSpan.Zero?timeout:throw new ArgumentOutOfRangeException(nameof(timeout));
     private sealed record Context(long Line,int Attempt,string Proxy,int WorkerSlot=-1);
     private readonly AsyncLocal<Context?> context=new();
