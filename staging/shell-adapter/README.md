@@ -33,3 +33,31 @@ counts: PasswordIncorrect=60
 rows(all): total=60 returned=10 first=u1@example.com
 REAL_CHECK=PASS
 ```
+
+## 对抗（壳 2026-12-12 简化后）的字段对齐清单
+
+他把策略简化成"轮换=1 个共享客户端 / 粘性=每 worker 各自创建"，并新增了这些**界面会读**的字段。
+投放时适配器必须跟着填，否则界面那几栏显示 0/空（编译不报错，最容易漏）：
+
+| 壳字段 | 真实来源 |
+|---|---|
+| `RunState.ClientsCreated` | 轮换=1；粘性=worker 数 |
+| `RunState.ActiveClients` | 轮换=1（存活）；粘性=存活 worker 数 |
+| `RunState.ExitPolicyName` | 传入的 `exitPolicy`（rotating/sticky） |
+| `RunState.StageTimeoutCount` | 引擎的 `businessTimeouts` |
+| `RunState.DemoResetCount` | 真实"换出口次数"（每次 `/update` +1） |
+| `RunState.SharedClientId` | 真实模式填空 Guid |
+| `RunState.LastStageTimeout` | 只能是 null（它是壳的 demo 类型；真实明细写在 attempts.jsonl） |
+| `Entry.DemoExitLabel` | 该行的会话名/出口 IP |
+| `Entry.DemoVirtualReset` | 该行是否发生过换出口 |
+| `Entry.DemoHttpStatus` | 该行的 HTTP 状态 |
+| `Entry.StageTimeout` | 该行是否阶段超时（他的 `DemoStageTimeout` 类型，真实填 null 或按需扩展） |
+
+## 投放时改三处签名（不改他的文件，只引他的项目）
+
+1. `RealTaskUi.csproj` 加 `ProjectReference` → `../../samples/OfflineTaskUi/OfflineTaskUi.csproj`；
+2. `RealSession.Start/Poll` 直接返回他的 `RunState`（少一层映射，他以后加字段也不会漏）；
+3. `RealSession.Rows` 返回他的 `Page`（`Total` + `Entry[]`），`Result` 用 `Categories` 的标签、`Header/Usage` 留 null。
+
+他的 `TimeoutLimitReached` 与"阶段超时上限停止"只在他的 `Simulation.RunAsync` 里判断，适配器不走那条路径，
+所以真实模式不会被"2 次超时停止"打断；`TimeoutLimit` 报 0 即可（界面不据此停止）。
