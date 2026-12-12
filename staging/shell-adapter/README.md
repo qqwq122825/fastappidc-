@@ -13,6 +13,12 @@
 5. 验证：`dotnet run --project checks/RealTaskCheck -c Release` → 末行应为 `REAL_CHECK=PASS`。
 6. 宿主接线（唯一需要改他文件的地方，一行）：把 `new Simulation(...)` 换成 `new RealSession(...)`。
 
+## 约定
+
+- **不加连接上限**：并发数就是 worker 数，客户端不设 `MaxConnectionsPerServer`。
+  超量时网关会丢连接（实测 3000 全并发首轮约 45% 成功），由重试兜底（重试后 96.6%）；
+  要更稳就把并发配置降到 ~1300，属配置动作，不进代码。
+
 ## 两个已知坑（2026-12-12 实测）
 
 1. 必须先 `StartLocal(path, prepareOnly: true)` 再 `StartSimulation`；`prepareOnly:false` 会抛 “A file task is running.”。
