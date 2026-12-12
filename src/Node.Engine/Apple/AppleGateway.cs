@@ -36,8 +36,35 @@ public sealed record AppleGatewaySettings(string HostPort, string User, string P
         => !string.IsNullOrWhiteSpace(address) &&
            string.Equals(address.Trim(), HostPort, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// 账号里如果已经带了 `-session-…-sessTime-…-switch-…`（面板复制出来的那种），先剥掉再拼，
+    /// 这样粘贴完整串和粘贴基础账号得到的结果完全一致。
+    /// </summary>
+    public string BaseUser
+    {
+        get
+        {
+            var at = User.IndexOf("-session-", StringComparison.OrdinalIgnoreCase);
+            return at <= 0 ? User : User[..at];
+        }
+    }
+
+    /// <summary>面板里已经写明的 sessTime（分钟）；没写就用默认值。</summary>
+    public int EffectiveSessionMinutes
+    {
+        get
+        {
+            var at = User.IndexOf("-sessTime-", StringComparison.OrdinalIgnoreCase);
+            if (at < 0) return SessionMinutes;
+            var rest = User[(at + 9)..];
+            var end = rest.IndexOfAny(new[] { '-', '_' });
+            var value = end < 0 ? rest : rest[..end];
+            return int.TryParse(value, out var minutes) ? Math.Max(SessionMinutes, minutes) : SessionMinutes;
+        }
+    }
+
     /// <summary>带会话后缀的账号：同一会话固定出口 IP，换会话即换 IP。</summary>
-    public string UserFor(string session) => $"{User}-session-{session}-sessTime-{SessionMinutes}-switch-0";
+    public string UserFor(string session) => $"{BaseUser}-session-{session}-sessTime-{EffectiveSessionMinutes}-switch-0";
     /// <summary>不带会话：网关按"每条新连接"轮换出口 IP（受控并发下最省事）。</summary>
     public string UserPerConnection => User;
     /// <summary>粘性会话路由：同一会话固定一个出口 IP，换会话才换 IP。</summary>

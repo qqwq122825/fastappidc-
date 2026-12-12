@@ -20,7 +20,7 @@ internal sealed partial class LauncherForm
     private readonly NumericUpDown startRow=new(){Minimum=0,Maximum=int.MaxValue,Value=0,Width=120,AccessibleName="从第几个开始（0=第1个）"};
     private readonly CheckBox lowIpMode=new(){Text="低IP模式（默认开启）",AutoSize=true,Checked=true};
     private readonly NumericUpDown lowIpPoolTarget=new(){Minimum=1,Maximum=8192,Value=FileSimulationRequest.DefaultLowIpPoolTarget,Width=90,AccessibleName="低IP模式IP池目标（默认200）"};
-    private readonly TextBox gatewayEndpoint=new(){Width=278,PlaceholderText="轮换网关 host:端口:账号:密码（填了就不用代理 API）",MaxLength=512,AccessibleName="轮换网关"};
+    private readonly TextBox gatewayEndpoint=new(){Width=278,PlaceholderText="轮换网关 host:端口:账号:密码（填到 region-any 即可；带 session 的整串也能粘贴）",MaxLength=512,AccessibleName="轮换网关"};
     private readonly CheckBox publicHeadersThroughProxy=new(){Text="全局代理（勾选=注册/公共头/验证都走代理；默认直连）",AutoSize=true,Checked=false};
     private readonly NumericUpDown publicHeaderReuse=new(){Minimum=1,Maximum=1000000,Value=15,Width=120,AccessibleName="公共头使用次数"};
     private readonly NumericUpDown deviceMaxUses=new(){Minimum=1,Maximum=int.MaxValue,Value=100,Width=120,AccessibleName="设备次数"};

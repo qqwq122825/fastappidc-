@@ -38,6 +38,13 @@ await Test("gateway_mode_parses_the_endpoint_and_never_drops_its_only_entry", ()
     var update=a.UpdateUri("W7");
     Check(update is not null&&update.ToString().Contains("custom=29776")&&update.ToString().Contains("session=W7"),"update uri wrong: "+update);
     Check(Node.Engine.Apple.AppleGatewaySettings.Parse("h:1:u:p")!.UpdateUri("W7") is null,"update uri invented without a custom id");
+    // 面板整串（已带 session/sessTime/switch）贴进来也要能用：剥掉后缀后按槽位重建。
+    var pasted=Node.Engine.Apple.AppleGatewaySettings.Parse("us.udealproxy.com:6666:userId-10244-custom-29776-region-any-session-YuS3Wl-sessTime-5-switch-0:CbXSOw");
+    Check(pasted is not null,"pasted full session string rejected");
+    Check(pasted!.BaseUser=="userId-10244-custom-29776-region-any","base user not stripped: "+pasted.BaseUser);
+    Check(pasted.UserFor("w10")=="userId-10244-custom-29776-region-any-session-w10-sessTime-"+pasted.EffectiveSessionMinutes+"-switch-0","pasted form did not rebuild: "+pasted.UserFor("w10"));
+    Check(pasted.CustomId=="29776","custom id lost from the pasted form");
+    Check(pasted.UserFor("w10")==Node.Engine.Apple.AppleGatewaySettings.Parse("us.udealproxy.com:6666:userId-10244-custom-29776-region-any:CbXSOw")!.UserFor("w10"),"pasted and base forms disagree");
     var b=Node.Engine.Apple.AppleGatewaySettings.Parse("u:p@host.example:1080");
     Check(b is not null&&b.HostPort=="host.example:1080"&&b.User=="u","at-form not parsed");
     Check(Node.Engine.Apple.AppleGatewaySettings.Parse("garbage") is null,"garbage accepted");
