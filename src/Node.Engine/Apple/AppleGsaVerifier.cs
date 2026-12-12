@@ -316,19 +316,29 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         public HttpClient Apple(string proxyAddress)=>Client(RouteFor(proxyAddress),proxyAddress);
         /// <summary>网关模式下的会话标识：换代次即换 IP（同一代次内保持同一出口）。</summary>
         private int routeGeneration;
-        /// <summary>失败需要换出口时调用：对该会话请求网关强制换 IP，并丢弃现有连接。</summary>
+        private int sessionEpoch;
+        /// <summary>
+        /// 失败需要换出口时调用：先请网关对该会话执行 /update（实测立即换 IP、会话名不变）；
+        /// 如果 /update 失败，再退一步换会话名（新会话 = 新 IP）。两种方式都不需要改代码里的会话逻辑。
+        /// </summary>
         public void RotateRoute()
         {
             Interlocked.Increment(ref routeGeneration);
             var gateway=owner.settings.Gateway;
             if(gateway is null)return;
-            var session=SessionId();
-            if(gateway.UpdateUri(session) is { } update)
+            var updated=false;
+            if(gateway.UpdateUri(SessionId()) is { } update)
             {
-                // 一次普通 HTTP 调用；失败也无所谓，下一条连接仍可能拿到新出口。
-                _=Task.Run(async () => { try{ using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(10)}; await http.GetAsync(update).ConfigureAwait(false); }catch{ } });
+                try
+                {
+                    using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(3)};
+                    using var response=http.GetAsync(update).GetAwaiter().GetResult();
+                    updated=response.IsSuccessStatusCode;
+                }
+                catch(Exception){updated=false;}
             }
-            // 让下次请求重新建连：旧连接还挂在旧 IP 上。
+            if(!updated)Interlocked.Increment(ref sessionEpoch);   // 兜底：换会话名
+            // 让下次请求重新建连：旧 keep-alive 连接还挂在旧 IP 上。
             gatewayA?.Dispose();gatewayA=null;gatewayB?.Dispose();gatewayB=null;
         }
         public AppleProxyRoute RouteFor(string address)
@@ -343,8 +353,12 @@ public sealed class AppleGsaVerifier : IAccountVerifier, IAccountVerifierSession
         // 每个 worker 一个 Session：种子在构造时分配，保证不同 worker 的会话不同（=不同出口 IP）。
         private readonly string sessionSeed = Interlocked.Increment(ref sessionCounter).ToString("x");
         private static int sessionCounter;
-        // 会话名固定：换 IP 由网关的 /update 完成，会话本身不变（同一个 worker 始终一个会话）。
-        private string SessionId() => sessionSeed.ToUpperInvariant();
+        // 会话名：正常情况固定（换 IP 由 /update 完成）；只有 /update 失败时才加代次后缀。
+        private string SessionId()
+        {
+            var epoch=Volatile.Read(ref sessionEpoch);
+            return epoch==0?sessionSeed.ToUpperInvariant():sessionSeed.ToUpperInvariant()+epoch.ToString("x");
+        }
         public HttpClient HeaderClient(string? address)
         {
             var key=string.IsNullOrWhiteSpace(address)?"direct":address.Trim();

@@ -5,10 +5,10 @@ namespace Node.Engine.Apple;
 /// 出口 IP 由网关分配：带 session 时同一 session 固定一个 IP，换 session 才换 IP。
 /// 账号里绝不写入日志或历史（只出现在 route 的凭据里）。
 /// </summary>
-public sealed record AppleGatewaySettings(string HostPort, string User, string Password, int SessionMinutes = 5)
+public sealed record AppleGatewaySettings(string HostPort, string User, string Password, int SessionMinutes = 30)
 {
     /// <summary>解析 `host:port:user:pass` 或 `user:pass@host:port`。</summary>
-    public static AppleGatewaySettings? Parse(string? text, int sessionMinutes = 5)
+    public static AppleGatewaySettings? Parse(string? text, int sessionMinutes = 30)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
         var value = text.Trim();
