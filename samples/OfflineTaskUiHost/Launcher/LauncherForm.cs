@@ -57,7 +57,7 @@ internal sealed partial class LauncherForm : Form
     {
         BuildDashboardLayout();
         InitializeNetworkSpeed();
-        try{externalPort=new ProxyApiSettingsStore().Load("self").ListenPort;}catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or JsonException or ArgumentException){settingsResult.Text="无法读取全局配置，请检查 C:\\NodeController 权限或配置文件。";}
+        try{externalPort=new ProxyApiSettingsStore().Load("self").ListenPort;}catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or JsonException or ArgumentException){settingsResult.Text="无法读取全局配置，请检查 C:\\DataVerifier 权限或配置文件。";}
         mockConcurrency.ValueChanged+=(_,_)=>{if(lastDevicePool is not null)ShowDevicePool(lastDevicePool);RefreshPoolTargetHint();};
         lowIpMode.CheckedChanged+=(_,_)=>RefreshPoolTargetHint();
         lowIpPoolTarget.ValueChanged+=(_,_)=>RefreshPoolTargetHint();
@@ -167,7 +167,7 @@ internal sealed partial class LauncherForm : Form
             var saved=await ApiAsync<JsonElement>("/proxy-api/settings", HttpMethod.Post, CurrentSettings());
             if (baseUrl == expectedUrl && !IsDisposed && showResult) settingsResult.Text = "配置已保存；未提取代理、未启动验证。"+(saved.TryGetProperty("directory",out var location)?" 目录："+location.GetString():"");
         }
-        catch { if (baseUrl == expectedUrl && !IsDisposed) settingsResult.Text = "保存失败，请检查 C:\\NodeController 写入权限及参数；未发起提取。"; throw; }
+        catch { if (baseUrl == expectedUrl && !IsDisposed) settingsResult.Text = "保存失败，请检查 C:\\DataVerifier 写入权限及参数；未发起提取。"; throw; }
         finally { saving = false; UpdateButtons(); }
     }
 

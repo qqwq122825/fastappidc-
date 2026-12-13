@@ -81,7 +81,7 @@ async Task LoggingMutex()
  Check(await RunLog.FlushAsync(TimeSpan.FromSeconds(3)),"initial log flush");
 #endif
  var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);using var release=new ManualResetEventSlim();
- var owner=Task.Factory.StartNew(()=>{using var mutex=new Mutex(false,"Local\\NodeController.RunLog");mutex.WaitOne();entered.TrySetResult();try{release.Wait(TimeSpan.FromSeconds(5));}finally{mutex.ReleaseMutex();}},CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+ var owner=Task.Factory.StartNew(()=>{using var mutex=new Mutex(false,"Local\\DataVerifier.RunLog");mutex.WaitOne();entered.TrySetResult();try{release.Wait(TimeSpan.FromSeconds(5));}finally{mutex.ReleaseMutex();}},CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
  await entered.Task;var watch=Stopwatch.StartNew();try{await Dedicated(()=>{RunLog.Info("audit","held-mutex");return true;});}finally{release.Set();await owner;}
  Check(fixedBuild?watch.ElapsedMilliseconds<500:watch.ElapsedMilliseconds>=1500,"logger still blocks caller on named mutex");
 #if LOCK_FIX

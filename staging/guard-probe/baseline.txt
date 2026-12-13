@@ -1,0 +1,6 @@
+=== 步骤1：无设备取头 AppleHeadersSource.GetAsync(device:null) ===
+  NO_THROW；本次 get_headers 命中=1
+=== 步骤2：直接对 shared 槽位取头 GetHeadersAsync("shared") ===
+  NO_THROW；本次 get_headers 命中=1
+=== 步骤3（对照）：正常设备取头 ===
+  NO_THROW；本次 get_headers 命中=1

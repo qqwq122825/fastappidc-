@@ -35,7 +35,7 @@ internal static class SoftwareUpdater
         foreach (var asset in root.GetProperty("assets").EnumerateArray())
         {
             var name = asset.GetProperty("name").GetString() ?? ""; var url = asset.GetProperty("browser_download_url").GetString() ?? "";
-            if (name.Equals("NodeController.exe", StringComparison.OrdinalIgnoreCase))
+            if (name.Equals("DataVerifier.exe", StringComparison.OrdinalIgnoreCase))
             { exeUrl = url; exeBytes = asset.TryGetProperty("size", out var size) ? size.GetInt64() : 0; }
             else if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)) checksumUrl = url;
         }
@@ -51,7 +51,7 @@ internal static class SoftwareUpdater
         if (!release.IsNewer) throw new InvalidOperationException("当前已经是最新版本。");
         var root = Path.Combine(Path.GetDirectoryName(targetExe) ?? AppContext.BaseDirectory, ".updates", "v" + release.Version);
         Directory.CreateDirectory(root);
-        var staged = Path.Combine(root, "NodeController.exe"); var part = staged + ".download"; var script = Path.Combine(root, "apply-update.cmd");
+        var staged = Path.Combine(root, "DataVerifier.exe"); var part = staged + ".download"; var script = Path.Combine(root, "apply-update.cmd");
         using var http = Client(TimeSpan.FromMinutes(15));
         var checksums = await http.GetStringAsync(new Uri(release.ChecksumUrl), token);
         if (!TryReadExpectedHash(checksums, out var expected)) throw new InvalidDataException("无法读取发布版本的 SHA-256。");
@@ -93,7 +93,7 @@ internal static class SoftwareUpdater
         foreach (var line in text.Replace("\r", "").Split('\n'))
         {
             var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 2 && parts[1].TrimStart('*').Equals("NodeController.exe", StringComparison.OrdinalIgnoreCase)
+            if (parts.Length >= 2 && parts[1].TrimStart('*').Equals("DataVerifier.exe", StringComparison.OrdinalIgnoreCase)
                 && parts[0].Length == 64 && parts[0].All(Uri.IsHexDigit))
             { hash = parts[0].ToLowerInvariant(); return true; }
         }
@@ -103,7 +103,7 @@ internal static class SoftwareUpdater
     internal static string BuildApplyScript(int pid, string targetExe, string stagedExe, string version)
     {
         static string Batch(string value) => value.Replace("%", "%%");
-        var backup = Path.Combine(Path.GetDirectoryName(stagedExe)!, "NodeController.previous.exe");
+        var backup = Path.Combine(Path.GetDirectoryName(stagedExe)!, "DataVerifier.previous.exe");
         return $"""
 @echo off
 setlocal DisableDelayedExpansion
@@ -138,7 +138,7 @@ exit /B 1
     private static HttpClient Client(TimeSpan timeout)
     {
         var client = new HttpClient { Timeout = timeout };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("NodeController", Node.Contracts.HealthInfo.CurrentVersion));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("DataVerifier", Node.Contracts.HealthInfo.CurrentVersion));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         client.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28"); return client;
     }

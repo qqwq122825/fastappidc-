@@ -1688,7 +1688,9 @@ public sealed partial class DataFileWorkspace
             });
             var retryWorkers=Enumerable.Range(0,degree).Select(async slot=>
             {
-                var session=(verifier as IAccountVerifierSessionFactory)?.CreateSession();
+                // 第二阶段复检同样按 worker 槽位建会话：网关会话名与出口对齐，
+                // 且不会落到无槽位会话（-1）那条路径上。
+                var session=(verifier as IAccountVerifierSessionFactory)?.CreateSession(slot);
                 try
                 {
                     while(!job.StopRequested.IsCancellationRequested&&deferredTimeouts.TryDequeue(out var previous))

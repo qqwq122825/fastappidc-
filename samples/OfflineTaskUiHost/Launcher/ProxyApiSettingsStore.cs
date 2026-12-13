@@ -15,7 +15,9 @@ public sealed class ProxyApiSettingsStore
     private readonly string legacyDirectory;
     private readonly string portableDirectory;
     public string DirectoryPath=>directory;
-    public static string DefaultDirectory=>OperatingSystem.IsWindows()?@"C:\NodeController\settings":Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NodeController","settings");
+    public static string DefaultDirectory=>OperatingSystem.IsWindows()?@"C:\DataVerifier\settings":Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DataVerifier","settings");
+    /// <summary>改名前的设置目录（C:\NodeController\settings）：只读导入一次，不删除旧文件。</summary>
+    private static string LegacyDirectory=>OperatingSystem.IsWindows()?@"C:\NodeController\settings":Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NodeController","settings");
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -24,9 +26,9 @@ public sealed class ProxyApiSettingsStore
         var configuredRoot = Environment.GetEnvironmentVariable("NODE_DATA_DIR");
         var configuredSettings=Environment.GetEnvironmentVariable("NODE_SETTINGS_DIR");
         portableDirectory=Path.Combine(Path.GetFullPath(string.IsNullOrWhiteSpace(configuredRoot)?Path.Combine(AppContext.BaseDirectory,"data"):configuredRoot),"settings");
-        // Explicit overrides isolate fixtures/deployments. Normal Windows desktop uses C:\NodeController.
+        // Explicit overrides isolate fixtures/deployments. Normal Windows desktop uses C:\DataVerifier.
         directory=Path.GetFullPath(!string.IsNullOrWhiteSpace(configuredSettings)?configuredSettings:!string.IsNullOrWhiteSpace(configuredRoot)?portableDirectory:DefaultDirectory);
-        legacyDirectory=string.IsNullOrWhiteSpace(configuredRoot)?Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NodeController","settings"):portableDirectory;
+        legacyDirectory=string.IsNullOrWhiteSpace(configuredRoot)?LegacyDirectory:portableDirectory;
     }
 
     public static void Validate(ProxyApiSettings settings, bool requireUrl = false)
@@ -98,5 +100,6 @@ public sealed class ProxyApiSettingsStore
     }
     private static string OwnerFileName(string owner) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(owner)));
     private string FilePath(string owner) => Path.Combine(directory, OwnerFileName(owner) + ".json");
+    // 盐值保持旧名：改了会让历史 .bin 配置无法解密迁移。
     private static byte[] Entropy(string owner) => SHA256.HashData(Encoding.UTF8.GetBytes("NodeController.ProxyApiSettings.v1|" + owner));
 }

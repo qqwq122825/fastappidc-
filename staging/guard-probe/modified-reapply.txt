@@ -1,0 +1,6 @@
+=== 步骤1：无设备取头 AppleHeadersSource.GetAsync(device:null) ===
+  THROW InvalidOperationException: 获取公共头必须绑定设备槽位：无设备不允许获取公共头。
+=== 步骤2：直接对 shared 槽位取头 GetHeadersAsync("shared") ===
+  THROW InvalidOperationException: 公共头/注册必须使用设备槽位(slot-N)，收到：shared
+=== 步骤3（对照）：正常设备取头 ===
+  NO_THROW；本次 get_headers 命中=1

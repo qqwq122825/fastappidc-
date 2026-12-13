@@ -1,0 +1,208 @@
+# 验证记录：公共头/注册必须绑定设备槽位
+
+日期：2026-12-14
+目标：把"设备 → 公共头"从约定变成硬约束（去掉 shared 无设备取头、注册/取头只接受 slot-N、第二阶段复检用带槽位会话）。
+环境：macOS + .NET SDK 10.0.404（`~/.dotnet/dotnet`）；发布目标 win-x64 自包含单文件。
+
+## 0. 改动点（GOAL）
+
+| # | 文件 | 符号 | 改动 |
+|---|---|---|---|
+| 1 | src/Node.Engine/Apple/AppleGsaVerifier.cs | `AppleHeadersSource.PrepareForAccountAsync` / `IsReadyForAccount` / `GetAsync`×2 | 无 `AppleDeviceContext` 一律抛 `InvalidOperationException`，删除 `SlotName(-1)`="shared" 兜底 |
+| 2 | src/Node.Engine/Apple/AppleAnisette.cs | `AppleAnisetteClient.GetHeadersAsync` | 入口护栏：`slot` 必须以 `slot-` 开头，否则抛异常 |
+| 3 | src/Node.Engine/DataFileWorkspace.Simulation.cs | 第二阶段复检 `retryWorkers` | `CreateSession()` → `CreateSession(slot)`（不再用 -1 无槽位会话） |
+
+## 1. 基线哈希（改动前，原件）
+
+```
+ed7da1605913d6c6c5e3b0f365239d226559559234ae920b5e46fa4e1c2c7c23  src/Node.Engine/Apple/AppleGsaVerifier.cs
+b5de0d0ef02f3f4a82d361d73198a2bec9f4c4066e415b5810fdae0af9735ddc  src/Node.Engine/Apple/AppleAnisette.cs
+e53bbf5dda65a1acb4375934ee18cbfe153579140aface2912708c37007b8e00  src/Node.Engine/DataFileWorkspace.Simulation.cs
+```
+（副本：`staging/source-baseline/`，SHA 记录在 `staging/source-baseline/BASELINE.sha256`）
+
+## 2. 改动后哈希
+
+```
+9e9a1019d1026483bed2f7fc1f20900fd4ad3604a1a1f10bfe4f47e511916f3d  src/Node.Engine/Apple/AppleGsaVerifier.cs
+1602e42ac74170e9ab21a110817a2f8f0d6c44f62e19cc7ba7ee9cd52b7a9627  src/Node.Engine/Apple/AppleAnisette.cs
+f23090db62ad720e6f99fe3d48249b0f7fe70302163cb57e7d8f57c6187b2c09  src/Node.Engine/DataFileWorkspace.Simulation.cs
+```
+（副本：`staging/modified-current/`，SHA 记录在 `staging/modified-current/MODIFIED.sha256`）
+
+## 3. 同一命令、同一输入的三段行为对比
+
+探针：`staging/guard-probe`（本地假源站，`/v3/get_headers` 返回合法 Headers；`shared` 与 `slot-0` 均预先 provision）。
+运行命令：`~/.dotnet/dotnet bin/Release/net10.0/GuardProbe.dll`
+
+### BASELINE（执行 `sh staging/ROLLBACK.sh <repo>` 后重建）
+
+```
+=== 步骤1：无设备取头 AppleHeadersSource.GetAsync(device:null) ===
+  NO_THROW；本次 get_headers 命中=1
+=== 步骤2：直接对 shared 槽位取头 GetHeadersAsync("shared") ===
+  NO_THROW；本次 get_headers 命中=1
+=== 步骤3（对照）：正常设备取头 ===
+  NO_THROW；本次 get_headers 命中=1
+```
+结论：基线允许"无设备也取头"，且用的是 shared 槽位那份 identifier/adi_pb。
+
+### MODIFIED
+
+```
+=== 步骤1：无设备取头 AppleHeadersSource.GetAsync(device:null) ===
+  THROW InvalidOperationException: 获取公共头必须绑定设备槽位：无设备不允许获取公共头。
+=== 步骤2：直接对 shared 槽位取头 GetHeadersAsync("shared") ===
+  THROW InvalidOperationException: 公共头/注册必须使用设备槽位(slot-N)，收到：shared
+=== 步骤3（对照）：正常设备取头 ===
+  NO_THROW；本次 get_headers 命中=1
+```
+结论：无设备/共享身份被拒绝；正常设备路径仍照发请求（未误伤）。
+
+### ROLLBACK 验证
+
+```
+$ sh staging/ROLLBACK.sh /Users/xxx/Documents/并发c单进程
+restored src/Node.Engine/Apple/AppleGsaVerifier.cs
+restored src/Node.Engine/Apple/AppleAnisette.cs
+restored src/Node.Engine/DataFileWorkspace.Simulation.cs
+--- sha256 after rollback ---
+ed7da1605913d6c6c5e3b0f365239d226559559234ae920b5e46fa4e1c2c7c23  .../AppleGsaVerifier.cs
+b5de0d0ef02f3f4a82d361d73198a2bec9f4c4066e415b5810fdae0af9735ddc  .../AppleAnisette.cs
+e53bbf5dda65a1acb4375934ee18cbfe153579140aface2912708c37007b8e00  .../DataFileWorkspace.Simulation.cs
+```
+三个哈希与第 1 节完全一致；回滚后重建并运行探针即得上面的 BASELINE 输出。
+随后重新应用 MODIFIED（哈希与第 2 节一致），再跑同一探针，输出与 MODIFIED 段逐字相同（`staging/guard-probe/modified-reapply.txt`）。
+
+## 4. 测试套件（改动后）
+
+```
+$ ~/.dotnet/dotnet run --project tests/Node.Tests        -c Release  → RESULT total=230 passed=230 failed=0   exit=0
+$ ~/.dotnet/dotnet run --project tests/PreparationPolicy.Tests -c Release → 全部 test 输出 passed/一致        exit=0
+$ ~/.dotnet/dotnet run --project tests/ClaimedHeaders.Tests    -c Release → "passed": true 全部                exit=0
+$ ~/.dotnet/dotnet run --project tests/PerfPort.Tests          -c Release → {"allPassed":true,"cases":24,...}  exit=0
+$ ~/.dotnet/dotnet run --project tests/DeferredPolicy.Tests    -c Release → {"allPassed":true,"cases":13,...}  exit=0
+```
+
+## 5. 发布（win-x64 单文件）
+
+```
+$ ~/.dotnet/dotnet publish src/Node.Host/Node.Host.csproj -c Release -r win-x64 --self-contained true \
+    -p:EnableWindowsTargeting=true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+    -p:EnableCompressionInSingleFile=true -p:PublishTrimmed=false -p:PublishReadyToRun=false \
+    -p:DebugType=None -p:DebugSymbols=false -o artifacts/web-protocol-win-x64
+  Node.Host -> /Users/xxx/Documents/并发c单进程/artifacts/web-protocol-win-x64/        exit=0
+
+$ file artifacts/web-protocol-win-x64/NodeController.exe
+artifacts/web-protocol-win-x64/NodeController.exe: PE32+ executable (GUI) x86-64, for MS Windows
+
+$ shasum -a 256 artifacts/web-protocol-win-x64/NodeController.exe
+6ea8c73116d52da809016a08c9abf5e94f00f8286607479d3b69b33e39f25e24  NodeController.exe
+size = 65746268 字节（目录内仅此一个文件，单文件自包含）
+```
+
+载荷一致性（证明确实打进了改动后的引擎）：
+
+```
+88920f76680056708b750c6cd9f6348a19821e245a215b135880cb340142bfd0  src/Node.Engine/bin/Release/net10.0/Node.Engine.dll
+88920f76680056708b750c6cd9f6348a19821e245a215b135880cb340142bfd0  src/Node.Host/bin/Release/net10.0-windows/win-x64/Node.Engine.dll
+```
+两个 DLL 哈希一致，且其中存在新护栏文案 `公共头/注册必须使用设备槽位`（UTF-16LE 字面量，命中 1 次）。
+
+## 6. 未在此环境覆盖的部分
+
+`scripts/Package-Server.ps1` 末尾的"单文件 EXE 独立启动 + READY 探测"冒烟只能在 Windows 上执行（本机为 macOS，无 pwsh），因此本次未跑该冒烟段；EXE 的生成、架构、单文件性与载荷一致性均已核对。
+
+---
+
+# 命名统一记录（SingleProcess）
+
+统一口径（单进程线）：
+
+| 位置 | 统一后 |
+|---|---|
+| AssemblyName / 进程名 | `SingleProcess.exe` |
+| 产品/标题 | `SingleProcess` / `SingleProcess（单进程）` |
+| 交付文件 | `DataVerifier` → `SingleProcess-v<版本>-win-x64.exe`（此前历史名为 `DataVerifier-<版本>.exe`） |
+| 发布包 | `SingleProcess-v1.0.0-win-x64.zip` |
+| 版本线 | 1.0.0（AssemblyVersion/FileVersion 1.0.0.0；历史曾走到 1.6.3，本版本起重置起点） |
+| 设置目录 | `C:\SingleProcess\settings`（`C:\NodeController\settings` 仅作一次性导入源，旧文件保留） |
+| 自更新目标 | `SoftwareUpdater` 内 `SingleProcess.exe` / `SingleProcess.previous.exe` / UA `SingleProcess` |
+| 跨进程互斥 | `Local\SingleProcess.RunLog` |
+| 保留旧名处 | `ProxyApiSettingsStore.Entropy` 盐值 `NodeController.ProxyApiSettings.v1`（改名会使历史 .bin 无法解密）；`src/Node.Host` 的 `NodeController.exe` 旧服务端线 |
+
+改动文件：`samples/OfflineTaskUiHost/OfflineTaskUiHost.csproj`、`Launcher/{SoftwareUpdater,UpdateCommands,ProxyApiSettingsStore,LauncherForm,RunLog}.cs`、`Program.cs`（注释）、`scripts/Package-SingleProcess.ps1`、`一键打包.cmd`、`README.md`、`tests/Packaging.Tests/package_contract_test.py`、`tests/LockFix.Tests/Program.cs`。
+
+## 验证
+
+```
+$ python3 tests/Packaging.Tests/package_contract_test.py
+Ran 12 tests in 0.001s
+OK
+
+$ ~/.dotnet/dotnet build NodeController.slnx -c Release -p:EnableWindowsTargeting=true
+    0 个错误（1 个既有 CS8618 警告：AppleGsaVerifier.sessionSeed）
+
+$ ~/.dotnet/dotnet run --project tests/LockFix.Tests -- <abs>/artifacts/lockfix-check.json single-process-rename
+"allPassed": true, "externalRequests": 0
+
+$ ~/.dotnet/dotnet run --project tests/LocalApp.Tests -c Release
+{"symlink_guard_preserved": true, "uncommitted_rows_invisible": true, ...}
+```
+
+## 交付物
+
+```
+artifacts/dist/SingleProcess-v1.0.0-win-x64.exe   65,787,291 B
+  sha256 0c6cd622f907c61e712b121a4efa60eb806c185655ce824edbcf0cdeec911960
+  PE 内字符串：SingleProcess(utf16)=5 → 已无 DataVerifier / NodeController 残留
+  FileVersion 1.0.0.0 · InformationalVersion 1.0.0+2440bee… · BuildDateUtc8 2026-12-14
+
+artifacts/dist/SingleProcess-v1.0.0-win-x64.zip    60,075,386 B
+  ├─ SingleProcess-v1.0.0-win-x64.exe
+  ├─ SHA256SUMS.txt
+  └─ 版本说明.txt
+```
+
+未在本机执行：Windows 原生 `--local-ui-check`（`Package-SingleProcess.ps1` 的界面契约段）与 `tests/OfflineTaskUi.Tests`（需 WindowsDesktop 运行时）。
+
+---
+
+# 命名最终定稿：DataVerifier（更正上一节）
+
+上一节的 SingleProcess 统一方案已按指示**全部改回 DataVerifier**，其余内容（设备绑定补丁、版本 1.0.0、构建日期）不变。
+
+| 位置 | 最终值 |
+|---|---|
+| AssemblyName / 进程名 | `DataVerifier.exe` |
+| 产品 / 标题 | `DataVerifier` / `DataVerifier` |
+| 交付文件 | `DataVerifier-1.0.0-win-x64.exe` |
+| 发布包 | `DataVerifier-v1.0.0-win-x64.zip` |
+| 版本线 | 1.0.0（FileVersion 1.0.0.0） |
+| 设置目录 | `C:\DataVerifier\settings`（旧 `C:\NodeController\settings` 一次性导入，旧文件保留） |
+| 自更新目标 | `DataVerifier.exe` / `DataVerifier.previous.exe` / UA `DataVerifier` |
+| 跨进程互斥 | `Local\DataVerifier.RunLog` |
+| 保留旧名处 | `ProxyApiSettingsStore.Entropy` 盐值（历史 .bin 解密需要）、`src/Node.Host` 的 `NodeController.exe` 旧服务端线、`scripts/Package-SingleProcess.ps1` 脚本名 |
+
+## 验证（改回后）
+
+```
+$ python3 tests/Packaging.Tests/package_contract_test.py   → Ran 12 tests … OK
+$ ~/.dotnet/dotnet build NodeController.slnx -c Release -p:EnableWindowsTargeting=true → 0 个错误
+$ ~/.dotnet/dotnet run --project tests/LockFix.Tests -- <abs>/artifacts/lockfix-check.json dataverifier-rename
+  "allPassed": true, "externalRequests": 0
+```
+
+EXE 内字符串：`DataVerifier`(utf16)=5，`SingleProcess`=0，`NodeController`=0，`1.0.0`(utf16)=3。
+
+## 交付物（最终）
+
+```
+artifacts/dist/DataVerifier-1.0.0-win-x64.exe   65,787,303 B
+  sha256 41d2a6e2206435ab5251baf6f105085e535111a6e29fb9813cf05782ca3231bc
+
+artifacts/dist/DataVerifier-v1.0.0-win-x64.zip  60,075,465 B
+  ├─ DataVerifier-1.0.0-win-x64.exe
+  ├─ SHA256SUMS.txt
+  └─ 版本说明.txt
+```

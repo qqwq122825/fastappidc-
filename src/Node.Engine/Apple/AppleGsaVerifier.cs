@@ -109,8 +109,8 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
     }
 }
 
-/// <summary>Resolves fresh Anisette headers for a device lease, or the shared slot when
-/// the task runs without a device pool.</summary>
+/// <summary>Resolves fresh Anisette headers for a device lease. Headers are always bound to
+/// the current device slot; there is no shared/headless identity to fall back to.</summary>
 public interface IAppleHeadersSource
 {
     Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token,Func<string,HttpClient>? transport=null)=>Task.CompletedTask;
@@ -122,24 +122,27 @@ public interface IAppleHeadersSource
 
 public sealed class AppleHeadersSource(AppleAnisetteClient anisette, AppleVerificationSettings settings) : IAppleHeadersSource
 {
+    // 公共头必须绑定当前设备 lease：拿不到设备的槽位/identity 就不允许取头。
+    // 这里不再回退到 shared 槽位——那会用另一份 identifier/adi_pb 顶替当前设备。
     public Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token,Func<string,HttpClient>? transport=null)
-        =>device?.State is AppleDeviceContext context?context.PrepareForAccountAsync(anisette,settings.HeaderLifetime,token,stages,transport):Task.CompletedTask;
+        =>device?.State is AppleDeviceContext context
+            ?context.PrepareForAccountAsync(anisette,settings.HeaderLifetime,token,stages,transport)
+            :throw NoDevice("预热公共头");
     public bool IsReadyForAccount(RegisteredDevice? device)
-        =>device?.State is not AppleDeviceContext context||context.IsReadyForAccount(settings.HeaderLifetime);
+        =>device?.State is AppleDeviceContext context&&context.IsReadyForAccount(settings.HeaderLifetime);
     public async Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
     {
-        if(device?.State is AppleDeviceContext context)return await context.GetAsync(anisette,settings.HeaderLifetime,token,stages).ConfigureAwait(false);
-        var slot=AppleDeviceStateStore.SlotName(-1);var identity=anisette.Store.LoadOrCreate(slot);
-        return await anisette.GetHeadersAsync(slot,identity,null,token,stages).ConfigureAwait(false);
+        if(device?.State is not AppleDeviceContext context)throw NoDevice("获取公共头");
+        return await context.GetAsync(anisette,settings.HeaderLifetime,token,stages).ConfigureAwait(false);
     }
 
     public async Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device, CancellationToken token)
     {
-        if (device?.State is AppleDeviceContext context) return await context.GetAsync(anisette, settings.HeaderLifetime, token).ConfigureAwait(false);
-        var slot = device?.State is AppleDeviceContext bound ? bound.Slot : AppleDeviceStateStore.SlotName(-1);
-        var identity = anisette.Store.LoadOrCreate(slot);
-        return await anisette.GetHeadersAsync(slot, identity, token).ConfigureAwait(false);
+        if (device?.State is not AppleDeviceContext context) throw NoDevice("获取公共头");
+        return await context.GetAsync(anisette, settings.HeaderLifetime, token).ConfigureAwait(false);
     }
+    internal static InvalidOperationException NoDevice(string operation)
+        =>new($"{operation}必须绑定设备槽位：无设备不允许{operation}。");
 }
 
 /// <summary>Real GSA SRP verification: init (no password proof) then complete (M1/M2).

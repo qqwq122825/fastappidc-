@@ -6,10 +6,10 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
 $root = Split-Path $PSScriptRoot -Parent
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $project = Join-Path $root 'samples\OfflineTaskUiHost\OfflineTaskUiHost.csproj'
-# Deliverable name carries the single-process version line (v1...), read from the host project.
+# Deliverable name = product name (DataVerifier) + single-process version line + platform suffix.
 $version = ([xml](Get-Content -LiteralPath $project)).Project.PropertyGroup.Version
 if ([string]::IsNullOrWhiteSpace($version)) { throw 'Version is missing from the single-process host project.' }
-$deliverable = 'DataVerifier-' + $version + '.exe'
+$deliverable = 'DataVerifier-' + $version + '-win-x64.exe'
 $sdk = Join-Path $root '.dotnet\dotnet.exe'
 if (-not (Test-Path -LiteralPath $sdk -PathType Leaf)) {
     $sdk = (Get-Command dotnet -ErrorAction Stop).Source

@@ -1,0 +1,82 @@
+diff --git a/src/Node.Engine/Apple/AppleAnisette.cs b/src/Node.Engine/Apple/AppleAnisette.cs
+index 19e5eac..09fc8e5 100644
+--- a/src/Node.Engine/Apple/AppleAnisette.cs
++++ b/src/Node.Engine/Apple/AppleAnisette.cs
+@@ -67,6 +67,10 @@ public sealed class AppleAnisetteClient
+     /// WebSocket and get_headers all use that exact proxy. No direct fallback.</summary>
+     public async Task<ApplePublicHeaders> GetHeadersAsync(string slot, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token, RequestStageRunner? stages=null, Action? provisioningCompleted=null, HttpClient? transport=null, HttpClient? provisioningTransport=null)
+     {
++        // 公共头与注册都只接受设备槽位（slot-N）；shared 之类共享身份一律拒绝，
++        // 避免"头来自另一份 identifier/adi_pb"顶替当前设备。
++        if (!slot.StartsWith("slot-", StringComparison.Ordinal))
++            throw new InvalidOperationException("公共头/注册必须使用设备槽位(slot-N)，收到：" + slot);
+         if (identity.AdiPb is null) await EnsureProvisionedAsync(slot, identity, route, token,stages,provisioningTransport);
+         provisioningCompleted?.Invoke();
+         var origins = Origins();
+diff --git a/src/Node.Engine/Apple/AppleGsaVerifier.cs b/src/Node.Engine/Apple/AppleGsaVerifier.cs
+index 6ea7750..c28b2a8 100644
+--- a/src/Node.Engine/Apple/AppleGsaVerifier.cs
++++ b/src/Node.Engine/Apple/AppleGsaVerifier.cs
+@@ -109,8 +109,8 @@ public sealed class AppleDeviceContext : IProxyBoundDevice
+     }
+ }
+ 
+-/// <summary>Resolves fresh Anisette headers for a device lease, or the shared slot when
+-/// the task runs without a device pool.</summary>
++/// <summary>Resolves fresh Anisette headers for a device lease. Headers are always bound to
++/// the current device slot; there is no shared/headless identity to fall back to.</summary>
+ public interface IAppleHeadersSource
+ {
+     Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token,Func<string,HttpClient>? transport=null)=>Task.CompletedTask;
+@@ -122,24 +122,27 @@ public interface IAppleHeadersSource
+ 
+ public sealed class AppleHeadersSource(AppleAnisetteClient anisette, AppleVerificationSettings settings) : IAppleHeadersSource
+ {
++    // 公共头必须绑定当前设备 lease：拿不到设备的槽位/identity 就不允许取头。
++    // 这里不再回退到 shared 槽位——那会用另一份 identifier/adi_pb 顶替当前设备。
+     public Task PrepareForAccountAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token,Func<string,HttpClient>? transport=null)
+-        =>device?.State is AppleDeviceContext context?context.PrepareForAccountAsync(anisette,settings.HeaderLifetime,token,stages,transport):Task.CompletedTask;
++        =>device?.State is AppleDeviceContext context
++            ?context.PrepareForAccountAsync(anisette,settings.HeaderLifetime,token,stages,transport)
++            :throw NoDevice("预热公共头");
+     public bool IsReadyForAccount(RegisteredDevice? device)
+-        =>device?.State is not AppleDeviceContext context||context.IsReadyForAccount(settings.HeaderLifetime);
++        =>device?.State is AppleDeviceContext context&&context.IsReadyForAccount(settings.HeaderLifetime);
+     public async Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device,RequestStageRunner stages,CancellationToken token)
+     {
+-        if(device?.State is AppleDeviceContext context)return await context.GetAsync(anisette,settings.HeaderLifetime,token,stages).ConfigureAwait(false);
+-        var slot=AppleDeviceStateStore.SlotName(-1);var identity=anisette.Store.LoadOrCreate(slot);
+-        return await anisette.GetHeadersAsync(slot,identity,null,token,stages).ConfigureAwait(false);
++        if(device?.State is not AppleDeviceContext context)throw NoDevice("获取公共头");
++        return await context.GetAsync(anisette,settings.HeaderLifetime,token,stages).ConfigureAwait(false);
+     }
+ 
+     public async Task<ApplePublicHeaders> GetAsync(RegisteredDevice? device, CancellationToken token)
+     {
+-        if (device?.State is AppleDeviceContext context) return await context.GetAsync(anisette, settings.HeaderLifetime, token).ConfigureAwait(false);
+-        var slot = device?.State is AppleDeviceContext bound ? bound.Slot : AppleDeviceStateStore.SlotName(-1);
+-        var identity = anisette.Store.LoadOrCreate(slot);
+-        return await anisette.GetHeadersAsync(slot, identity, token).ConfigureAwait(false);
++        if (device?.State is not AppleDeviceContext context) throw NoDevice("获取公共头");
++        return await context.GetAsync(anisette, settings.HeaderLifetime, token).ConfigureAwait(false);
+     }
++    internal static InvalidOperationException NoDevice(string operation)
++        =>new($"{operation}必须绑定设备槽位：无设备不允许{operation}。");
+ }
+ 
+ /// <summary>Real GSA SRP verification: init (no password proof) then complete (M1/M2).
+diff --git a/src/Node.Engine/DataFileWorkspace.Simulation.cs b/src/Node.Engine/DataFileWorkspace.Simulation.cs
+index d14f9da..0a5d66b 100644
+--- a/src/Node.Engine/DataFileWorkspace.Simulation.cs
++++ b/src/Node.Engine/DataFileWorkspace.Simulation.cs
+@@ -1688,7 +1688,9 @@ public sealed partial class DataFileWorkspace
+             });
+             var retryWorkers=Enumerable.Range(0,degree).Select(async slot=>
+             {
+-                var session=(verifier as IAccountVerifierSessionFactory)?.CreateSession();
++                // 第二阶段复检同样按 worker 槽位建会话：网关会话名与出口对齐，
++                // 且不会落到无槽位会话（-1）那条路径上。
++                var session=(verifier as IAccountVerifierSessionFactory)?.CreateSession(slot);
+                 try
+                 {
+                     while(!job.StopRequested.IsCancellationRequested&&deferredTimeouts.TryDequeue(out var previous))

@@ -108,7 +108,7 @@ internal static class Program
         target.DebugMode = posted.DebugMode;
     }
 
-    /// <summary>老版本把设置写在 C:\NodeController\settings；首次启动时导入，避免升级后配置看起来丢失。</summary>
+    /// <summary>设置目录统一为 C:\DataVerifier\settings；旧版 C:\NodeController\settings 首次启动时导入一次。</summary>
     private static void MigrateLegacySettings(ProviderSettingsStore store)
     {
         try

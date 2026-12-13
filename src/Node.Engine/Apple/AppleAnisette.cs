@@ -67,6 +67,10 @@ public sealed class AppleAnisetteClient
     /// WebSocket and get_headers all use that exact proxy. No direct fallback.</summary>
     public async Task<ApplePublicHeaders> GetHeadersAsync(string slot, AppleDeviceIdentity identity, AppleProxyRoute? route, CancellationToken token, RequestStageRunner? stages=null, Action? provisioningCompleted=null, HttpClient? transport=null, HttpClient? provisioningTransport=null)
     {
+        // 公共头与注册都只接受设备槽位（slot-N）；shared 之类共享身份一律拒绝，
+        // 避免"头来自另一份 identifier/adi_pb"顶替当前设备。
+        if (!slot.StartsWith("slot-", StringComparison.Ordinal))
+            throw new InvalidOperationException("公共头/注册必须使用设备槽位(slot-N)，收到：" + slot);
         if (identity.AdiPb is null) await EnsureProvisionedAsync(slot, identity, route, token,stages,provisioningTransport);
         provisioningCompleted?.Invoke();
         var origins = Origins();

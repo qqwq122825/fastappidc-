@@ -74,7 +74,7 @@ internal static partial class RunLog
                     var path=Path.Combine(group.Key,"run.log");
                     if(lines.Length==0&&!File.Exists(path))continue;
                     Directory.CreateDirectory(group.Key);
-                    using var crossProcess=new Mutex(false,"Local\\NodeController.RunLog");var entered=false;
+                    using var crossProcess=new Mutex(false,"Local\\DataVerifier.RunLog");var entered=false;
                     try
                     {
                         try{entered=crossProcess.WaitOne(TimeSpan.FromSeconds(2));}catch(AbandonedMutexException){entered=true;}

@@ -1,0 +1,22 @@
+源站=61712  假SOCKS=61713  全局代理=不勾选
+
+1) 设备准备完成: device=CCCDC80D 槽位=slot-0
+   设备准备阶段
+    直连: get_headers=1 lookup=0 ws=0
+    代理: 连接=0 get_headers=0 lookup=0
+2) 头新鲜时 PrepareForAccountAsync（应零请求）
+    直连: get_headers=1 lookup=0 ws=0
+    代理: 连接=0 get_headers=0 lookup=0
+3) 头用满(uses=0/15)后 PrepareForAccountAsync（应 +1 直连 get_headers，无 WS/无代理）
+    直连: get_headers=2 lookup=0 ws=0
+    代理: 连接=0 get_headers=0 lookup=0
+
+设备是否同一个: True  设备ID不变=CCCDC80D  槽位=slot-0
+4) 头过期时间: 3600 秒；复用次数: 15
+
+========== 无设备取头：device=null 走 shared 槽位 ==========
+1) 首次 PrepareForAccountAsync(device=null)  新增: 直连 lookup=0 ws=0 get_headers=1  代理连接=0
+   已建槽位目录: shared
+   IsReadyForAccount(null) = True
+2) 第二次 PrepareForAccountAsync(device=null) 新增: ws=0 get_headers=0  代理连接=0
+3) shared 槽位头: deviceId=FC49454C md=000000-00000… (route=null 即直连)

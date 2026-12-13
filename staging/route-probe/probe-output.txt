@@ -1,0 +1,41 @@
+直连源站端口=61447  假SOCKS网关端口=61448
+A 网关模式 + 不勾选 + 无Transport（PrepareDevice/换设备路径）
+    直连源站: lookup=1 ws=1 get_headers=0
+    代理网关: 连接=0 lookup=0 ws=0 get_headers=0
+    Transport.Apple 调用=0 Transport.Anisette 调用=0
+    结果: InvalidOperationException: Anisette provisioning 失败（所有注入服务器均不可用）。
+B 网关模式 + 不勾选 + 有Transport（EnsureDeviceForRow 路径）
+    直连源站: lookup=0 ws=1 get_headers=0
+    代理网关: 连接=1 lookup=1 ws=0 get_headers=0
+    Transport.Apple 调用=1 Transport.Anisette 调用=0
+    结果: InvalidOperationException: Anisette provisioning 失败（所有注入服务器均不可用）。
+C 网关模式 + 勾选 + 有Transport（对照）
+    直连源站: lookup=0 ws=0 get_headers=0
+    代理网关: 连接=2 lookup=1 ws=1 get_headers=0
+    Transport.Apple 调用=1 Transport.Anisette 调用=1
+    结果: InvalidOperationException: Anisette provisioning 失败（所有注入服务器均不可用）。
+D 普通代理模式 + 不勾选 + 有Transport
+    直连源站: lookup=1 ws=1 get_headers=0
+    代理网关: 连接=0 lookup=0 ws=0 get_headers=0
+    Transport.Apple 调用=0 Transport.Anisette 调用=0
+    结果: InvalidOperationException: Anisette provisioning 失败（所有注入服务器均不可用）。
+E 普通代理模式 + 勾选 + 无Transport（对照）
+    直连源站: lookup=0 ws=0 get_headers=0
+    代理网关: 连接=2 lookup=1 ws=1 get_headers=0
+    Transport.Apple 调用=0 Transport.Anisette 调用=0
+    结果: InvalidOperationException: Anisette provisioning 失败（所有注入服务器均不可用）。
+F 网关模式 + 不勾选 + 已provision（公共头路径）
+    直连源站: lookup=0 ws=0 get_headers=1
+    代理网关: 连接=0 lookup=0 ws=0 get_headers=0
+    Transport.Apple 调用=0 Transport.Anisette 调用=0
+    结果: InvalidOperationException: Anisette 公共头获取失败（所有注入服务器均不可用）。
+G 网关模式 + 勾选 + 已provision（公共头对照）
+    直连源站: lookup=0 ws=0 get_headers=0
+    代理网关: 连接=1 lookup=0 ws=0 get_headers=1
+    Transport.Apple 调用=0 Transport.Anisette 调用=1
+    结果: InvalidOperationException: Anisette 公共头获取失败（所有注入服务器均不可用）。
+H 普通代理模式 + 不勾选 + 已provision（公共头）
+    直连源站: lookup=0 ws=0 get_headers=1
+    代理网关: 连接=0 lookup=0 ws=0 get_headers=0
+    Transport.Apple 调用=0 Transport.Anisette 调用=0
+    结果: InvalidOperationException: Anisette 公共头获取失败（所有注入服务器均不可用）。

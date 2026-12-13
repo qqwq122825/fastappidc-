@@ -18,12 +18,12 @@
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
     <AssemblyName>DataVerifier</AssemblyName>
-    <Product>数据校验</Product>
-    <AssemblyTitle>ID 校验</AssemblyTitle>
-    <!-- 单进程架构独立版本线，从 v1 起。 -->
-    <Version>1.6.3</Version>
-    <AssemblyVersion>1.6.3.0</AssemblyVersion>
-    <FileVersion>1.6.3.0</FileVersion>
+    <Product>DataVerifier</Product>
+    <AssemblyTitle>DataVerifier</AssemblyTitle>
+    <!-- 单进程（DataVerifier）独立版本线：从 1.0.0 起；构建日期由 BuildDateUtc8 自动注入。 -->
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Node.Real.Facade/Node.Real.Facade.csproj" />

@@ -56,15 +56,15 @@ internal static class SoftwareUpdateContract
     internal static object Run()
     {
         const string hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-        var release = SoftwareUpdater.ParseRelease("""{"tag_name":"v2026.12.6.4","html_url":"https://example.invalid/release","body":"notes","assets":[{"name":"NodeController.exe","browser_download_url":"https://example.invalid/app.exe","size":123},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.invalid/sha","size":90}]}""", "2026.12.6.3");
-        var accepted = SoftwareUpdater.TryReadExpectedHash(hash + "  NodeController.exe\n", out var parsed) && parsed == hash;
-        var rejected = !SoftwareUpdater.TryReadExpectedHash("bad  NodeController.exe\n", out _);
-        var script = SoftwareUpdater.BuildApplyScript(1234, @"C:\Apps\NodeController.exe", @"C:\Apps\.updates\v2026.12.6.4\NodeController.exe", release.Version);
+        var release = SoftwareUpdater.ParseRelease("""{"tag_name":"v2026.12.6.4","html_url":"https://example.invalid/release","body":"notes","assets":[{"name":"DataVerifier.exe","browser_download_url":"https://example.invalid/app.exe","size":123},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.invalid/sha","size":90}]}""", "2026.12.6.3");
+        var accepted = SoftwareUpdater.TryReadExpectedHash(hash + "  DataVerifier.exe\n", out var parsed) && parsed == hash;
+        var rejected = !SoftwareUpdater.TryReadExpectedHash("bad  DataVerifier.exe\n", out _);
+        var script = SoftwareUpdater.BuildApplyScript(1234, @"C:\Apps\DataVerifier.exe", @"C:\Apps\.updates\v2026.12.6.4\DataVerifier.exe", release.Version);
         var broker = new UpdateCommandBroker(); var waiting = broker.Request(new("2026.12.6.4"), true); var ready = broker.Status(false); var claimed = broker.Claim(false); var retried = broker.Retry(false);
         return new { updateContractVersion = 2, repository = SoftwareUpdater.Repository, release.IsNewer, checksumAccepted = accepted, checksumRejected = rejected,
             waitsForOldPid = script.Contains("tasklist") && script.Contains("1234"), restartsNewExe = script.Contains("start \"\" \"%TARGET%\""),
             preservesDataDirectory = !script.Contains("data\\", StringComparison.OrdinalIgnoreCase), waitsForIdle = waiting.State == "WaitingForIdle" && ready.State == "Ready",
-            controllerClaim = claimed?.State == "Claimed", failedDownloadRequeued = retried.State == "Ready", forceInterruptionRejected = RejectForce(broker), assets = new[] { "NodeController.exe", "SHA256SUMS.txt" } };
+            controllerClaim = claimed?.State == "Claimed", failedDownloadRequeued = retried.State == "Ready", forceInterruptionRejected = RejectForce(broker), assets = new[] { "DataVerifier.exe", "SHA256SUMS.txt" } };
     }
 
     private static bool RejectForce(UpdateCommandBroker broker)

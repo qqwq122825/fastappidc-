@@ -27,11 +27,18 @@ class PackagingContract(unittest.TestCase):
     def test_versioned_deliverable(self):
         self.assertIn("Content -LiteralPath $project",self.ps)
         self.assertNotIn("Directory.Build.props",self.ps)
-        self.assertIn("$deliverable = 'DataVerifier-' + $version + '.exe'",self.ps)
+        self.assertIn("$deliverable = 'DataVerifier-' + $version + '-win-x64.exe'",self.ps)
         self.assertIn("$destination = Join-Path $OutputDirectory $deliverable",self.ps)
         sums=self.ps[self.ps.index('SHA256SUMS.txt'):]
         self.assertIn('$deliverable',sums)
         self.assertNotIn("-Destination (Join-Path $OutputDirectory 'DataVerifier.exe')",self.ps)
+        self.assertIn('DataVerifier-',self.cmd)
+    def test_single_process_version_line(self):
+        csproj=(ROOT/'samples/OfflineTaskUiHost/OfflineTaskUiHost.csproj').read_text()
+        self.assertIn('<Version>1.0.0</Version>',csproj)
+        self.assertIn('<AssemblyVersion>1.0.0.0</AssemblyVersion>',csproj)
+        self.assertIn('<FileVersion>1.0.0.0</FileVersion>',csproj)
+        self.assertIn('BuildDateUtc8',(ROOT/'Directory.Build.props').read_text())
     def test_local_fixture(self):
         self.assertIn("'--local-ui-check'",self.ps)
         for name in ['firstRows','queryRows','resetRows','noPager','displayPollMs','terminalCategoryCacheRetained']:
